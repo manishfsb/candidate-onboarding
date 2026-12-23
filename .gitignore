@@ -1,0 +1,14 @@
+# Secrets
+.env.local
+
+# Dependencies and build output
+node_modules/
+.next/
+
+# Local data and generated files
+.data/
+.vercel
+coverage/
+next-env.d.ts
+*.tsbuildinfo
+.DS_Store
