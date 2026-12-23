@@ -1,0 +1,254 @@
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { buildEmail, sendEmail } from "@/lib/adapters/messages";
+import { hmacSha256 } from "@/lib/crypto";
+import { isDuplicate, isOverlap, migrate, openLocal, splitSql, type Db } from "@/lib/db";
+import { seed } from "@/lib/db/seed";
+import { startScreening } from "@/lib/start-screening";
+import { STATUSES, transition, type Status } from "@/lib/status";
+import { handleOnce, verifyFireflies, verifySlack } from "@/lib/webhooks";
+
+const app = (n: number) => `00000000-0000-4000-8000-${String(200 + n).padStart(12, "0")}`;
+const human = { type: "human", name: "Rachel Stone" } as const;
+const ai = { type: "ai", name: "Claude" } as const;
+const system = { type: "system", name: "System" } as const;
+const KEYS = [
+  "DATABASE_URL", "SUPABASE_URL", "SUPABASE_SECRET_KEY", "ANTHROPIC_API_KEY", "SLACK_BOT_TOKEN",
+  "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN", "FIREFLIES_API_KEY",
+];
+
+let db: Db;
+beforeAll(async () => {
+  for (const key of KEYS) vi.stubEnv(key, "");
+  db = await openLocal();
+  await migrate(db);
+  await seed(db);
+  (globalThis as unknown as { __db: Promise<Db> }).__db = Promise.resolve(db);
+});
+
+/** Runs a test inside a transaction that is always undone. */
+async function undone(fn: (t: Db) => Promise<void>) {
+  const undo = new Error("undo");
+  await db
+    .tx(async (t) => {
+      await fn(t);
+      throw undo;
+    })
+    .catch((error) => {
+      if (error !== undo) throw error;
+    });
+}
+
+const statusOf = async (t: Db, id: string) =>
+  (await t.query<{ status: Status }>("select status from applications where id = $1", [id]))[0].status;
+
+describe("database", () => {
+  it("can be set up twice without changing anything", async () => {
+    await migrate(db);
+    expect(await seed(db)).toBe(false);
+  });
+
+  it("has a seeded candidate at every status, with matching history", async () => {
+    const rows = await db.query<{ status: Status; last: Status }>(
+      `select status, (select to_status from status_history h
+                       where h.application_id = a.id order by id desc limit 1) as last
+       from applications a`,
+    );
+    expect(new Set(rows.map((r) => r.status))).toEqual(new Set(STATUSES));
+    for (const row of rows) expect(row.last).toBe(row.status);
+  });
+
+  it("refuses a second application for the same role", async () => {
+    const insert = db.query(
+      `insert into applications (candidate_id, job_id, linkedin_url, resume_path, resume_filename, resume_mime)
+       select candidate_id, job_id, linkedin_url, resume_path, resume_filename, resume_mime
+       from applications where id = $1`,
+      [app(1)],
+    );
+    await expect(insert).rejects.toSatisfy((e) => isDuplicate(e, "one_application_per_role"));
+  });
+
+  it("has row-level security on every table", async () => {
+    const open = await db.query(
+      `select relname from pg_class
+       where relkind = 'r' and relnamespace = 'public'::regnamespace and not relrowsecurity`,
+    );
+    expect(open).toEqual([]);
+  });
+
+  it("splits SQL without breaking function bodies, quotes or comments", () => {
+    expect(splitSql("a 'x;y'; -- note; it's fine\nb $$ c; d; $$ e;")).toEqual(["a 'x;y'", "b $$ c; d; $$ e"]);
+  });
+});
+
+describe("double-booking protection", () => {
+  const shift = (d: Date, minutes: number) => new Date(d.getTime() + minutes * 60_000);
+
+  const firstHold = async (t: Db) =>
+    (
+      await t.query<{ id: string; interviewer_id: string; starts_at: Date; ends_at: Date }>(
+        "select * from interview_slots where status = 'held' order by starts_at limit 1",
+      )
+    )[0];
+
+  const offerToTom = async (t: Db, interviewerId: string, start: Date, end: Date) => {
+    const [interview] = await t.query<{ id: string }>(
+      `insert into interviews (application_id, interviewer_id, candidate_token, interviewer_token)
+       values ($1, $2, 'c', 'i') returning id`,
+      [app(4), interviewerId],
+    );
+    await t.query(
+      "insert into interview_slots (interview_id, interviewer_id, starts_at, ends_at) values ($1, $2, $3, $4)",
+      [interview.id, interviewerId, start, end],
+    );
+  };
+
+  it("refuses a time that partly overlaps another candidate's hold", async () => {
+    const hold = await firstHold(db);
+    await expect(
+      db.tx((t) => offerToTom(t, hold.interviewer_id, shift(hold.starts_at, 30), shift(hold.ends_at, 30))),
+    ).rejects.toSatisfy(isOverlap);
+  });
+
+  it("allows back-to-back times", () =>
+    undone(async (t) => {
+      const hold = await firstHold(t);
+      await offerToTom(t, hold.interviewer_id, hold.ends_at, shift(hold.ends_at, 45));
+    }));
+
+  it("allows the time once the hold is released", () =>
+    undone(async (t) => {
+      const hold = await firstHold(t);
+      await t.query("update interview_slots set status = 'released' where id = $1", [hold.id]);
+      await offerToTom(t, hold.interviewer_id, hold.starts_at, hold.ends_at);
+    }));
+
+  it("allows only one confirmed time per interview", async () => {
+    await expect(
+      db.tx((t) => t.query("update interview_slots set status = 'confirmed' where status = 'held'")),
+    ).rejects.toSatisfy((e) => isDuplicate(e, "one_confirmed_slot_per_interview"));
+  });
+});
+
+describe("status changes", () => {
+  it("records who changed the status and why", () =>
+    undone(async (t) => {
+      await transition(t, { applicationId: app(2), to: "shortlisted", actor: human, reason: "Great portfolio" });
+      expect(await statusOf(t, app(2))).toBe("shortlisted");
+      const [last] = await t.query(
+        "select from_status, actor_name, reason from status_history where application_id = $1 order by id desc limit 1",
+        [app(2)],
+      );
+      expect(last).toEqual({ from_status: "screened", actor_name: "Rachel Stone", reason: "Great portfolio" });
+    }));
+
+  it("ignores a repeat of the same change", () =>
+    undone(async (t) => {
+      const count = async () =>
+        (await t.query("select 1 from status_history where application_id = $1", [app(9)])).length;
+      const before = await count();
+      const result = await transition(t, { applicationId: app(9), to: "onboarded", actor: system });
+      expect(result.changed).toBe(false);
+      expect(await count()).toBe(before);
+    }));
+
+  it.each([
+    ["skipping stages", 1, "offer", human, "note", /Cannot move/],
+    ["AI rejecting someone", 2, "rejected", ai, "low score", /cannot be done by: ai/],
+    ["AI making an offer", 6, "offer", ai, "good", /cannot be done by: ai/],
+    ["a person overriding without a note", 2, "shortlisted", human, "  ", /note is required/],
+    ["an offer before the interview happened", 5, "offer", human, "note", /0 of 1 interview rounds/],
+    ["rejecting after signing", 8, "rejected", human, "note", /Cannot move/],
+  ] as const)("refuses %s", async (_name, n, to, actor, reason, message) => {
+    await expect(transition(db, { applicationId: app(n), to, actor, reason })).rejects.toThrow(message);
+  });
+
+  it("allows an offer once all rounds are completed", () =>
+    undone(async (t) => {
+      await transition(t, { applicationId: app(6), to: "offer", actor: human, reason: "Hire" });
+      expect(await statusOf(t, app(6))).toBe("offer");
+    }));
+});
+
+describe("offers", () => {
+  it.each([
+    ["editing a sent letter", "update offers set letter_text = 'x' where status = 'sent'", /cannot be edited/],
+    ["changing a signed offer", "update offers set signer_ip = 'x' where status = 'signed'", /cannot be changed/],
+    [
+      "signing without an IP address",
+      "update offers set status = 'signed', signed_at = now(), signature_name = 'L' where status = 'sent'",
+      /check constraint/,
+    ],
+    [
+      "sending without a review",
+      `insert into offers (application_id, status, terms, letter_text, letter_hash, sign_token, sent_at)
+       select id, 'sent', '{}', 'a', 'b', 'c', now() from applications where status = 'applied'`,
+      /check constraint/,
+    ],
+  ])("refuses %s", async (_name, sql, message) => {
+    await expect(db.tx((t) => t.query(sql))).rejects.toThrow(message);
+  });
+});
+
+describe("messages", () => {
+  const google = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"];
+  const email = { to: "a@example.com", subject: "Hi", text: "Hello" };
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const key of google) vi.stubEnv(key, "");
+  });
+
+  it("sends the same message once", async () => {
+    expect(await sendEmail({ ...email, dedupeKey: "t1" })).toBe("sent");
+    expect(await sendEmail({ ...email, dedupeKey: "t1" })).toBe("duplicate");
+  });
+
+  it("records a failure and allows a retry", async () => {
+    for (const key of google) vi.stubEnv(key, "x");
+    vi.stubGlobal("fetch", async () => new Response("down", { status: 503 }));
+    await expect(sendEmail({ ...email, dedupeKey: "t2" })).rejects.toThrow(/503/);
+    vi.stubGlobal("fetch", async () => Response.json({ access_token: "x", expires_in: 3600 }));
+    expect(await sendEmail({ ...email, dedupeKey: "t2" })).toBe("sent");
+    expect(await sendEmail({ ...email, dedupeKey: "t2" })).toBe("duplicate");
+  });
+
+  it("does not let an address or subject add extra headers", () => {
+    expect(() => buildEmail("a@example.com\r\nBcc: b@example.com", "Hi", "x")).toThrow(/Invalid/);
+    expect(buildEmail("a@example.com", "Hi\r\nBcc: b@example.com", "x")).not.toMatch(/^Bcc/m);
+  });
+});
+
+describe("webhooks", () => {
+  it("handles an event once, and again only after a failure", async () => {
+    const event = { provider: "test", id: "1", payload: {} };
+    const handle = vi.fn().mockRejectedValueOnce(new Error("down")).mockResolvedValue(undefined);
+    await expect(handleOnce(db, event, handle)).rejects.toThrow("down");
+    expect(await handleOnce(db, event, handle)).toBe("processed");
+    expect(await handleOnce(db, event, handle)).toBe("duplicate");
+    expect(handle).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks signatures", () => {
+    vi.stubEnv("FIREFLIES_WEBHOOK_SECRET", "s");
+    vi.stubEnv("SLACK_SIGNING_SECRET", "s");
+    expect(verifyFireflies("{}", `sha256=${hmacSha256("s", "{}")}`)).toBe(true);
+    expect(verifyFireflies("{ }", `sha256=${hmacSha256("s", "{}")}`)).toBe(false);
+    const now = String(Math.floor(Date.now() / 1000));
+    const old = String(Number(now) - 600);
+    expect(verifySlack("{}", now, `v0=${hmacSha256("s", `v0:${now}:{}`)}`)).toBe(true);
+    expect(verifySlack("{}", old, `v0=${hmacSha256("s", `v0:${old}:{}`)}`)).toBe(false);
+    expect(verifySlack("{}", now, null)).toBe(false);
+  });
+});
+
+describe("start screening", () => {
+  it("saves a failure on the application, and leaves finished ones alone", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await startScreening(app(2))).toBe("skipped");
+    expect(await startScreening(app(1))).toBe("failed");
+    const [row] = await db.query<{ screening_error: string }>(
+      "select screening_error from applications where id = $1",
+      [app(1)],
+    );
+    expect(row.screening_error).toMatch(/not built yet/);
+  });
+});
