@@ -1,0 +1,49 @@
+/** Settings in one place. Phases must read delays and limits from here. */
+
+function numberFromEnv(name: string, fallback: number) {
+  const value = Number(process.env[name]);
+  return process.env[name] && Number.isFinite(value) ? value : fallback;
+}
+
+export const config = {
+  appUrl: () => (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, ""),
+  claudeModel: "claude-opus-5-6",
+  resume: {
+    maxBytes: 4 * 1024 * 1024, // Vercel rejects request bodies above 4.5 MB
+    types: {
+      "application/pdf": "pdf",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    } as Record<string, string>,
+  },
+  scheduling: {
+    slotMinutes: 45,
+    minOptions: 3,
+    maxOptions: 5,
+    businessDaysAhead: 5,
+    nudgeAfterHours: numberFromEnv("NUDGE_AFTER_HOURS", 48),
+    flagAfterNudgeHours: numberFromEnv("FLAG_AFTER_NUDGE_HOURS", 48),
+  },
+};
+
+const has = (...names: string[]) => names.every((name) => Boolean(process.env[name]));
+
+/** True when the keys for a real service are present. Otherwise its mock is used. */
+export const isLive = {
+  database: () => has("DATABASE_URL"),
+  storage: () => has("SUPABASE_URL", "SUPABASE_SECRET_KEY"),
+  ai: () => has("ANTHROPIC_API_KEY"),
+  google: () => has("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"),
+  notetaker: () => has("FIREFLIES_API_KEY"),
+  slack: () => has("SLACK_BOT_TOKEN"),
+};
+
+export function serviceStatus() {
+  return [
+    { name: "Database", live: isLive.database(), mock: "local Postgres" },
+    { name: "File storage", live: isLive.storage(), mock: "local folder" },
+    { name: "Claude", live: isLive.ai(), mock: "sample answers" },
+    { name: "Google Calendar and Gmail", live: isLive.google(), mock: "fake calendar, in-app outbox" },
+    { name: "Fireflies", live: isLive.notetaker(), mock: "sample transcript" },
+    { name: "Slack", live: isLive.slack(), mock: "in-app outbox" },
+  ];
+}

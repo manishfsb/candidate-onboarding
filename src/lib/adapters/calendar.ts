@@ -1,0 +1,160 @@
+import { isLive } from "../config";
+import { sha256 } from "../crypto";
+import { googleHeaders } from "./google-auth";
+import { HttpError, requestJson } from "./http";
+
+export interface TimeRange {
+  start: Date;
+  end: Date;
+}
+export type Rsvp = "needs_action" | "accepted" | "declined" | "tentative";
+
+export interface Calendar {
+  busy(calendarId: string | null, range: TimeRange): Promise<TimeRange[]>;
+  /** Blocks a time. The same `key` always gives the same event, so retries are safe. */
+  createHold(calendarId: string | null, input: TimeRange & { key: string; title: string }): Promise<string>;
+  /** Creates the interview with a Meet link and emails the invite to the attendees. */
+  createInterview(
+    calendarId: string | null,
+    input: TimeRange & { key: string; title: string; description: string; attendees: string[] },
+  ): Promise<{ eventId: string; meetLink: string | null }>;
+  /** `notify` emails attendees that the event was cancelled. */
+  deleteEvent(calendarId: string | null, eventId: string, notify?: boolean): Promise<void>;
+  rsvp(calendarId: string | null, eventId: string, email: string): Promise<Rsvp>;
+}
+
+interface GoogleEvent {
+  id: string;
+  status: string;
+  hangoutLink?: string;
+  attendees?: { email: string; responseStatus: string }[];
+}
+
+const API = "https://www.googleapis.com/calendar/v3";
+const eventsUrl = (id: string | null) =>
+  `${API}/calendars/${encodeURIComponent(id || process.env.GOOGLE_CALENDAR_ID || "primary")}/events`;
+// Google accepts our own event ids made of 0-9 and a-v.
+const eventId = (key: string) => sha256(key).slice(0, 40);
+
+/** Creates the event. If an earlier try already did, returns that one. */
+async function insert(calendarId: string | null, key: string, query: string, body: object) {
+  const id = eventId(key);
+  const headers = await googleHeaders();
+  try {
+    return await requestJson<GoogleEvent>("Google Calendar", `${eventsUrl(calendarId)}?${query}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ id, ...body }),
+    });
+  } catch (error) {
+    if (!(error instanceof HttpError && error.status === 409)) throw error;
+    const existing = await requestJson<GoogleEvent>("Google Calendar", `${eventsUrl(calendarId)}/${id}`, { headers });
+    if (existing.status === "cancelled")
+      throw new Error("This calendar event was cancelled earlier. Use a new key to create another");
+    return existing;
+  }
+}
+
+const google: Calendar = {
+  async busy(calendarId, range) {
+    const id = calendarId || process.env.GOOGLE_CALENDAR_ID || "primary";
+    const reply = await requestJson<{
+      calendars: Record<string, { busy?: { start: string; end: string }[]; errors?: { reason: string }[] }>;
+    }>("Google Calendar", `${API}/freeBusy`, {
+      method: "POST",
+      headers: await googleHeaders(),
+      body: JSON.stringify({
+        timeMin: range.start.toISOString(),
+        timeMax: range.end.toISOString(),
+        items: [{ id }],
+      }),
+    });
+    const calendar = Object.values(reply.calendars)[0];
+    // Google reports an unreadable calendar inside a successful reply. Never treat it as free.
+    if (!calendar || calendar.errors?.length)
+      throw new Error(`Could not read the calendar: ${calendar?.errors?.[0]?.reason ?? "no data"}`);
+    return (calendar.busy ?? []).map((b) => ({ start: new Date(b.start), end: new Date(b.end) }));
+  },
+
+  async createHold(calendarId, { key, title, start, end }) {
+    const event = await insert(calendarId, key, "sendUpdates=none", {
+      summary: title,
+      status: "tentative",
+      transparency: "opaque",
+      start: { dateTime: start.toISOString() },
+      end: { dateTime: end.toISOString() },
+    });
+    return event.id;
+  },
+
+  async createInterview(calendarId, { key, title, description, attendees, start, end }) {
+    let event = await insert(calendarId, key, "sendUpdates=all&conferenceDataVersion=1", {
+      summary: title,
+      description,
+      start: { dateTime: start.toISOString() },
+      end: { dateTime: end.toISOString() },
+      attendees: attendees.map((email) => ({ email })),
+      conferenceData: {
+        createRequest: { requestId: eventId(key), conferenceSolutionKey: { type: "hangoutsMeet" } },
+      },
+    });
+    // Google sometimes creates the Meet link a moment after the event.
+    for (let i = 0; i < 3 && !event.hangoutLink; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      event = await requestJson("Google Calendar", `${eventsUrl(calendarId)}/${event.id}`, {
+        headers: await googleHeaders(),
+      });
+    }
+    return { eventId: event.id, meetLink: event.hangoutLink ?? null };
+  },
+
+  async deleteEvent(calendarId, id, notify = false) {
+    try {
+      await requestJson(
+        "Google Calendar",
+        `${eventsUrl(calendarId)}/${encodeURIComponent(id)}?sendUpdates=${notify ? "all" : "none"}`,
+        { method: "DELETE", headers: await googleHeaders() },
+      );
+    } catch (error) {
+      // Already gone is fine.
+      if (!(error instanceof HttpError && [404, 410].includes(error.status))) throw error;
+    }
+  },
+
+  async rsvp(calendarId, id, email) {
+    const event = await requestJson<GoogleEvent>(
+      "Google Calendar",
+      `${eventsUrl(calendarId)}/${encodeURIComponent(id)}`,
+      { headers: await googleHeaders() },
+    );
+    const status = event.attendees?.find((a) => a.email.toLowerCase() === email.toLowerCase())?.responseStatus;
+    return status === "accepted" || status === "declined" || status === "tentative" ? status : "needs_action";
+  },
+};
+
+/** Every weekday 12:00-13:00 and 15:00-16:00 New York time (EST) is busy. */
+const mock: Calendar = {
+  async busy(_calendarId, range) {
+    const result: TimeRange[] = [];
+    const day = new Date(range.start);
+    day.setUTCHours(0, 0, 0, 0);
+    for (; day < range.end; day.setUTCDate(day.getUTCDate() + 1)) {
+      if ([0, 6].includes(day.getUTCDay())) continue;
+      for (const hour of [17, 20]) {
+        const start = new Date(day.getTime() + hour * 3_600_000);
+        const end = new Date(start.getTime() + 3_600_000);
+        if (end > range.start && start < range.end) result.push({ start, end });
+      }
+    }
+    return result;
+  },
+  createHold: async (_calendarId, { key }) => `mock_${eventId(key)}`,
+  createInterview: async (_calendarId, { key }) => ({
+    eventId: `mock_${eventId(key)}`,
+    meetLink: `https://meet.example.com/${eventId(key).slice(0, 10)}`,
+  }),
+  deleteEvent: async () => {},
+  rsvp: async () => "needs_action",
+};
+
+export const calendar = (): Calendar => (isLive.google() ? google : mock);
