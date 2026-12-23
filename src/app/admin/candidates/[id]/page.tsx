@@ -1,0 +1,35 @@
+import { notFound } from "next/navigation";
+import { ProfilePanel } from "@/features/dashboard/panel";
+import { InterviewPanel } from "@/features/interview/panel";
+import { OfferPanel } from "@/features/offer/panel";
+import { OnboardingPanel } from "@/features/onboarding/panel";
+import { SchedulingPanel } from "@/features/scheduling/panel";
+import { ScreeningPanel } from "@/features/screening/panel";
+import { getDb } from "@/lib/db";
+
+/** Shared by all phases. Edit your phase's panel, not this file. */
+export default async function CandidatePage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) notFound();
+  const db = await getDb();
+  const [candidate] = await db.query<{ full_name: string; title: string }>(
+    `select c.full_name, j.title from applications a
+     join candidates c on c.id = a.candidate_id
+     join jobs j on j.id = a.job_id
+     where a.id = $1`,
+    [id],
+  );
+  if (!candidate) notFound();
+  return (
+    <>
+      <h1 className="text-2xl font-semibold">{candidate.full_name}</h1>
+      <p className="mb-6 text-stone-600">{candidate.title}</p>
+      <ProfilePanel applicationId={id} />
+      <ScreeningPanel applicationId={id} />
+      <SchedulingPanel applicationId={id} />
+      <InterviewPanel applicationId={id} />
+      <OfferPanel applicationId={id} />
+      <OnboardingPanel applicationId={id} />
+    </>
+  );
+}
