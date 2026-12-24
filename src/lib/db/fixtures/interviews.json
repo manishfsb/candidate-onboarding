@@ -1,0 +1,68 @@
+[
+  {
+    "candidate_id": 3,
+    "interviewer_id": 1,
+    "status": "awaiting_candidate",
+    "slots": [
+      { "business_days_from_now": 1, "utc_time": "14:00" },
+      { "business_days_from_now": 1, "utc_time": "18:30" },
+      { "business_days_from_now": 2, "utc_time": "15:00" }
+    ]
+  },
+  {
+    "candidate_id": 5,
+    "interviewer_id": 1,
+    "status": "confirmed",
+    "slots": [
+      { "business_days_from_now": 1, "utc_time": "16:00" }
+    ]
+  },
+  {
+    "candidate_id": 6,
+    "interviewer_id": 2,
+    "status": "completed",
+    "slots": [
+      { "business_days_from_now": -2, "utc_time": "15:00" }
+    ],
+    "feedback": {
+      "recommendation": "hire",
+      "notes": "Clear explanation of the ledger project and how he tested it. He is young and energetic, so he would fit our culture. Did not get to SQL tuning."
+    }
+  },
+  {
+    "candidate_id": 7,
+    "interviewer_id": 1,
+    "status": "completed",
+    "slots": [
+      { "business_days_from_now": -6, "utc_time": "15:00" }
+    ],
+    "feedback": {
+      "recommendation": "hire",
+      "notes": "Gave specific retention numbers and explained how she handled two at-risk accounts."
+    }
+  },
+  {
+    "candidate_id": 8,
+    "interviewer_id": 2,
+    "status": "completed",
+    "slots": [
+      { "business_days_from_now": -9, "utc_time": "15:00" }
+    ],
+    "feedback": {
+      "recommendation": "hire",
+      "notes": "Walked through payment retries in detail and found the bug in our sample code."
+    }
+  },
+  {
+    "candidate_id": 9,
+    "interviewer_id": 1,
+    "status": "completed",
+    "slots": [
+      { "business_days_from_now": -15, "utc_time": "15:00" }
+    ],
+    "feedback": {
+      "recommendation": "hire",
+      "notes": "Good examples of renewal conversations. Asked useful questions about our onboarding."
+    }
+  }
+]

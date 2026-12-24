@@ -1,0 +1,242 @@
+[
+  {
+    "id": 1,
+    "full_name": "Maya Torres",
+    "email": "maya.torres@example.com",
+    "linkedin_url": "https://www.linkedin.com/in/maya-torres-example",
+    "portfolio_url": null,
+    "applied_role": "ai-product-operator",
+    "status": "applied",
+    "applied_days_ago": 0,
+    "years_experience": 6,
+    "skills": ["Python", "SQL", "Claude API", "Zapier"],
+    "employers": ["Brightwater Logistics", "Fernhill Labs"],
+    "achievements": [
+      "Built a support triage tool that cut first-reply time from 9 hours to 2"
+    ],
+    "education": ["BA, Example State University"],
+    "screening": {
+      "score": null,
+      "gaps": ["No payroll or HR experience"]
+    }
+  },
+  {
+    "id": 2,
+    "full_name": "Daniel Reyes",
+    "email": "daniel.reyes@example.com",
+    "linkedin_url": "https://www.linkedin.com/in/daniel-reyes-example",
+    "portfolio_url": null,
+    "applied_role": "ai-product-operator",
+    "status": "screened",
+    "applied_days_ago": 2,
+    "years_experience": 2,
+    "skills": ["Excel", "Notion", "ChatGPT"],
+    "employers": ["Oakline Retail"],
+    "achievements": [
+      "Organized weekly reporting for 14 stores"
+    ],
+    "education": ["BA, Example State University"],
+    "screening": {
+      "score": 52,
+      "gaps": [
+        "No shipped AI workflow and no API experience"
+      ]
+    }
+  },
+  {
+    "id": 3,
+    "full_name": "Priya Nair",
+    "email": "priya.nair@example.com",
+    "linkedin_url": "https://www.linkedin.com/in/priya-nair-example",
+    "portfolio_url": "https://github.com/priya-nair-example",
+    "applied_role": "ai-product-operator",
+    "status": "shortlisted",
+    "applied_days_ago": 3,
+    "years_experience": 7,
+    "skills": ["TypeScript", "SQL", "Slack API", "Prompt design"],
+    "employers": ["Cobalt Payments", "Juniper Health"],
+    "achievements": [
+      "Automated invoice review, saving 30 hours a week"
+    ],
+    "education": ["BA, Example State University"],
+    "screening": {
+      "score": 88,
+      "gaps": [
+        "Little people-management experience"
+      ]
+    }
+  },
+  {
+    "id": 4,
+    "full_name": "Tom Becker",
+    "email": "tom.becker@example.com",
+    "linkedin_url": "https://www.linkedin.com/in/tom-becker-example",
+    "portfolio_url": null,
+    "applied_role": "ai-product-operator",
+    "status": "shortlisted",
+    "applied_days_ago": 3,
+    "years_experience": 5,
+    "skills": ["Python", "Airtable", "OpenAI API", "SQL"],
+    "employers": ["Larkspur Media"],
+    "achievements": [
+      "Launched an internal search tool used by 200 people"
+    ],
+    "education": ["BA, Example State University"],
+    "screening": {
+      "score": 81,
+      "gaps": [
+        "Has not worked in a regulated industry"
+      ]
+    }
+  },
+  {
+    "id": 5,
+    "full_name": "Grace Kim",
+    "email": "grace.kim@example.com",
+    "linkedin_url": "https://www.linkedin.com/in/grace-kim-example",
+    "portfolio_url": "https://grace-kim.example.com",
+    "applied_role": "ai-product-operator",
+    "status": "in_interview",
+    "applied_days_ago": 6,
+    "years_experience": 8,
+    "skills": ["TypeScript", "Postgres", "Webhooks", "Claude API"],
+    "employers": ["Summit Payroll", "Harbor Analytics"],
+    "achievements": [
+      "Led a payroll integration used by 40 customers"
+    ],
+    "education": ["BA, Example State University"],
+    "screening": {
+      "score": 91,
+      "gaps": [
+        "Mostly small-company experience"
+      ]
+    }
+  },
+  {
+    "id": 6,
+    "full_name": "Omar Haddad",
+    "email": "omar.haddad@example.com",
+    "linkedin_url": "https://www.linkedin.com/in/omar-haddad-example",
+    "portfolio_url": "https://github.com/omar-haddad-example",
+    "applied_role": "backend-engineer-payroll",
+    "status": "in_interview",
+    "applied_days_ago": 9,
+    "years_experience": 5,
+    "skills": ["Go", "Postgres", "Kafka", "AWS"],
+    "employers": ["Trellis Bank", "Northgate Software"],
+    "achievements": [
+      "Rebuilt a payment ledger with zero downtime"
+    ],
+    "education": ["BA, Example State University"],
+    "screening": {
+      "score": 84,
+      "gaps": ["Limited frontend work"]
+    }
+  },
+  {
+    "id": 7,
+    "full_name": "Lena Fischer",
+    "email": "lena.fischer@example.com",
+    "linkedin_url": "https://www.linkedin.com/in/lena-fischer-example",
+    "portfolio_url": null,
+    "applied_role": "customer-success-manager",
+    "status": "offer",
+    "applied_days_ago": 14,
+    "years_experience": 6,
+    "skills": ["Onboarding", "Salesforce", "HR software"],
+    "employers": ["Peoplewise HR", "Quill Systems"],
+    "achievements": [
+      "Raised customer retention from 84% to 93%"
+    ],
+    "education": ["BA, Example State University"],
+    "screening": {
+      "score": 86,
+      "gaps": ["No SQL"]
+    },
+    "decision": {
+      "interviewer_id": 1,
+      "reason": "Strong interview, team agrees"
+    }
+  },
+  {
+    "id": 8,
+    "full_name": "Samuel Wright",
+    "email": "samuel.wright@example.com",
+    "linkedin_url": "https://www.linkedin.com/in/samuel-wright-example",
+    "portfolio_url": "https://samuel-wright.example.com",
+    "applied_role": "backend-engineer-payroll",
+    "status": "offer_signed",
+    "applied_days_ago": 18,
+    "years_experience": 7,
+    "skills": ["TypeScript", "Postgres", "Stripe API"],
+    "employers": ["Cedar Finance", "Bluefin Apps"],
+    "achievements": ["Cut payment failures by 35%"],
+    "education": ["BA, Example State University"],
+    "screening": {
+      "score": 90,
+      "gaps": ["No Go experience"]
+    },
+    "decision": {
+      "interviewer_id": 1,
+      "reason": "Strong interview, team agrees"
+    }
+  },
+  {
+    "id": 9,
+    "full_name": "Nina Petrova",
+    "email": "nina.petrova@example.com",
+    "linkedin_url": "https://www.linkedin.com/in/nina-petrova-example",
+    "portfolio_url": null,
+    "applied_role": "customer-success-manager",
+    "status": "onboarded",
+    "applied_days_ago": 28,
+    "years_experience": 4,
+    "skills": ["Account management", "Intercom", "Payroll software"],
+    "employers": ["Maplecrest Payroll"],
+    "achievements": [
+      "Managed 45 accounts with 98% renewal"
+    ],
+    "education": ["BA, Example State University"],
+    "screening": {
+      "score": 85,
+      "gaps": [
+        "Has not managed enterprise accounts"
+      ]
+    },
+    "decision": {
+      "interviewer_id": 1,
+      "reason": "Strong interview, team agrees"
+    },
+    "onboarding": {
+      "slack_user_id": "UMOCKNINA",
+      "welcome_message": "Welcome, Nina! (demo)"
+    }
+  },
+  {
+    "id": 10,
+    "full_name": "Kevin Brooks",
+    "email": "kevin.brooks@example.com",
+    "linkedin_url": "https://www.linkedin.com/in/kevin-brooks-example",
+    "portfolio_url": null,
+    "applied_role": "backend-engineer-payroll",
+    "status": "rejected",
+    "applied_days_ago": 8,
+    "years_experience": 1,
+    "skills": ["HTML", "WordPress"],
+    "employers": ["Self-employed"],
+    "achievements": [
+      "Built 12 small business websites"
+    ],
+    "education": ["BA, Example State University"],
+    "screening": {
+      "score": 41,
+      "gaps": [
+        "No backend or database experience"
+      ]
+    },
+    "decision": {
+      "interviewer_id": 2,
+      "reason": "Role needs backend experience"
+    }
+  }
+]

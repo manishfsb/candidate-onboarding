@@ -1,0 +1,32 @@
+[
+  {
+    "candidate_id": 7,
+    "manager_id": 1,
+    "status": "sent",
+    "base_salary": 92000,
+    "currency": "USD",
+    "compensation_structure": "Paid twice a month",
+    "equity": "4,000 stock options over four years",
+    "starts_in_business_days": 15
+  },
+  {
+    "candidate_id": 8,
+    "manager_id": 2,
+    "status": "signed",
+    "base_salary": 148000,
+    "currency": "USD",
+    "compensation_structure": "Paid twice a month",
+    "equity": "4,000 stock options over four years",
+    "starts_in_business_days": 15
+  },
+  {
+    "candidate_id": 9,
+    "manager_id": 1,
+    "status": "signed",
+    "base_salary": 88000,
+    "currency": "USD",
+    "compensation_structure": "Paid twice a month",
+    "equity": "4,000 stock options over four years",
+    "starts_in_business_days": 15
+  }
+]

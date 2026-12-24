@@ -1,0 +1,92 @@
+[
+  {
+    "id": 11,
+    "slug": "ai-product-operator",
+    "title": "AI Product Operator",
+    "team": "Operations",
+    "location": "Remote (US)",
+    "experience_level": "Senior",
+    "status": "open",
+    "shortlist_threshold": 75,
+    "interviewer_id": 1,
+    "summary": "Build and run the internal AI tools that our hiring, finance and support teams use every day.",
+    "responsibilities": [
+      "Find slow manual work and replace it with reliable AI-assisted workflows",
+      "Connect language models to tools such as Slack, calendars and our database",
+      "Measure whether each tool saves time, and fix or remove the ones that do not",
+      "Train non-technical teams to use what you build"
+    ],
+    "requirements": [
+      "4+ years in product, operations or engineering",
+      "Has shipped at least one AI workflow that people use",
+      "Comfortable with APIs, SQL and webhooks",
+      "Clear written communication"
+    ]
+  },
+  {
+    "id": 12,
+    "slug": "backend-engineer-payroll",
+    "title": "Backend Engineer, Payroll",
+    "team": "Engineering",
+    "location": "New York, NY (hybrid)",
+    "experience_level": "Mid-level",
+    "status": "open",
+    "shortlist_threshold": 75,
+    "interviewer_id": 2,
+    "summary": "Build the services that calculate and send payroll correctly and on time.",
+    "responsibilities": [
+      "Design and run payroll calculation services",
+      "Build integrations with banks and tax agencies",
+      "Write tests for money movement and edge cases",
+      "Share the on-call rotation"
+    ],
+    "requirements": [
+      "3+ years of backend experience",
+      "Strong TypeScript, Go or Java",
+      "Good knowledge of Postgres and transactions",
+      "Experience with payments, payroll or accounting is a plus"
+    ]
+  },
+  {
+    "id": 13,
+    "slug": "customer-success-manager",
+    "title": "Customer Success Manager",
+    "team": "Customer Success",
+    "location": "Remote (US or Canada)",
+    "experience_level": "Mid-level",
+    "status": "open",
+    "shortlist_threshold": 75,
+    "interviewer_id": 1,
+    "summary": "Help new customers launch, stay healthy and get value from the product.",
+    "responsibilities": [
+      "Own onboarding for 20 to 30 customers",
+      "Run regular reviews and spot accounts at risk",
+      "Turn customer feedback into clear product requests"
+    ],
+    "requirements": [
+      "3+ years in customer success or account management",
+      "Experience with HR, payroll or finance software",
+      "Able to explain technical topics simply"
+    ]
+  },
+  {
+    "id": 14,
+    "slug": "product-designer",
+    "title": "Product Designer",
+    "team": "Design",
+    "location": "Remote (US)",
+    "experience_level": "Senior",
+    "status": "paused",
+    "shortlist_threshold": 75,
+    "interviewer_id": 2,
+    "summary": "Design clear tools for people who run payroll and HR.",
+    "responsibilities": [
+      "Lead design from research to shipped product",
+      "Maintain the design system"
+    ],
+    "requirements": [
+      "5+ years of product design",
+      "A portfolio of shipped business software"
+    ]
+  }
+]

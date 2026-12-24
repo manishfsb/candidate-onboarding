@@ -7,6 +7,12 @@ import { startScreening } from "@/lib/start-screening";
 import { STATUSES, transition, type Status } from "@/lib/status";
 import { handleOnce, verifyFireflies, verifySlack } from "@/lib/webhooks";
 
+// Seeding must not replace the demo resumes in the app's local files.
+vi.mock("@/lib/adapters/storage", async (original) => ({
+  ...(await original<typeof import("@/lib/adapters/storage")>()),
+  saveFile: vi.fn(),
+}));
+
 const app = (n: number) => `00000000-0000-4000-8000-${String(200 + n).padStart(12, "0")}`;
 const human = { type: "human", name: "Rachel Stone" } as const;
 const ai = { type: "ai", name: "Claude" } as const;
