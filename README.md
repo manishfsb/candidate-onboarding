@@ -4,16 +4,24 @@ An AI-assisted hiring pipeline, from job listing to the new hire's first day on 
 
 ## Run it
 
-Needs Node 22 or newer. No keys are required: any service without a key runs as a mock, and the dashboard says which.
+Needs Node 22 or newer. No service keys are required: any service without a key runs as a mock, and the dashboard says which.
+
+1. Copy `.env.example` to `.env.local` and set `ADMIN_PASSWORD` to a password of your choice.
+2. Start the app:
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open http://localhost:3000. The hiring dashboard is at `/admin`.
+There are two separate areas:
 
-- Copy `.env.example` to `.env.local` and add keys to turn on real services.
+- **Careers pages:** http://localhost:3000. Open to everyone, with no links to the dashboard.
+- **Hiring dashboard:** http://localhost:3000/admin. Sign in as `admin` with your `ADMIN_PASSWORD`. It stays closed until that is set.
+
+Useful to know:
+
+- Add keys to `.env.local` to turn on real services. Restart the app after changing it.
 - With `DATABASE_URL` set, run `npm run db:setup` once to create the tables and demo candidates.
 - `npm run db:reset-local` deletes the local demo database. Stop the app first.
 - `npm run check` runs the type check, lint, tests and build.

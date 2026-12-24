@@ -1,12 +1,15 @@
 import { headers } from "next/headers";
 import { safeEqual } from "./crypto";
 
+const adminPassword = () => process.env.ADMIN_PASSWORD?.trim();
+
+/** Without a password the dashboard stays closed, on a developer's machine too. */
+export const isAdminSetUp = () => Boolean(adminPassword());
+
 /** Checks the browser's user name and password prompt. User name: admin. */
 export function isAdmin(authorization: string | null): boolean {
-  const password = process.env.ADMIN_PASSWORD;
-  // Open on a developer's machine, closed when deployed without a password.
-  if (!password) return process.env.NODE_ENV !== "production";
-  if (!authorization?.startsWith("Basic ")) return false;
+  const password = adminPassword();
+  if (!password || !authorization?.startsWith("Basic ")) return false;
   const given = Buffer.from(authorization.slice(6), "base64").toString("utf8");
   return safeEqual(given, `admin:${password}`);
 }
