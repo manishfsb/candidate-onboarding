@@ -6,6 +6,7 @@ import type { Status } from "../status";
 import type { Db } from "./index";
 import { parseFixtures, rawFixtures, SLOT_MINUTES, type Candidate, type Fixtures, type Interview, type Offer } from "./fixtures/schema";
 import { simplePdf } from "./simple-pdf";
+import { seedPostings } from "./seed-postings";
 
 /**
  * Adds the fictional people and jobs in ./fixtures. Edit the JSON files there to change them.
@@ -79,9 +80,9 @@ function resumeFor(data: Fixtures, c: Candidate): Buffer {
   ]);
 }
 
-/** Adds the demo data. Does nothing, and returns false, if any job already exists. */
+/** Seed a fresh demo or add missing postings to an existing demo without reseeding people. */
 export async function seed(db: Db): Promise<boolean> {
-  if ((await db.query("select 1 from jobs limit 1")).length) return false;
+  if ((await db.query("select 1 from jobs limit 1")).length) return db.tx(seedPostings);
 
   const data = parseFixtures(rawFixtures);
   await prepareStorage();
@@ -108,6 +109,7 @@ export async function seed(db: Db): Promise<boolean> {
     for (const i of data.interviews) await addInterview(t, data, i);
     for (const o of data.offers) await addOffer(t, data, o);
     for (const c of data.candidates) await addOnboarding(t, c);
+    await seedPostings(t);
     return true;
   });
 }

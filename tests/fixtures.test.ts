@@ -3,6 +3,7 @@ import { saveFile } from "@/lib/adapters/storage";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import { parseFixtures, rawFixtures, type Fixtures } from "@/lib/db/fixtures/schema";
 import { seed } from "@/lib/db/seed";
+import postings from "@/lib/db/fixtures/niural-jobs.json";
 
 // Resumes are captured here, so tests never write to the app's local files.
 vi.mock("@/lib/adapters/storage", async (original) => ({
@@ -116,8 +117,12 @@ describe("seeding", () => {
 
   it("adds every record, keeps the known ids, and changes nothing the second time", async () => {
     expect(await seed(db)).toBe(true);
-    const tables = ["interviewers", "jobs", "candidates", "interviews", "offers"] as const;
+    const tables = ["interviewers", "candidates", "interviews", "offers"] as const;
     for (const table of tables) expect(await count(table)).toBe(rawFixtures[table].length);
+    expect(await count("jobs")).toBe(rawFixtures.jobs.length + postings.jobs.length);
+    expect(await db.query("select status, count(*)::int as n from jobs group by status order by status")).toEqual([
+      { status: "closed", n: 3 }, { status: "open", n: 33 }, { status: "paused", n: 1 },
+    ]);
     expect(await count("onboarding")).toBe(1);
     expect(saveFile).toHaveBeenCalledTimes(rawFixtures.candidates.length);
 
@@ -133,8 +138,40 @@ describe("seeding", () => {
     expect((await db.query<{ id: string }>("select id from offers order by id")).map((o) => o.id)).toEqual([407, 408, 409].map(uuid));
 
     expect(await seed(db)).toBe(false);
+    expect(await count("jobs")).toBe(rawFixtures.jobs.length + postings.jobs.length);
     for (const table of tables) expect(await count(table)).toBe(rawFixtures[table].length);
     expect(saveFile).toHaveBeenCalledTimes(rawFixtures.candidates.length);
+  });
+
+  it("upgrades the original demo once without changing applications, offers, files or later edits", async () => {
+    await seed(db);
+    const ids = postings.jobs.map((job) => job.id);
+    await db.query("delete from jobs where id = any($1::uuid[])", [ids]);
+    await db.query("update jobs set status = 'open' where status = 'closed'");
+    const applications = await db.query("select * from applications order by id");
+    const offers = await db.query("select * from offers order by id");
+    vi.mocked(saveFile).mockClear();
+    expect((await Promise.all([seed(db), seed(db)])).sort()).toEqual([false, true]);
+    expect(await db.query("select id from jobs where status = 'open'")).toHaveLength(33);
+    expect(await db.query("select * from applications order by id")).toEqual(applications);
+    expect(await db.query("select * from offers order by id")).toEqual(offers);
+    expect(saveFile).not.toHaveBeenCalled();
+    await db.query("update jobs set status = 'paused' where id = $1", [ids[0]]);
+    await db.query("update jobs set status = 'open' where id = $1", [uuid(11)]);
+    expect(await seed(db)).toBe(false);
+    expect(await db.query("select status from jobs where id = $1", [ids[0]])).toEqual([{ status: "paused" }]);
+    expect(await db.query("select status from jobs where id = $1", [uuid(11)])).toEqual([{ status: "open" }]);
+  });
+
+  it("leaves unrelated job data alone", async () => {
+    await db.query("insert into interviewers (id, name, email) values ($1, 'Test', 'test@example.com')", [uuid(1)]);
+    await db.query(
+      `insert into jobs (slug, title, team, location, experience_level, summary, responsibilities, requirements, interviewer_id)
+       values ('other', 'Other', 'Demo', 'Remote', 'Junior', 'Test', '{}', '{}', $1)`, [uuid(1)],
+    );
+    expect(await seed(db)).toBe(false);
+    expect(await db.query("select slug, status from jobs")).toEqual([{ slug: "other", status: "open" }]);
+    expect(saveFile).not.toHaveBeenCalled();
   });
 
   it("saves nothing when a file has a problem", async () => {
