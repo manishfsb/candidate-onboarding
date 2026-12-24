@@ -46,25 +46,80 @@ async function sendOnce(
   return "sent";
 }
 
-/** Plain-text email in the format Gmail expects. Exported for tests. */
-export function buildEmail(to: string, subject: string, text: string): string {
-  // A line break in an address could add hidden recipients.
-  if (!/^[^\s@<>,;]+@[^\s@<>,;]+$/.test(to)) throw new Error("Invalid email address");
-  const body = Buffer.from(text, "utf8").toString("base64").replace(/.{76}/g, "$&\r\n");
-  const encodedSubject = Buffer.from(subject.replace(/[\r\n]+/g, " "), "utf8").toString("base64");
+function encodeBody(content: Buffer): string {
+  return content.toString("base64").replace(/.{76}(?=.)/g, "$&\r\n");
+}
+
+function emailPart(type: "plain" | "html", content: string): string {
   return [
-    `To: ${to}`,
-    `Subject: =?UTF-8?B?${encodedSubject}?=`,
-    "MIME-Version: 1.0",
-    'Content-Type: text/plain; charset="UTF-8"',
+    `Content-Type: text/${type}; charset="UTF-8"`,
     "Content-Transfer-Encoding: base64",
     "",
-    body,
+    encodeBody(Buffer.from(content)),
   ].join("\r\n");
 }
 
-export async function sendEmail(message: Message & { subject: string }): Promise<SendResult> {
-  const raw = Buffer.from(buildEmail(message.to, message.subject, message.text)).toString("base64url");
+type InlinePngs = Record<string, Buffer>;
+
+// Group the images with the HTML only, so the plain-text alternative stands alone.
+function htmlPart(html: string, inlinePngs?: InlinePngs): string {
+  const body = emailPart("html", html);
+  const images = Object.entries(inlinePngs ?? {});
+  if (!images.length) return body;
+
+  const boundary = "niural-related";
+  const parts = [
+    `Content-Type: multipart/related; type="text/html"; boundary="${boundary}"`,
+    "",
+    `--${boundary}`,
+    body,
+  ];
+  for (const [id, png] of images) {
+    if (!/^[a-z0-9-]+$/i.test(id)) throw new Error("Invalid inline image ID");
+    parts.push(
+      `--${boundary}`,
+      "Content-Type: image/png",
+      `Content-ID: <${id}@portal.local>`,
+      "Content-Disposition: inline",
+      "Content-Transfer-Encoding: base64",
+      "",
+      encodeBody(png),
+    );
+  }
+  return [...parts, `--${boundary}--`, ""].join("\r\n");
+}
+
+/** Gmail uses the last supported alternative. Always include a plain-text version. */
+export function buildEmail(to: string, subject: string, text: string, html?: string, inlinePngs?: InlinePngs): string {
+  // A line break in an address could add hidden recipients.
+  if (!/^[^\s@<>,;]+@[^\s@<>,;]+$/.test(to)) throw new Error("Invalid email address");
+  const encodedSubject = Buffer.from(subject.replace(/[\r\n]+/g, " "), "utf8").toString("base64");
+  const headers = [
+    `To: ${to}`,
+    `Subject: =?UTF-8?B?${encodedSubject}?=`,
+    "MIME-Version: 1.0",
+  ];
+  const plain = emailPart("plain", text);
+  if (!html) return [...headers, plain].join("\r\n");
+
+  // Base64 bodies cannot contain a delimiter beginning with two hyphens.
+  const boundary = "niural-alternative";
+  return [
+    ...headers,
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    "",
+    `--${boundary}`,
+    plain,
+    `--${boundary}`,
+    htmlPart(html, inlinePngs),
+    `--${boundary}--`,
+    "",
+  ].join("\r\n");
+}
+
+export async function sendEmail(message: Message & { subject: string; html?: string; inlinePngs?: InlinePngs }): Promise<SendResult> {
+  const { to, subject, text, html, inlinePngs } = message;
+  const raw = Buffer.from(buildEmail(to, subject, text, html, inlinePngs)).toString("base64url");
   return sendOnce("email", message, isLive.google(), async () =>
     requestJson("Gmail", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
       method: "POST",

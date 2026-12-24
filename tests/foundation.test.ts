@@ -220,6 +220,27 @@ describe("messages", () => {
   it("does not let an address or subject add extra headers", () => {
     expect(() => buildEmail("a@example.com\r\nBcc: b@example.com", "Hi", "x")).toThrow(/Invalid/);
     expect(buildEmail("a@example.com", "Hi\r\nBcc: b@example.com", "x")).not.toMatch(/^Bcc/m);
+    expect(() => buildEmail(email.to, email.subject, email.text, "<p>Hello</p>", {
+      "image\r\nBcc: b@example.com": Buffer.alloc(1),
+    })).toThrow(/Invalid inline image ID/);
+  });
+
+  it("keeps text-only mail compatible and places optional HTML after the fallback", () => {
+    const plain = buildEmail(email.to, email.subject, email.text);
+    expect(plain).toContain("Content-Type: text/plain");
+    expect(plain).not.toContain("multipart/");
+    const html = "<strong>Hello</strong>";
+    const raw = buildEmail(email.to, email.subject, email.text, html);
+    const boundary = raw.match(/multipart\/alternative; boundary="([^"]+)"/)?.[1];
+    expect(boundary).toBeTruthy();
+    const parts = raw.split(`--${boundary}`);
+    expect(parts).toHaveLength(4);
+    expect(parts[1]).toContain("Content-Type: text/plain");
+    expect(parts[2]).toContain("Content-Type: text/html");
+    expect(parts[3].trim()).toBe("--");
+    const decode = (part: string) => Buffer.from(part.split("\r\n\r\n")[1], "base64").toString();
+    expect(decode(parts[1])).toBe(email.text);
+    expect(decode(parts[2])).toBe(html);
   });
 });
 
