@@ -1,24 +1,36 @@
-import { getDb } from "@/lib/db";
+import { openJobs } from "@/features/portal/jobs";
+import { RoleList } from "@/features/portal/role-list";
+import { Sky } from "@/features/portal/sky";
+import styles from "@/features/portal/portal.module.css";
 
 export const dynamic = "force-dynamic";
+export const metadata = {
+  title: "Careers at Niural",
+  description: "Explore open roles and apply to join Niural.",
+};
 
-/** Placeholder. Phase 1 replaces this page. */
 export default async function CareersPage() {
-  const db = await getDb();
-  const jobs = await db.query<{ id: string; title: string; team: string; location: string }>(
-    "select id, title, team, location from jobs where status = 'open' order by title",
-  );
+  const jobs = await openJobs();
   return (
-    <>
-      <h1 className="text-2xl font-semibold">Open roles</h1>
-      <ul className="mt-6 divide-y divide-stone-200">
-        {jobs.map((job) => (
-          <li key={job.id} className="py-4">
-            <p className="font-medium">{job.title}</p>
-            <p className="text-sm text-stone-600">{job.team}, {job.location}</p>
-          </li>
-        ))}
-      </ul>
-    </>
+    <div className={styles.portal}>
+      <div className={styles.banner}>
+        <Sky />
+        <div className="relative min-[671px]:w-[54%]">
+          <p className="mb-2 text-sm font-semibold tracking-wide text-blue-800">Demo portal · December 24, 2026</p>
+          <h1 className="text-[clamp(2rem,5.4vw,3.625rem)] leading-tight font-bold tracking-[-0.055em]">
+            Careers at <span className="text-blue-700">Niural</span>
+          </h1>
+          <h2 className="mt-3 text-lg font-semibold tracking-tight md:text-xl">
+            Invent Today. Shape Tomorrow.
+          </h2>
+          <p className="mt-2 max-w-[25rem] leading-relaxed text-slate-700 md:text-lg">
+            We are a team with massive ambitions. If your heart jumps a little when you read what&apos;s
+            <br />
+            below, reach out.
+          </p>
+        </div>
+      </div>
+      <RoleList jobs={jobs} />
+    </div>
   );
 }

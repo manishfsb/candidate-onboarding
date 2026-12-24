@@ -1,0 +1,137 @@
+.portal {
+  color: #14213b;
+  --blue: #284fc7;
+}
+
+.portal :is(a, button, select, input):focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 4px;
+}
+
+/* The shared header stays in place. Limit public navigation styles to portal pages. */
+:global(body):has(.portal) > header {
+  border-color: #e5e9f1;
+
+  nav {
+    align-items: center;
+    justify-content: space-between;
+    padding-block: 1rem;
+    color: #475569;
+    font-weight: 500;
+  }
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: 2.5rem;
+  }
+
+  a:first-child {
+    color: #14213b;
+    font-weight: 700;
+    font-size: 1.25rem;
+    letter-spacing: -.04em;
+  }
+
+  a:first-child::before {
+    content: "";
+    width: 1.8rem;
+    height: 1.8rem;
+    background: #315ce4;
+    clip-path: polygon(0 25%, 100% 3%, 68% 92%, 42% 67%, 25% 80%, 26% 52%, 84% 15%, 24% 43%);
+  }
+
+  a:hover {
+    color: #284fc7;
+  }
+}
+
+.banner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  min-height: 16.5rem;
+  padding: 2.75rem;
+  border-radius: 1.25rem;
+  background: #eaf1ff;
+}
+
+@media (max-width: 960px) {
+  .banner {
+    min-height: 14rem;
+    padding: 2rem;
+  }
+
+  .banner svg {
+    height: auto;
+    width: 47%;
+  }
+}
+
+@media (max-width: 670px) {
+  .banner {
+    align-items: flex-start;
+    padding: 1.5rem 1.25rem 9rem;
+  }
+
+  .banner svg {
+    width: 17rem;
+  }
+}
+
+.button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 2.875rem;
+  padding: .75rem 1.35rem;
+  gap: .65rem;
+  border-radius: .65rem;
+  color: white;
+  background: var(--blue);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: #193ba7;
+}
+
+.button:disabled {
+  cursor: progress;
+  opacity: .7;
+}
+
+.field {
+  display: block;
+  border: 1px solid #bec8da;
+  border-radius: .625rem;
+  width: 100%;
+  min-width: 0;
+  min-height: 3rem;
+  padding: .65rem .85rem;
+  background-color: white;
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.field[aria-invalid="true"] {
+  border-color: #b91c1c;
+}
+
+.field[type="file"] {
+  padding: .4rem;
+  cursor: pointer;
+}
+
+.field::file-selector-button {
+  margin-right: .75rem;
+  border-radius: .4rem;
+  padding: .35rem .65rem;
+  color: #1e40af;
+  background: #eaf1ff;
+  font-weight: 500;
+  cursor: pointer;
+}
