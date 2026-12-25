@@ -250,11 +250,12 @@ describe("start screening", () => {
   it("saves a failure on the application, and leaves finished ones alone", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await startScreening(app(2))).toBe("skipped");
+    await db.query("update applications set resume_path = 'missing/resume.pdf' where id = $1", [app(1)]);
     expect(await startScreening(app(1))).toBe("failed");
     const [row] = await db.query<{ screening_error: string }>(
       "select screening_error from applications where id = $1",
       [app(1)],
     );
-    expect(row.screening_error).toMatch(/not built yet/);
+    expect(row.screening_error).toMatch(/could not be opened/);
   });
 });
