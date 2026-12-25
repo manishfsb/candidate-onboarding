@@ -18,6 +18,7 @@ import { simplePdf } from "@/lib/db/simple-pdf";
 import { buildEmail } from "@/lib/adapters/messages";
 import { saveFile } from "@/lib/adapters/storage";
 import { startScreening } from "@/lib/start-screening";
+import { seedDemo } from "./helpers/demo";
 
 const after = vi.hoisted(() => vi.fn<(work: () => Promise<void>) => void>());
 vi.mock("next/server", () => ({ after }));
@@ -30,7 +31,7 @@ beforeAll(async () => {
   for (const key of [...google, "DATABASE_URL", "SUPABASE_URL", "SUPABASE_SECRET_KEY"]) vi.stubEnv(key, "");
   db = await openLocal();
   await migrate(db);
-  await seed(db);
+  await seedDemo(db);
   (globalThis as unknown as { __db: Promise<Db> }).__db = Promise.resolve(db);
   vi.clearAllMocks();
 });
