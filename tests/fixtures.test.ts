@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import interviewers from "@/lib/db/fixtures/interviewers.json";
 import postings from "@/lib/db/fixtures/niural-jobs.json";
-import { seed } from "@/lib/db/seed";
+import { OPTIONAL_PREFIX, seed } from "@/lib/db/seed";
 import { seedDemo } from "./helpers/demo";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -28,6 +28,24 @@ describe("seeding", () => {
       "select distinct j.team, i.name from jobs j join interviewers i on i.id = j.interviewer_id",
     );
     for (const { team, name } of teams) expect(name, team).toBe(team === "Engineering" ? "Marcus Lee" : "Rachel Stone");
+  });
+
+  it("marks only the items under a nice-to-have heading as optional", async () => {
+    await seed(db);
+    const optionalHeadings = ["Nice to have", "Nice to Have", "Nice-to-Have", "Bonus Points", "Preferred Skills"];
+    const stored = new Map((await db.query<{ id: string; requirements: string[] }>("select id, requirements from jobs")).map((job) => [job.id, job.requirements]));
+    let marked = 0;
+    for (const job of postings.jobs) {
+      const expected = job.sections.flatMap((section) => {
+        if (!("field" in section) || section.field !== "requirements") return [];
+        const optional = optionalHeadings.includes(section.heading ?? "");
+        return (section.bullets ?? []).map((bullet) => (optional ? OPTIONAL_PREFIX : "") + bullet);
+      });
+      expect(stored.get(job.id), job.slug).toEqual(expected);
+      expect(expected.some((item) => !item.startsWith(OPTIONAL_PREFIX)), job.slug).toBe(true);
+      if (expected.some((item) => item.startsWith(OPTIONAL_PREFIX))) marked++;
+    }
+    expect(marked).toBe(12);
   });
 
   it("adds a missing role back without changing edited roles, interviewers or applicants", async () => {

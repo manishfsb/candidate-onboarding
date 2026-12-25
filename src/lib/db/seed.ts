@@ -25,6 +25,10 @@ const posting = z.object({
   })).min(1),
 });
 
+/** Jobs keep one list of requirements, so optional ones say so in their text. Scoring reads this wording. */
+const OPTIONAL_HEADING = /nice[ -]to[ -]have|bonus|preferred/i;
+export const OPTIONAL_PREFIX = "Nice to have: ";
+
 // Validate the bundled data before setup opens a transaction.
 const [general, engineering] = z.tuple([
   z.object({ id: z.int(), name: text, email: z.email() }),
@@ -38,7 +42,11 @@ for (const key of ["id", "slug"] as const) {
 }
 const postings = parsed.map((job) => {
   const bullets = (field: "responsibilities" | "requirements") => {
-    const items = job.sections.flatMap((s) => s.field === field ? s.bullets ?? [] : []);
+    const items = job.sections.flatMap((s) => {
+      if (s.field !== field) return [];
+      const prefix = field === "requirements" && OPTIONAL_HEADING.test(s.heading ?? "") ? OPTIONAL_PREFIX : "";
+      return (s.bullets ?? []).map((bullet) => prefix + bullet);
+    });
     if (!items.length) throw new Error(`niural-jobs.json: ${job.slug} has no ${field}`);
     return items;
   };

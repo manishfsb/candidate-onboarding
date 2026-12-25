@@ -13,7 +13,7 @@ import { readResume } from "@/features/portal/resume";
 import { submissionLimits } from "@/features/portal/submission-limits";
 import { config } from "@/lib/config";
 import { migrate, openLocal, type Db } from "@/lib/db";
-import { seed } from "@/lib/db/seed";
+import { OPTIONAL_PREFIX, seed } from "@/lib/db/seed";
 import { simplePdf } from "@/lib/db/simple-pdf";
 import { buildEmail } from "@/lib/adapters/messages";
 import { saveFile } from "@/lib/adapters/storage";
@@ -183,7 +183,8 @@ describe("public pages", () => {
       }
       expect(job.responsibilities.length).toBeGreaterThan(0);
       expect(job.requirements.length).toBeGreaterThan(0);
-      for (const text of [job.summary, ...job.responsibilities, ...job.requirements]) expect(detail).toContain(escapeText(text));
+      const requirements = job.requirements.map((text) => text.replace(OPTIONAL_PREFIX, ""));
+      for (const text of [job.summary, ...job.responsibilities, ...requirements]) expect(detail).toContain(escapeText(text));
     }
   });
 
