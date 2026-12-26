@@ -3,6 +3,7 @@ import { When } from "@/features/scheduling/local-times";
 import { interviewType } from "@/features/scheduling/store";
 import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { answerFlags, notHeld, sendFeedback } from "./actions";
+import { openFlags } from "./check";
 import { limits } from "./config";
 import { FeedbackForm, FlagForm, NotHeldForm } from "./forms";
 import { canRecord } from "./notes";
@@ -27,10 +28,11 @@ export function InterviewerPage({ round }: { round: Round }) {
   return (
     <div className={s.page}>
       {title}
-      {slot && !started && (
+      {slot && slot.ends_at > new Date() && i.status === "confirmed" && (
         <div className={s.box}>
           <strong><When start={slot.starts_at.toISOString()} end={slot.ends_at.toISOString()} fallback={i.interviewer_timezone} /></strong>
           {i.meet_link && <p>Join here: <a href={i.meet_link}>{i.meet_link}</a></p>}
+          {round.steps.no_recording && <p><strong>The candidate does not want to be recorded.</strong> No notetaker is sent. Please do not record the call.</p>}
           {canRecord(round) && <p>The notetaker Fireflies asks to join. Tell the candidate before you let it in, and do not admit it if they would rather not be recorded.</p>}
         </div>
       )}
@@ -55,6 +57,7 @@ export function InterviewerPage({ round }: { round: Round }) {
   function AfterFeedback({ round }: { round: Round }) {
     const saved = round.feedback!;
     const check = saved.bias_check;
+    const open = check ? openFlags(check) : [];
     const analysis = transcript?.analysis;
     // Moving on to an offer ends the check, so there is nothing to wait for.
     const active = i.application_status === "in_interview";
@@ -64,12 +67,12 @@ export function InterviewerPage({ round }: { round: Round }) {
           <p role="status" className={s.box}>{active ? <>Your feedback is saved. We are checking the wording. <AutoRefresh /></> : "Your feedback is saved."}</p>
         ) : !saved.settled_at ? (
           <section className={s.section}>
-            <h2>Please look at {check.flags.length === 1 ? "one passage" : `${check.flags.length} passages`} again</h2>
+            <h2>Please look at {open.length === 1 ? "one passage" : `${open.length} passages`} again</h2>
             <p className={s.sub}>
               {check.words_only ? "Claude was not available, so a word list found this." : `Claude checked your feedback${check.compared === "transcript" ? " against the transcript" : ""}.`}{" "}
-              You decide: edit the text, or keep it and say why. {check.is_mock && <MockLabel />}
+              You decide: edit the text, or keep it and say why. Edited text is checked again. {check.is_mock && <MockLabel />}
             </p>
-            <Flags flags={check.flags} />
+            <Flags flags={open} />
             <FlagForm action={answerFlags.bind(null, i.interviewer_token)} notes={saved.notes} maxLength={limits.maxNotes} />
           </section>
         ) : (

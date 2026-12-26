@@ -75,6 +75,12 @@ export async function loadRound(db: Db, interviewId: string): Promise<Round | nu
 /** The sample transcript is not this conversation, so it never counts for or against anyone. */
 export const realTranscript = ({ transcript }: Pick<Round, "transcript">) => (transcript && !transcript.is_mock ? transcript : null);
 
+/** Sample answers, given when no AI key is set, count as little as the sample transcript. */
+export const realAnalysis = (round: Pick<Round, "transcript">) => {
+  const analysis = realTranscript(round)?.analysis;
+  return analysis && !analysis.is_mock ? analysis : null;
+};
+
 /** The interviewer ignored the reminder too, so a recruiter has to step in. */
 export function isLate({ steps, feedback }: Round): boolean {
   const reminded = steps.remind?.done_at;

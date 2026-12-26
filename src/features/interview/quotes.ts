@@ -29,12 +29,33 @@ export function contains(text: string, quote: string): boolean {
   return plain(quote).length > 0 && plain(text).includes(plain(quote));
 }
 
-const firstWord = (name: string) => plain(name).split(" ")[0];
+export interface People { candidate: string; interviewer: string }
 
-/** Only what the candidate said counts as evidence. A question from the interviewer does not. */
-export function saidByCandidate(turns: Turn[], quote: string, interviewer: string): boolean {
-  return turns.some((turn) =>
-    !/^interviewer\b/i.test(turn.speaker) && firstWord(turn.speaker) !== firstWord(interviewer) && contains(turn.text, quote));
+/** "Sam" and "Sam P." are Sam Park. "Sam Lee" is not. */
+function isNamed(speaker: string, name: string): boolean {
+  const [said, full] = [plain(speaker).split(" "), plain(name).split(" ")];
+  return said[0] === full[0] && (said.length === 1 || full.length === 1 || said.at(-1)![0] === full.at(-1)![0]);
+}
+
+/** The speakers who are certainly the candidate. When nobody can be told apart, this is empty. */
+export function candidateSpeakers(turns: Turn[], { candidate, interviewer }: People): string[] {
+  const speakers = [...new Set(turns.map((turn) => turn.speaker))];
+  const asks = speakers.filter((s) => /^interviewer\b/i.test(s) || isNamed(s, interviewer));
+  const answers = speakers.filter((s) => /^candidate\b/i.test(s) || isNamed(s, candidate));
+  const certain = answers.filter((s) => !asks.includes(s));
+  if (certain.length || answers.length) return certain;
+  // A display name can differ from the application. In a call of two, the other person is the candidate.
+  const others = speakers.filter((s) => !asks.includes(s));
+  return asks.length === 1 && others.length === 1 && !/^(unknown|speaker\b)/i.test(others[0]) ? others : [];
+}
+
+/** Only what the candidate said counts as evidence. "unclear" = the words are real, but the speaker is not certain. */
+export function whoSaid(turns: Turn[], quote: string, people: People): "candidate" | "unclear" | "someone_else" | "nobody" {
+  const said = turns.filter((turn) => contains(turn.text, quote)).map((turn) => turn.speaker);
+  if (!said.length) return "nobody";
+  const candidates = candidateSpeakers(turns, people);
+  if (said.some((speaker) => candidates.includes(speaker))) return "candidate";
+  return said.some((speaker) => !/^interviewer\b/i.test(speaker) && (!isNamed(speaker, people.interviewer) || isNamed(speaker, people.candidate))) ? "unclear" : "someone_else";
 }
 
 const PERSONAL: [RegExp, string][] = [
@@ -47,9 +68,9 @@ const PERSONAL: [RegExp, string][] = [
   [/\b(gay|lesbian|transgender|sexual orientation|girlfriend|boyfriend)\b/i, "private life"],
 ];
 
-/** A word list for personal topics. It backs up Claude and keeps the guide free of such questions. */
-export function personalTopic(text: string): { topic: string; sentence: string } | null {
-  for (const sentence of text.split(/(?<=[.!?])\s+|\n+/))
-    for (const [pattern, topic] of PERSONAL) if (pattern.test(sentence)) return { topic, sentence: sentence.trim() };
-  return null;
-}
+/** Every sentence about a personal topic, by word list. It backs up Claude and keeps the guide free of such questions. */
+export const personalTopics = (text: string): { topic: string; sentence: string }[] =>
+  text.split(/(?<=[.!?])\s+|\n+/).flatMap((sentence) => {
+    const found = PERSONAL.find(([pattern]) => pattern.test(sentence));
+    return found ? [{ topic: found[1], sentence: sentence.trim() }] : [];
+  });

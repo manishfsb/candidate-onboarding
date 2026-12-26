@@ -2,11 +2,12 @@
 
 import { refresh, revalidatePath } from "next/cache";
 import { after } from "next/server";
+import { findInterview } from "@/features/scheduling/store";
 import { requireAdmin } from "@/lib/auth";
 import { getDb, type Db } from "@/lib/db";
 import { FeedbackError, finishWithoutFeedback, reportNotHeld, settleFeedback, submitFeedback } from "./feedback";
 import { advance } from "./flow";
-import { loadSample, saveNotes } from "./notes";
+import { loadSample, saveNotes, setRecording } from "./notes";
 import { resetSteps, type StepName } from "./steps";
 import { loadRound } from "./store";
 
@@ -43,11 +44,19 @@ export async function sendFeedback(token: string, _state: FormState, form: FormD
 }
 
 export async function answerFlags(token: string, _state: FormState, form: FormData): Promise<FormState> {
-  return respond(form, (db) => settleFeedback(db, String(token), { notes: field(form, "notes"), reason: field(form, "reason") }));
+  return respond(form, async (db) => (await settleFeedback(db, String(token), { notes: field(form, "notes"), reason: field(form, "reason") })).id);
 }
 
 export async function notHeld(token: string, _state: FormState, form: FormData): Promise<FormState> {
   return respond(form, (db) => reportNotHeld(db, String(token), field(form, "reason")));
+}
+
+/** From the candidate's booking page. The link's token is the permission. */
+export async function chooseRecording(candidateToken: string, allowed: boolean) {
+  const db = await getDb();
+  const interview = await findInterview(db, "candidate_token", String(candidateToken));
+  if (interview && ["confirmed", "completed"].includes(interview.status)) await setRecording(db, interview.id, allowed === true);
+  refresh();
 }
 
 // For recruiters, from the candidate profile.
@@ -60,10 +69,14 @@ async function admin(interviewId: string, change: (db: Db) => Promise<unknown>) 
   revalidatePath("/admin", "layout");
 }
 
-const RETRY: StepName[] = ["guide", "analysis", "summary", "notes", "ask", "remind", "guide_email"];
+const RETRY: StepName[] = ["guide", "guide_email", "notetaker", "notes", "ask", "remind", "analysis", "analysis_again", "check", "compare", "summary"];
 
 export async function retry(interviewId: string, step: StepName) {
   await admin(interviewId, async (db) => { if (RETRY.includes(step)) await resetSteps(db, interviewId, [step]); });
+}
+
+export async function recordingFor(interviewId: string, allowed: boolean) {
+  await admin(interviewId, (db) => setRecording(db, interviewId, allowed === true));
 }
 
 export async function markFinished(interviewId: string, form: FormData) {

@@ -11,12 +11,13 @@ import { finishWithoutFeedback, reportNotHeld, settleFeedback, submitFeedback } 
 import { advance, runInterviewJobs } from "@/features/interview/flow";
 import { checkGuide, type Fact } from "@/features/interview/guide";
 import { InterviewerPage } from "@/features/interview/interviewer-page";
-import { saveNotes } from "@/features/interview/notes";
+import { saveNotes, setRecording } from "@/features/interview/notes";
 import { InterviewPanel } from "@/features/interview/panel";
-import { contains, personalTopic, saidByCandidate, turnsOf } from "@/features/interview/quotes";
-import { runStep } from "@/features/interview/steps";
+import { contains, personalTopics, turnsOf, whoSaid } from "@/features/interview/quotes";
+import { RecordingNotice } from "@/features/interview/recording-notice";
+import { dropSummary, runStep } from "@/features/interview/steps";
 import { isLate, loadRound, roundsOf, type Round } from "@/features/interview/store";
-import { checkSummary, fairNotes, plainDisagreements } from "@/features/interview/summary";
+import { checkSummary, fairNotes, plainDisagreements, whyPaused } from "@/features/interview/summary";
 import { hmacSha256 } from "@/lib/crypto";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import { transition } from "@/lib/status";
@@ -95,27 +96,46 @@ const recorded = async () => {
 const real = (content = "Rachel Stone: Do you know SQL?\nSam: I write joins most days.", summary = "They talked about SQL.") =>
   ({ externalId: "ff-1", meetingLink: `${MEET}?authuser=0`, content, summary, isMock: false });
 
+const people = { candidate: "Sam Park", interviewer: "Rachel Stone" };
+
 describe("quotes", () => {
   const turns = turnsOf("[00:12] Rachel Stone: Do you use SQL daily?\nSam Park: I do.\nSam Park: I write “window functions”  most days.\nand joins\n");
 
   it("joins following lines by one speaker and ignores case, spacing and quotation marks", () => {
     expect(turns).toHaveLength(2);
-    expect(saidByCandidate(turns, 'I do. i write "window functions" most days', "Rachel Stone")).toBe(true);
-    expect(saidByCandidate(turns, "most days. and joins", "Rachel Stone")).toBe(true); // A line without a name continues the turn.
-    expect(saidByCandidate(turns, "I do and I write joins", "Rachel Stone")).toBe(false);
+    expect(whoSaid(turns, 'I do. i write "window functions" most days', people)).toBe("candidate");
+    expect(whoSaid(turns, "most days. and joins", people)).toBe("candidate"); // A line without a name continues the turn.
+    expect(whoSaid(turns, "I do and I write joins", people)).toBe("nobody");
     expect(contains("anything", " “” ")).toBe(false);
   });
 
   it("does not take the interviewer's words as evidence", () => {
-    expect(saidByCandidate(turns, "use SQL daily", "Rachel Stone")).toBe(false);
-    expect(saidByCandidate(turnsOf("Interviewer: You led ten people?"), "led ten people", "Marcus Lee")).toBe(false);
+    expect(whoSaid(turns, "use SQL daily", people)).toBe("someone_else");
+    expect(whoSaid(turnsOf("Interviewer: You led ten people?"), "led ten people", people)).toBe("someone_else");
+  });
+
+  it("credits the candidate only when it is certain who spoke", () => {
+    const said = (transcript: string, who = people) => whoSaid(turnsOf(transcript), "I led the migration", who);
+    expect(said("Rachel Stone: Hi.\nUnknown: I led the migration.")).toBe("unclear");
+    expect(said("Speaker 1: Hi.\nSpeaker 2: I led the migration.")).toBe("unclear");
+    expect(said("Rachel Stone: Hi.\nSam: Hi.\nPat Jones: I led the migration.")).toBe("unclear");
+    expect(said("Rachel Stone: Hi.\nSam P.: I led the migration.")).toBe("candidate");
+    // A nickname, but the only other person in the call.
+    expect(said("Rachel Stone: Hi.\nsparky99: I led the migration.")).toBe("candidate");
+    expect(said("Interviewer: Hi.\nCandidate: I led the migration.")).toBe("candidate");
+    // Both are called Sam.
+    const sams = { candidate: "Sam Park", interviewer: "Sam Stone" };
+    expect(said("Sam Stone: Hi.\nSam Park: I led the migration.", sams)).toBe("candidate");
+    expect(said("Sam Stone: I led the migration.\nSam Park: Hi.", sams)).toBe("someone_else");
+    expect(said("Sam: I led the migration.", sams)).toBe("unclear");
   });
 
   it("finds personal topics without tripping over technical words", () => {
     for (const text of ["He is young and energetic.", "She has two kids.", "Strong accent.", "Asked about maternity leave", "He seems very old for this"])
-      expect(personalTopic(text), text).not.toBeNull();
+      expect(personalTopics(text), text).toHaveLength(1);
     for (const text of ["Explained foreign keys and why the flag is off.", "The old system was slow.", "Young companies need this.", "Disabled the job, then fixed it.", "Works with medical data."])
-      expect(personalTopic(text), text).toBeNull();
+      expect(personalTopics(text), text).toEqual([]);
+    expect(personalTopics("He is young. Good SQL. She has two kids.")).toHaveLength(2);
   });
 });
 
@@ -135,7 +155,7 @@ describe("what Claude returns is checked", () => {
         { id: "R1", evidence: "strong", quote: "I write joins", note: "ok" },
         { id: "R2", evidence: "strong", quote: "I ran a team of 50", note: "invented" },
       ],
-    }, ["SQL", "Leading", "Writing"], real().content, "Rachel Stone");
+    }, ["SQL", "Leading", "Writing"], real().content, people);
     expect(result.requirements.map((r) => [r.evidence, Boolean(r.unproven)])).toEqual([["strong", false], ["none", true], ["none", true]]);
   });
 
@@ -158,8 +178,13 @@ describe("what Claude returns is checked", () => {
       disagreements: [{ text: "one-sided", sources: ["S1"] }, { text: "real", sources: ["S1", "S2"] }],
       for: [{ text: "invented", sources: ["S9"] }, { text: "ok", sources: ["S2"] }], against: [],
     };
-    expect(checkSummary(data, sources, true)).toMatchObject({ action: "offer", disagreements: [{ text: "real" }], for: [{ text: "ok", sources: ["Recruiter Screen, transcript"] }] });
-    expect(checkSummary(data, sources, false).action).toBe("discuss");
+    expect(checkSummary(data, sources, ["hire"])).toMatchObject({ action: "offer", disagreements: [{ text: "real" }], for: [{ text: "ok", sources: ["Recruiter Screen, transcript"] }] });
+    expect(checkSummary(data, sources, []).action).toBe("discuss");
+    // The suggestion has to fit the interviewers' own words.
+    expect(checkSummary(data, sources, ["no_hire"]).action).toBe("discuss");
+    expect(checkSummary(data, sources, ["hire", "unsure"]).action).toBe("discuss");
+    expect(checkSummary({ ...data, action: "do_not_continue" }, sources, ["hire"]).action).toBe("discuss");
+    expect(checkSummary({ ...data, action: "do_not_continue" }, sources, ["no_hire"]).action).toBe("do_not_continue");
   });
 });
 
@@ -203,6 +228,26 @@ describe("before and during the interview", () => {
     await startsIn(-1);
     await Promise.all([runInterviewJobs(), runInterviewJobs()]);
     expect(joinMeeting).toHaveBeenCalledTimes(1);
+  });
+
+  it("never sends the notetaker or keeps a recording after a refusal, until it is allowed again", async () => {
+    await recorded();
+    const { i } = await startsIn(-1);
+    const notice = async () => renderToStaticMarkup(await RecordingNotice({ interview: i }));
+    expect(await notice()).toContain("You can say no");
+    await setRecording(db, i.id, false);
+    expect(await notice()).toContain("will not be recorded");
+    expect(await page()).toContain("does not want to be recorded");
+    await runInterviewJobs();
+    expect(joinMeeting).not.toHaveBeenCalled();
+    expect(await saveNotes(db, i.id, real(), "fireflies")).toBe(false);
+    await startsIn(-60);
+    await runInterviewJobs();
+    expect(findMeeting).not.toHaveBeenCalled();
+    await setRecording(db, i.id, true);
+    await saveNotes(db, i.id, real(), "fireflies");
+    await setRecording(db, i.id, false); // Refused after the call: what was recorded goes.
+    expect((await current()).transcript).toBeNull();
   });
 
   it("answers the timed job only with the secret", async () => {
@@ -272,6 +317,9 @@ describe("transcripts from Fireflies", () => {
     expect(await saveNotes(db, i.id, sample, "fireflies")).toBe(false);
     expect(await saveNotes(db, i.id, { ...real("Sam: Hi."), externalId: "ff-2" }, "fireflies")).toBe(false);
     expect(await saveNotes(db, i.id, { ...real(`${real().content}\nSam: And more.`), externalId: "ff-3" }, "fireflies")).toBe(true);
+    // A recruiter's correction stays.
+    expect(await saveNotes(db, i.id, { ...real("Sam: Short."), externalId: "p" }, "pasted")).toBe(true);
+    expect(await saveNotes(db, i.id, { ...real(`${real().content} And a lot more.`), externalId: "ff-4" }, "fireflies")).toBe(false);
   });
 
   it("uses Claude's summary when Fireflies has none, and keeps the analysis when only the summary changes", async () => {
@@ -355,7 +403,11 @@ describe("feedback", () => {
     expect(await page()).toContain("look at one passage again");
     const settle = (notes: string, reason = "") => settleFeedback(db, i.interviewer_token, { notes, reason });
     await expect(settle(feedback!.notes)).rejects.toThrow("write why");
-    await settle("Good at SQL, with clear examples of joins.");
+    // A new personal remark cannot slip in with the edit.
+    expect(await settle("Good at SQL. The strong accent would bother customers.")).toMatchObject({ final: false });
+    expect(await page()).toContain("The strong accent would bother customers.");
+    expect((await current()).feedback?.settled_at).toBeNull();
+    expect(await settle("Good at SQL, with clear examples of joins.")).toMatchObject({ final: true });
     await expect(settle("Changed my mind about all of it.")).rejects.toThrow("already saved");
     await advance(i.id);
     expect(await current()).toMatchObject({ feedback: { original_notes: "Good at SQL. He is young and energetic, a nice fit.", kept_reason: null } });
@@ -402,11 +454,52 @@ describe("feedback", () => {
     await send();
     const { i, decision_summary } = await current();
     expect(decision_summary).toBeTruthy();
+    claude.analysis = { summary: "s", requirements: [], open_questions: [], addressed_to_ai: false };
     await saveNotes(db, i.id, real(), "pasted");
     expect((await current()).decision_summary).toBeNull();
     await advance(i.id);
     expect((await current()).decision_summary).toBeTruthy();
     expect(calls("summary").at(-1)![0].prompt).toContain(", transcript");
+  });
+
+  it("asks once about a kept passage, and only for the new one after an edit", async () => {
+    await startsIn(-50);
+    await send("Good at SQL. He is young and energetic.");
+    const { i } = await current();
+    const both = "Good at SQL. He is young and energetic. She has two kids.";
+    expect(await settleFeedback(db, i.interviewer_token, { notes: both, reason: "I meant motivated" })).toMatchObject({ final: false });
+    expect(await page()).toContain("look at one passage again");
+    expect(await settleFeedback(db, i.interviewer_token, { notes: both, reason: "They said so" })).toMatchObject({ final: true });
+    expect(await current()).toMatchObject({ feedback: { kept_reason: "I meant motivated / They said so", original_notes: "Good at SQL. He is young and energetic." } });
+    expect(fairNotes(await current())).toBe("Good at SQL. [left out] [left out]");
+  });
+
+  it("leaves a sample analysis of a real transcript out, and replaces it once there is a key", async () => {
+    await startsIn(-50);
+    await saveNotes(db, (await current()).i.id, real(), "pasted");
+    await send();
+    expect((await current()).transcript?.analysis?.is_mock).toBe(true);
+    expect(await panel()).not.toContain("no evidence for");
+    expect(calls("summary")[0][0].prompt).not.toContain(", transcript");
+    vi.stubEnv("ANTHROPIC_API_KEY", "key");
+    claude.analysis = { summary: "Real.", requirements: [], open_questions: [], addressed_to_ai: false };
+    await advance((await current()).i.id);
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    expect((await current()).transcript?.analysis?.is_mock).toBe(false);
+  });
+
+  it("shows the sample and the failure when Fireflies never delivers", async () => {
+    await recorded();
+    await startsIn(-50);
+    await send();
+    expect((await current()).transcript).toBeNull();
+    await db.query("update interview_steps set tries = 18 where step = 'notes'");
+    await advance((await current()).i.id);
+    expect((await current()).transcript?.is_mock).toBe(true);
+    expect(await panel()).toContain("Fireflies did not deliver a transcript.");
+    fetchNotes.mockResolvedValue(real());
+    await saveNotes(db, (await current()).i.id, real(), "fireflies");
+    expect((await current()).transcript?.is_mock).toBe(false);
   });
 
   it("falls back to the word list when Claude is down, and says so", async () => {
@@ -459,6 +552,26 @@ describe("other ways an interview ends", () => {
     await expect(submitFeedback(db, i.interviewer_token, { recommendation: "hire", notes: GOOD })).rejects.toThrow("closed");
   });
 
+  it("waits for a recruiter before round 2 when the evidence disagrees, and says why", async () => {
+    await db.query("update jobs set interview_rounds = 2 where id = (select job_id from applications where id = $1)", [app(5)]);
+    await db.query("update screenings set score = 90, threshold = 60 where application_id = $1", [app(5)]);
+    const { i } = await startsIn(-50);
+    claude.summary = { headline: "h", disagreements: [], for: [], against: [], open_questions: [], action: "discuss", action_reason: "SQL is disputed." };
+    await submitFeedback(db, i.interviewer_token, { recommendation: "hire", notes: GOOD });
+    await advance(i.id);
+    expect(await db.query("select 1 from interviews where application_id = $1 and round = 2", [app(5)])).toHaveLength(0);
+    expect(await panel()).toMatch(/has not been started by itself[\s\S]*SQL is disputed/);
+  });
+
+  it("drops the summaries of later rounds when an earlier round changes", async () => {
+    const { i } = await startsIn(-50);
+    await db.query(
+      `insert into interviews (application_id, interviewer_id, round, status, candidate_token, interviewer_token, decision_summary)
+       values ($1, $2, 2, 'completed', 'c2', 'i2', '{}')`, [i.application_id, i.interviewer_id]);
+    await dropSummary(db, i.id);
+    expect(await db.query("select 1 from interviews where decision_summary is not null")).toHaveLength(0);
+  });
+
   it.each([["hire", 1], ["unsure", 0]])("after %s, starts the next round by itself: %i", async (recommendation, started) => {
     await db.query("update jobs set interview_rounds = 2 where id = (select job_id from applications where id = $1)", [app(5)]);
     const { i } = await startsIn(-50);
@@ -475,15 +588,19 @@ describe("plain disagreements", () => {
     transcript: { analysis: { requirements: [{ requirement: "SQL.", evidence }, { requirement: "Nice to have: Go", evidence: "none" }] } },
   }) as unknown as Round;
   const none = { screening: null, research: null };
+  const plain = (...input: Parameters<typeof plainDisagreements>) => plainDisagreements(...input).map((d) => d.text);
 
   it("compares interviewers with each other and with the transcript", () => {
-    expect(plainDisagreements([round(1, "hire")], none)).toEqual([]);
-    expect(plainDisagreements([round(1, "hire"), round(2, "no_hire")], none)[0]).toContain("The interviewers disagree");
-    expect(plainDisagreements([round(1, "hire", "none")], none)).toEqual([expect.stringMatching(/no evidence for: SQL\.$/)]);
-    expect(plainDisagreements([{ ...round(1, "hire", "none"), transcript: { ...round(1, null, "none").transcript, is_mock: true } } as Round], none)).toEqual([]);
+    expect(plain([round(1, "hire")], none)).toEqual([]);
+    expect(plain([round(1, "hire"), round(2, "no_hire")], none)[0]).toContain("The interviewers disagree");
+    expect(plain([round(1, "hire", "none")], none)).toEqual([expect.stringMatching(/no evidence for: SQL\.$/)]);
+    expect(plain([{ ...round(1, "hire", "none"), transcript: { ...round(1, null, "none").transcript, is_mock: true } } as Round], none)).toEqual([]);
     // Covered in another round is enough.
-    expect(plainDisagreements([round(1, "hire", "none"), round(2, "hire")], none)).toEqual([]);
-    expect(plainDisagreements([round(1, null)], none)[0]).toContain("no feedback");
+    expect(plain([round(1, "hire", "none"), round(2, "hire")], none)).toEqual([]);
+    expect(plain([round(1, null)], none)[0]).toContain("no feedback");
+    // Something that was not shown yet does not stop the next round. A disagreement does.
+    expect(whyPaused(plainDisagreements([round(1, "hire", "none")], none), null)).toBeNull();
+    expect(whyPaused(plainDisagreements([round(1, "hire"), round(2, "no_hire")], none), null)).toContain("disagree");
   });
 });
 
@@ -493,4 +610,20 @@ it("claims a step for one run only, and does not repeat finished work", async ()
   expect((await Promise.all([1, 2, 3].map(() => runStep(db, i.id, "guide", work)))).filter(Boolean)).toHaveLength(1);
   expect(work).toHaveBeenCalledTimes(1);
   expect(byWords("Solid answers about SQL.")).toEqual([]);
+});
+
+it("throws away the result of an attempt whose input changed meanwhile", async () => {
+  const { i } = await current();
+  const saved: string[] = [];
+  let release = () => {};
+  const old = runStep(db, i.id, "summary", async () => {
+    await new Promise<void>((done) => { release = done; });
+    return async () => void saved.push("old");
+  });
+  await vi.waitFor(async () => expect((await current()).steps.summary).toBeTruthy());
+  await dropSummary(db, i.id);
+  expect(await runStep(db, i.id, "summary", async () => async () => void saved.push("new"))).toBe(true);
+  release();
+  expect(await old).toBe(false);
+  expect(saved).toEqual(["new"]);
 });

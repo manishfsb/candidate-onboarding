@@ -3,9 +3,10 @@ import { lockInterview, needPerson, recordAction, releaseSlots, slotsOf, type In
 import type { Db } from "@/lib/db";
 import { limits } from "./config";
 import { contains } from "./quotes";
-import { dropSummary } from "./steps";
-import type { FeedbackCheck } from "./check";
-import { RECOMMENDATIONS, type Recommendation } from "./store";
+import { dropSummary, resetSteps } from "./steps";
+import { checkFeedback, openFlags, type FeedbackCheck } from "./check";
+import { dbJson } from "@/features/screening/json";
+import { jobOf, loadRound, realTranscript, RECOMMENDATIONS, type Feedback, type Recommendation } from "./store";
 
 /** What the interviewer and the recruiter do. Each change happens in one transaction. */
 
@@ -67,23 +68,50 @@ export async function reportNotHeld(db: Db, token: string, note: string): Promis
   });
 }
 
-/** After the check: the interviewer edits what was flagged, or keeps it and says why. */
-export async function settleFeedback(db: Db, token: string, input: { notes: string; reason: string }): Promise<string> {
+/**
+ * After the check: the interviewer edits what was flagged, or keeps it and says why. Edited text is
+ * checked again before it counts, so an edit cannot bring in something new. True when it is final.
+ */
+export async function settleFeedback(db: Db, token: string, input: { notes: string; reason: string }): Promise<{ id: string; final: boolean }> {
   const [notes, reason] = [clean(input.notes), clean(input.reason)];
   if (notes.length < 20) throw new FeedbackError("Please write at least a sentence about what you saw.");
-  return db.tx(async (t) => {
-    const i = await lockByToken(t, token);
-    const [saved] = await t.query<{ bias_check: FeedbackCheck | null; settled_at: Date | null }>(
-      "select bias_check, settled_at from feedback where interview_id = $1 for update", [i.id]);
+  const load = async (t: Db, interviewId: string) => {
+    const [saved] = await t.query<Pick<Feedback, "notes" | "recommendation" | "bias_check" | "settled_at">>(
+      "select notes, recommendation, bias_check, settled_at from feedback where interview_id = $1 for update", [interviewId]);
     if (!saved?.bias_check) throw new FeedbackError("Your feedback is still being checked.");
     if (saved.settled_at) throw new FeedbackError("Your feedback was already saved.");
-    const left = saved.bias_check.flags.filter((flag) => contains(notes, flag.quote));
-    if (left.length && !reason) throw new FeedbackError(`Edit “${left[0].quote}”, or write why you want to keep it.`);
-    await t.query(
-      `update feedback set original_notes = case when notes = $2 then original_notes else notes end, notes = $2,
-              kept_reason = $3, settled_at = now() where interview_id = $1`, [i.id, notes, left.length ? reason : null]);
-    return i.id;
+    return { ...saved, check: saved.bias_check };
+  };
+  const { i, saved } = await db.tx(async (t) => {
+    const interview = await lockByToken(t, token);
+    return { i: interview, saved: await load(t, interview.id) };
   });
+  const left = saved.check.flags.filter((flag) => contains(notes, flag.quote));
+  const unexplained = left.filter((flag) => !saved.check.kept?.includes(flag.quote));
+  if (unexplained.length && !reason) throw new FeedbackError(`Edit “${unexplained[0].quote}”, or write why you want to keep it.`);
+
+  let check: FeedbackCheck = saved.check;
+  if (notes !== saved.notes) {
+    const [round, job] = await Promise.all([loadRound(db, i.id), jobOf(db, i.application_id)]);
+    // Outside the transaction, because Claude takes a few seconds.
+    const again = await checkFeedback({ notes, recommendation: saved.recommendation, requirements: job.requirements, transcript: round && realTranscript(round) });
+    // What was kept stays on record, also when Claude does not flag it a second time.
+    check = { ...again, flags: [...left, ...again.flags.filter((flag) => !left.some((l) => contains(l.quote, flag.quote) || contains(flag.quote, l.quote)))] };
+  }
+  check = { ...check, kept: left.map((flag) => flag.quote) };
+  const final = openFlags(check).length === 0;
+  await db.tx(async (t) => {
+    await lockByToken(t, token);
+    if ((await load(t, i.id)).notes !== saved.notes) throw new FeedbackError("Your feedback was changed in another window. Please look at it again.");
+    await t.query(
+      `update feedback set original_notes = case when notes = $2 then original_notes else coalesce(original_notes, notes) end, notes = $2,
+              kept_reason = case when $3::text <> '' then concat_ws(' / ', kept_reason, $3::text) else kept_reason end,
+              bias_check = $4, settled_at = case when $5 then now() end where interview_id = $1`,
+      [i.id, notes, unexplained.length ? reason : "", dbJson(check), final]);
+    // The text changed, so an earlier comparison with a late transcript is out of date.
+    await resetSteps(t, i.id, ["compare"]);
+  });
+  return { id: i.id, final };
 }
 
 /** For a recruiter, when the interviewer never answers. The missing feedback is shown in the summary. */
@@ -97,9 +125,9 @@ export async function finishWithoutFeedback(db: Db, interviewId: string, note: s
   });
 }
 
-/** A clear yes starts the next round by itself. Anything else waits for a person. */
-export async function continueAfter(db: Db, i: Interview, recommendation: Recommendation) {
-  if (recommendation !== "hire") return;
+/** A clear yes that nothing contradicts starts the next round by itself. Anything else waits for a person. */
+export async function continueAfter(db: Db, i: Interview, recommendation: Recommendation, paused: string | null) {
+  if (recommendation !== "hire" || paused) return;
   // A next round that a recruiter cancelled is not started again.
   const [next] = await db.query("select 1 from interviews where application_id = $1 and round > $2", [i.application_id, i.round]);
   if (!next) await beginScheduling(i.application_id);

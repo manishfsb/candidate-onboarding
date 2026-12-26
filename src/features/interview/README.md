@@ -6,11 +6,12 @@ From a booked interview to a page that helps a hiring manager decide.
 |---|---|---|
 | Interview guide: questions about resume gaps, differences found online and points left open earlier | Claude. Code drops personal questions and anything not tied to a listed point | Interviewer picks the questions |
 | Guide emailed 24 hours ahead, feedback requested after the interview, one reminder after 24 hours | Rule | - |
-| Fireflies joins the Google Meet call and records it | Rule, on a timer | Interviewer admits it, or not |
+| Fireflies joins the Google Meet call and records it | Rule, on a timer | Candidate can refuse with one click |
 | Transcript and summary saved with the interview | Fireflies webhook, or a search for the meeting when the webhook is lost | - |
-| Transcript compared with each job requirement | Claude. Code checks that every quote is in the candidate's own words | - |
-| Feedback checked for personal remarks, vague judgements and claims the transcript contradicts | Claude, backed by a word list | Interviewer edits or keeps each passage |
+| Transcript compared with each job requirement | Claude. Code checks that every quote is real and that the candidate said it | - |
+| Feedback checked for personal remarks, vague judgements and claims the transcript contradicts | Claude, backed by a word list | Interviewer edits or keeps each passage. Edits are checked again |
 | Decision summary, disagreements first | Rules find plain disagreements, Claude writes the rest and must cite sources | Hiring manager |
+| Next round started after a clear "Hire" that nothing contradicts | Rule | Recruiter, in every other case |
 
 ## Choices
 

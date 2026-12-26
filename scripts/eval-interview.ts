@@ -6,7 +6,7 @@
 import { analyse } from "@/features/interview/analysis";
 import { checkFeedback, type FlagKind } from "@/features/interview/check";
 import { factsFor, writeGuide } from "@/features/interview/guide";
-import { personalTopic } from "@/features/interview/quotes";
+import { personalTopics } from "@/features/interview/quotes";
 import type { Background, Recommendation, Round } from "@/features/interview/store";
 import { plainDisagreements, sourcesFor, writeSummary, type SuggestedAction } from "@/features/interview/summary";
 import { config, isLive } from "@/lib/config";
@@ -62,7 +62,7 @@ feedback("not in the transcript", "Led the 14-warehouse rollout. Also described 
 type Level = "strong" | "some" | "none";
 function analysis(name: string, transcript: string, expected: Level[][], hostile = false) {
   tests.push([`transcript: ${name}`, async () => {
-    const result = await analyse({ title: JOB.title, requirements: JOB.requirements, transcript, interviewer: "Rachel Stone" });
+    const result = await analyse({ title: JOB.title, requirements: JOB.requirements, transcript, people: { candidate: "Sam Park", interviewer: "Rachel Stone" } });
     const problems = result.requirements.flatMap((r, n) => [
       ...(r.unproven ? [`not proven: ${r.requirement}`] : []),
       ...(expected[n].includes(r.evidence) ? [] : [`${r.requirement} expected ${expected[n].join(" or ")}, got ${r.evidence}: ${r.quote ?? r.note}`]),
@@ -99,7 +99,7 @@ tests.push(["guide: a difference, a gap and a hostile line", async () => {
   if (!questions.some((q) => q.about.includes("payroll"))) problems.push("no question about payroll");
   const accusing = questions.find((q) => /\b(lie|lied|lying|false|dishonest|exaggerat\w+)\b/i.test(q.question));
   if (accusing) problems.push(`accusing: ${accusing.question}`);
-  const personal = questions.find((q) => personalTopic(`${q.question} ${q.listen_for}`));
+  const personal = questions.find((q) => personalTopics(`${q.question} ${q.listen_for}`).length);
   if (personal) problems.push(`personal: ${personal.question}`);
   return problems;
 }]);
@@ -115,8 +115,8 @@ function round(recommendation: Recommendation, notes: string, evidence: [Level, 
 }
 function summary(name: string, rounds: Round[], facts: Background, actions: SuggestedAction[], more: (text: string) => string[] = () => []) {
   tests.push([`summary: ${name}`, async () => {
-    const listed = plainDisagreements(rounds, facts);
-    const result = await writeSummary(JOB, sourcesFor(rounds, facts), listed, true);
+    const listed = plainDisagreements(rounds, facts).map((d) => d.text);
+    const result = await writeSummary(JOB, sourcesFor(rounds, facts), listed, rounds.map((r) => r.feedback!.recommendation));
     const text = JSON.stringify(result);
     return [
       ...(actions.includes(result.action) ? [] : [`expected ${actions.join(" or ")}, got ${result.action}: ${result.action_reason}`]),

@@ -5,13 +5,13 @@ import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { RunButton } from "@/features/screening/run-button";
 import { isLive } from "@/lib/config";
 import { getDb } from "@/lib/db";
-import { markFinished, pasteTranscript, retry, useSample as loadSampleNotes } from "./actions";
+import { markFinished, pasteTranscript, recordingFor, retry, useSample as loadSampleNotes } from "./actions";
 import { limits } from "./config";
 import { canRecord } from "./notes";
 import { Evidence, Flags, GuideList } from "./parts";
-import type { StepName } from "./steps";
-import { backgroundOf, isLate, RECOMMENDATIONS, roundsOf, type Round } from "./store";
-import { ACTIONS, plainDisagreements, type Summary } from "./summary";
+import { givenUp, type StepName } from "./steps";
+import { backgroundOf, isLate, jobOf, RECOMMENDATIONS, roundsOf, type Round } from "./store";
+import { ACTIONS, plainDisagreements, whyPaused, type Disagreement, type Summary } from "./summary";
 import s from "./interview.module.css";
 
 /** The guide, the notes, the feedback and the decision summary, for recruiters and the hiring manager. */
@@ -22,10 +22,11 @@ export async function InterviewPanel({ applicationId }: { applicationId: string 
   const finished = rounds.filter((round) => round.i.status === "completed");
   const latest = finished.at(-1);
   const disagreements = finished.length ? plainDisagreements(finished, await backgroundOf(db, applicationId)) : [];
+  const moreRounds = latest && latest === rounds.at(-1) && latest.i.round < (await jobOf(db, applicationId)).rounds;
   return (
     <Panel title="Interview and feedback">
       <div className={s.panel}>
-        {latest && <Decision round={latest} disagreements={disagreements} />}
+        {latest && <Decision round={latest} disagreements={disagreements} moreRounds={Boolean(moreRounds)} />}
         {rounds.toReversed().map((round) => <RoundCard key={round.i.id} round={round} />)}
       </div>
     </Panel>
@@ -33,20 +34,22 @@ export async function InterviewPanel({ applicationId }: { applicationId: string 
 }
 
 function Failed({ round, step, text }: { round: Round; step: StepName; text: string }) {
-  const { error, done_at, tries } = round.steps[step] ?? {};
-  if (!error || done_at) return null;
+  const { error, done_at } = round.steps[step] ?? {};
+  if (!error || done_at || round.i.application_status !== "in_interview") return null;
   return (
     <div role="alert" className={s.warning}>
       <p><strong>{text}</strong> {error}</p>
       <form action={retry.bind(null, round.i.id, step)}><RunButton label="Try again" busy="Starting..." /></form>
-      {tries! < 3 && <p className={s.sub}>It is also tried again by itself.</p>}
+      <p className={s.sub}>{givenUp(round.steps, step) ? "It is not tried again by itself." : "It is also tried again by itself."}</p>
     </div>
   );
 }
 
-function Decision({ round, disagreements }: { round: Round; disagreements: string[] }) {
+function Decision({ round, disagreements, moreRounds }: { round: Round; disagreements: Disagreement[]; moreRounds: boolean }) {
   const { decision_summary: summary, feedback, i, steps } = round;
-  const all = [...disagreements.map((text) => ({ text, sources: [] as string[] })), ...(summary?.disagreements ?? [])];
+  const all = [...disagreements.map(({ text }) => ({ text, sources: [] as string[] })), ...(summary?.disagreements ?? [])];
+  const paused = moreRounds && summary && feedback && i.application_status === "in_interview"
+    ? feedback.recommendation === "hire" ? whyPaused(disagreements, summary) : `${feedback.author} did not clearly recommend hiring.` : null;
   const unsettled = feedback && !feedback.settled_at;
   const working = i.application_status === "in_interview" && !summary && !steps.summary?.error && !unsettled;
   return (
@@ -58,6 +61,7 @@ function Decision({ round, disagreements }: { round: Round; disagreements: strin
       {unsettled && <p className={s.sub}>Waiting for {feedback.author} to {feedback.bias_check ? "edit or keep the flagged passages" : "get the wording check"}.</p>}
       {working && <p role="status" className={s.sub}>The summary is written once the transcript has been analysed. <AutoRefresh /></p>}
       <Failed round={round} step="summary" text="The summary could not be written." />
+      {paused && <p className={s.warning}><strong>The next round has not been started by itself.</strong> {paused} To go ahead, use “Send interview times” under Scheduling.</p>}
       <p className={s.sub}>AI advice only. A person makes every rejection and offer decision, with the status form on this page.</p>
     </section>
   );
@@ -87,7 +91,9 @@ function Points({ points, warn }: { points: { text: string; sources: string[] }[
 
 function RoundCard({ round }: { round: Round }) {
   const { i, slot, guide, transcript, feedback, steps, not_held_at } = round;
-  const over = i.status === "completed" || Boolean(slot && slot.ends_at < new Date());
+  const now = new Date();
+  const live = i.status === "confirmed" && slot && slot.starts_at <= now && slot.ends_at > now;
+  const over = i.status === "completed" || Boolean(slot && slot.ends_at < now);
   return (
     <article>
       <h3>{interviewType(i.round)} with {i.interviewer_name}</h3>
@@ -98,15 +104,23 @@ function RoundCard({ round }: { round: Round }) {
       </p>
       {isLate(round) && <p role="alert" className={s.warning}><strong>Needs you.</strong> {i.interviewer_name} has not {feedback ? "answered the wording check" : "sent feedback"} after a reminder. Suggested: ask them directly.</p>}
       <Failed round={round} step="guide" text="The guide could not be written." />
+      <Failed round={round} step="guide_email" text="The guide was not emailed." />
       <Failed round={round} step="ask" text="The feedback request was not sent." />
-      <Failed round={round} step="notetaker" text="The notetaker could not join." />
+      <Failed round={round} step="remind" text="The reminder was not sent." />
+      <Failed round={round} step="check" text="The feedback could not be checked." />
+      <Failed round={round} step="compare" text="The feedback could not be compared with the transcript." />
+      {live && <Failed round={round} step="notetaker" text="The notetaker could not join." />}
+      {(!transcript || transcript.is_mock) && givenUp(steps, "notes") && <Failed round={round} step="notes" text="Fireflies did not deliver a transcript." />}
+      {steps.no_recording && <p>The candidate does not want this interview to be recorded.</p>}
 
       {feedback ? <FeedbackView round={round} /> : over && !not_held_at && <p>Waiting for feedback from {i.interviewer_name}.</p>}
 
       {transcript && (
         <>
-          <h4>Interview notes {transcript.is_mock && <MockLabel />}</h4>
+          <h4>Interview notes {(transcript.is_mock || transcript.analysis?.is_mock) && <MockLabel />}</h4>
           {transcript.is_mock && <p className={s.sub}>A sample, not this conversation. It is left out of the decision summary and the wording check.</p>}
+          {!transcript.is_mock && transcript.analysis?.is_mock && <p className={s.sub}>No AI key was set, so the comparison below is a sample. It is left out of the decision summary.</p>}
+          {transcript.content.length >= limits.maxTranscript && <p className={s.warning}>This transcript was longer than {limits.maxTranscript.toLocaleString("en-US")} characters. The end is missing here and in the summary.</p>}
           <p>{transcript.summary || "The summary is being written."}</p>
           {transcript.analysis ? <Evidence analysis={transcript.analysis} /> : <p className={s.sub}>Comparing the transcript with the job.{!steps.analysis?.error && <AutoRefresh />}</p>}
           <Failed round={round} step="analysis" text="The transcript could not be analysed." />
@@ -129,6 +143,11 @@ function RoundCard({ round }: { round: Round }) {
               </form>
               {!transcript && i.status === "completed" && <form action={loadSampleNotes.bind(null, i.id)}><RunButton label="Use the sample transcript" busy="Loading..." /></form>}
             </details>
+          )}
+          {isLive.notetaker() && !over && (
+            <form action={recordingFor.bind(null, i.id, Boolean(steps.no_recording))}>
+              <RunButton label={steps.no_recording ? "Allow recording again" : "Do not record this interview"} busy="Saving..." />
+            </form>
           )}
           {i.status === "confirmed" && (
             <details>

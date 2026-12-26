@@ -2,19 +2,36 @@ import { fetchNotes, findMeeting, joinMeeting, mockNotes, sameMeeting, type Meet
 import { isLive } from "@/lib/config";
 import type { Db } from "@/lib/db";
 import { dbJson } from "@/features/screening/json";
-import type { FeedbackCheck } from "./check";
+import { openFlags, type FeedbackCheck } from "./check";
 import { limits } from "./config";
-import { dropSummary, resetSteps } from "./steps";
+import { dropSummary, resetSteps, type Save } from "./steps";
 import type { Round } from "./store";
 
 /** The notetaker: joining the call, and saving the transcript however it arrives. */
 
-/** Only a real Google Meet call can be recorded. */
-export const canRecord = ({ i }: Pick<Round, "i">) => isLive.notetaker() && /^https:\/\/meet\.google\.com\//.test(i.meet_link ?? "");
+/** Only a real Google Meet call can be recorded, and only while the candidate has not refused. */
+export const canRecord = ({ i, steps }: Pick<Round, "i" | "steps">) =>
+  isLive.notetaker() && /^https:\/\/meet\.google\.com\//.test(i.meet_link ?? "") && !steps.no_recording;
 
-export async function sendNotetaker(db: Db, { i }: Round) {
+/** The candidate's or recruiter's choice. A refusal also removes what Fireflies already sent. */
+export async function setRecording(db: Db, interviewId: string, allowed: boolean) {
+  await db.tx(async (t) => {
+    await t.query("select 1 from interviews where id = $1 for update", [interviewId]);
+    await resetSteps(t, interviewId, ["no_recording"]);
+    if (allowed) return;
+    await t.query("insert into interview_steps (interview_id, step, done_at) values ($1, 'no_recording', now())", [interviewId]);
+    const removed = await t.query(
+      "delete from transcripts where interview_id = $1 and source = 'fireflies' and not is_mock returning id", [interviewId]);
+    if (!removed.length) return;
+    await resetSteps(t, interviewId, ["analysis", "analysis_again", "compare"]);
+    await forgetComparison(t, interviewId);
+    await dropSummary(t, interviewId);
+  });
+}
+
+export async function sendNotetaker({ i }: Round): Promise<Save> {
   await joinMeeting(i.meet_link!, `${i.candidate_name}, ${i.job_title}`.slice(0, 256));
-  await db.query("update interviews set notetaker_requested_at = now() where id = $1", [i.id]);
+  return async (t) => void (await t.query("update interviews set notetaker_requested_at = now() where id = $1", [i.id]));
 }
 
 /** The webhook normally brings the notes first. This finds them when it got lost. */
@@ -30,18 +47,21 @@ const clean = (text: string) => text.replaceAll("\0", "");
 
 /**
  * Saves a transcript. A real one replaces the sample, and a newer version replaces the older one.
- * Of two recordings of the same call, the longer one stays. New words are analysed again.
+ * Of two recordings of the same call, the longer one stays. What a recruiter pasted is only replaced
+ * by another paste, and nothing from Fireflies is kept after a refusal. New words are analysed again.
  */
 export async function saveNotes(db: Db, interviewId: string, notes: MeetingNotes, source: "fireflies" | "pasted"): Promise<boolean> {
   const content = clean(notes.content).slice(0, limits.maxTranscript);
   return db.tx(async (t) => {
     await t.query("select 1 from interviews where id = $1 for update", [interviewId]);
-    const [old] = await t.query<{ external_id: string | null; content: string; summary: string; is_mock: boolean }>(
-      "select external_id, content, summary, is_mock from transcripts where interview_id = $1", [interviewId]);
+    const [refused] = await t.query("select 1 from interview_steps where interview_id = $1 and step = 'no_recording'", [interviewId]);
+    if (refused && source === "fireflies" && !notes.isMock) return false;
+    const [old] = await t.query<{ source: string; external_id: string | null; content: string; summary: string; is_mock: boolean }>(
+      "select source, external_id, content, summary, is_mock from transcripts where interview_id = $1", [interviewId]);
     const summary = clean(notes.summary);
     if (old) {
       const newer = notes.externalId === old.external_id || source === "pasted" || content.length > old.content.length;
-      if (notes.isMock || (!old.is_mock && !newer)) return false;
+      if (notes.isMock || (!old.is_mock && !newer) || (old.source === "pasted" && source !== "pasted")) return false;
     }
     await t.query(
       `insert into transcripts (interview_id, external_id, source, content, summary, is_mock) values ($1, $2, $3, $4, $5, $6)
@@ -52,7 +72,7 @@ export async function saveNotes(db: Db, interviewId: string, notes: MeetingNotes
       [interviewId, notes.externalId, source, content, summary, notes.isMock],
     );
     if (old?.content !== content) {
-      await resetSteps(t, interviewId, ["analysis", "compare"]);
+      await resetSteps(t, interviewId, ["analysis", "analysis_again", "compare"]);
       await forgetComparison(t, interviewId);
       await dropSummary(t, interviewId);
     }
@@ -65,8 +85,9 @@ async function forgetComparison(t: Db, interviewId: string) {
   const [row] = await t.query<{ bias_check: FeedbackCheck | null }>("select bias_check from feedback where interview_id = $1 for update", [interviewId]);
   if (row?.bias_check?.compared !== "transcript") return;
   const flags = row.bias_check.flags.filter((flag) => !["contradicted", "unsupported"].includes(flag.kind));
+  const check: FeedbackCheck = { ...row.bias_check, compared: "nothing", flags };
   await t.query("update feedback set bias_check = $2, settled_at = case when $3 then coalesce(settled_at, now()) else settled_at end where interview_id = $1",
-    [interviewId, dbJson({ ...row.bias_check, compared: "nothing", flags }), flags.length === 0]);
+    [interviewId, dbJson(check), openFlags(check).length === 0]);
 }
 
 /** Called by the webhook. Returns the interview, or null when the meeting is not one of ours. */

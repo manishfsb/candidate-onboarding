@@ -36,7 +36,7 @@ export function FlagForm({ action, notes, maxLength }: { action: Action; notes: 
       <label htmlFor="reason">Reason for keeping a passage <span>(only if you keep one)</span></label>
       <textarea id="reason" name="reason" maxLength={1000} rows={2} defaultValue={state.reason} />
       {state.error && <p role="alert" className={s.error}>{state.error}</p>}
-      <button type="submit" disabled={pending} className={s.primary}>{pending ? "Saving..." : "Save final feedback"}</button>
+      <button type="submit" disabled={pending} className={s.primary}>{pending ? "Checking..." : "Save final feedback"}</button>
     </form>
   );
 }

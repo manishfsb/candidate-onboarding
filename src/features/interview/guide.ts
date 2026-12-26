@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { generateObject } from "@/lib/adapters/ai";
 import { untrustedJson } from "@/features/screening/prompt";
-import { personalTopic } from "./quotes";
-import { realTranscript, type Background, type Job, type Round } from "./store";
+import { personalTopics } from "./quotes";
+import { realAnalysis, type Background, type Job, type Round } from "./store";
 
 /** Questions for the interviewer, each tied to something that is still open about this candidate. */
 
@@ -30,7 +30,7 @@ const MAX_QUESTIONS = 7;
 export function factsFor(job: Job, { screening, research }: Background, earlier: Round[]): Fact[] {
   const list = (letter: string, topic: Topic, items: string[]): Fact[] => items.map((text, n) => ({ id: `${letter}${n + 1}`, topic, text }));
   return [
-    ...list("O", "open", earlier.flatMap((round) => realTranscript(round)?.analysis?.open_questions ?? [])),
+    ...list("O", "open", earlier.flatMap((round) => realAnalysis(round)?.open_questions ?? [])),
     ...list("D", "difference", (research?.discrepancies ?? []).map((d) => `The resume says "${d.resume_says}". Online it says "${d.online_says}".`)),
     ...list("G", "gap", screening?.result.gaps ?? []),
     ...list("R", "requirement", job.requirements),
@@ -69,7 +69,7 @@ export function checkGuide(questions: z.infer<typeof Answer>["questions"], facts
   const seen = new Set<string>();
   const kept = questions.flatMap(({ about, question, listen_for }) => {
     const fact = facts.find((f) => f.id === about.trim());
-    if (!fact || !question.trim() || seen.has(question) || personalTopic(question)) return [];
+    if (!fact || !question.trim() || seen.has(question) || personalTopics(question).length) return [];
     seen.add(question);
     return [{ question: question.trim(), topic: fact.topic, about: fact.text, listen_for: listen_for.trim() }];
   }).slice(0, MAX_QUESTIONS);

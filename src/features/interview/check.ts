@@ -2,7 +2,7 @@ import { z } from "zod";
 import { generateObject } from "@/lib/adapters/ai";
 import type { BiasCheck } from "@/lib/contracts";
 import { untrusted } from "@/features/screening/prompt";
-import { contains, personalTopic, turnsOf } from "./quotes";
+import { contains, personalTopics, turnsOf } from "./quotes";
 import type { Recommendation } from "./store";
 
 /** Checks an interviewer's feedback for wording that is not about the job or that the transcript does not back. */
@@ -16,6 +16,8 @@ export interface FeedbackCheck {
   summary: string;
   /** "nothing" until there is a real transcript to compare the feedback with. */
   compared: "transcript" | "nothing";
+  /** Flagged passages that the interviewer kept and gave a reason for. */
+  kept?: string[];
   /** Claude was not available, so only the word list was used. */
   words_only?: boolean;
   model: string;
@@ -57,6 +59,9 @@ export interface CheckInput {
   /** Never the sample. */
   transcript: { content: string } | null;
 }
+
+/** What the interviewer still has to edit or explain. */
+export const openFlags = (check: FeedbackCheck) => check.flags.filter((flag) => !check.kept?.includes(flag.quote));
 
 /** Adds what a transcript showed that arrived after the first check. */
 export const withComparison = (first: FeedbackCheck, second: FeedbackCheck): FeedbackCheck => ({
@@ -106,11 +111,9 @@ export function keepProven(data: z.infer<typeof Answer>, { notes, transcript }: 
   return { flags: [...flags, ...missed], summary: data.summary };
 }
 
-export function byWords(notes: string): Flag[] {
-  const found = personalTopic(notes);
-  return found ? [{
-    kind: "personal", quote: found.sentence, transcript_quote: null,
-    concern: `This seems to be about ${found.topic}, which must not affect the decision.`,
+export const byWords = (notes: string): Flag[] =>
+  personalTopics(notes).map(({ topic, sentence }) => ({
+    kind: "personal", quote: sentence, transcript_quote: null,
+    concern: `This seems to be about ${topic}, which must not affect the decision.`,
     suggestion: "Remove it, or describe what the candidate did or said about the work.",
-  }] : [];
-}
+  }));
