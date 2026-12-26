@@ -21,6 +21,7 @@ interface Profile {
   round: number | null;
   linkedin_url: string;
   portfolio_url: string | null;
+  resume_mime: string;
   screening_state: "pending" | "running" | "failed" | "done";
   result: unknown;
   is_mock: boolean | null;
@@ -128,7 +129,7 @@ export async function ProfilePanel({ applicationId, screening, research }: Slots
        from applications where job_id = (select job_id from applications where id = $1)
        window by_submission as (order by submitted_at desc, id)
      )
-     select a.job_id, c.email, j.location, a.submitted_at, a.status, a.linkedin_url, a.portfolio_url,
+     select a.job_id, c.email, j.location, a.submitted_at, a.status, a.linkedin_url, a.portfolio_url, a.resume_mime,
             a.screening_state, latest.result, latest.is_mock, p.previous_id, p.next_id, p.position, p.total,
             ${stageFields}
      from applications a join candidates c on c.id = a.candidate_id
@@ -190,6 +191,9 @@ export async function ProfilePanel({ applicationId, screening, research }: Slots
         </div>
         <p><Icon name="calendar" size={16}/><span>Submitted <LocalTime at={profile.submitted_at}/></span></p>
         <p><Icon name="pin" size={16}/>Role location · {profile.location}</p>
+        <a className={s.resume} href={`/api/admin/resumes/${applicationId}`} target="_blank" rel="noopener noreferrer">
+          <Icon name="post" size={16}/>View resume{profile.resume_mime !== "application/pdf" && " (Word file)"}
+        </a>
         <StatusForm key={applicationId} applicationId={applicationId} status={profile.status}/>
       </aside>
     </div>

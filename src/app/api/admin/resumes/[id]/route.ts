@@ -12,7 +12,7 @@ function missing() {
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!isAdmin(request.headers.get("authorization"))) {
-    return new Response("Sign in to download resumes.", { status: 401 });
+    return new Response("Sign in to view resumes.", { status: 401 });
   }
 
   const { id } = await params;
@@ -26,10 +26,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const bytes = await readStoredFile(file.resume_path).catch(() => null);
   if (!bytes?.length) return missing();
 
+  // Browsers show a PDF in the tab. They cannot show Word files, so those are saved.
+  const disposition = extension === "pdf" ? "inline" : "attachment";
   return new Response(new Uint8Array(bytes), {
     headers: {
       "Content-Type": file.resume_mime,
-      "Content-Disposition": `attachment; filename="resume-${id}.${extension}"`,
+      "Content-Disposition": `${disposition}; filename="resume-${id}.${extension}"`,
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, no-store",
     },
