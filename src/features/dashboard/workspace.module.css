@@ -203,6 +203,11 @@ a.event:hover, a.rank:hover { background:#f8faff; }
 .lane [data-stage=rejected] { --tone:#cc6375; --fill:100%; }
 .person { display:block; border-radius:14px; padding:16px; margin-bottom:12px; }
 .person .inline { flex-wrap:nowrap; }
+.badge {
+  display: inline-flex; flex: none; align-self: flex-start; align-items: center; gap: 4px;
+  margin-left: auto; padding: 3px 8px; border-radius: 8px;
+  color: #7052bb; background: #f3efff; font-size: 13px;
+}
 .person:hover { border-color:#a5b9fa; box-shadow:0 4px 14px #163b9110; }
 .subtitle { display:block; margin-top:11px; font-size:12px; color:var(--sub); }
 .score { border-top:1px solid var(--line); margin-top:13px; padding-top:10px; display:flex; flex-wrap:wrap; align-items:center; gap:6px; color:var(--sub); font-size:12px; }

@@ -7,12 +7,16 @@
   font-size: 12px; font-weight: 550; color: var(--blue); border-radius: 8px;
   background: white;
 }
+.tile[data-scored=true] .handle { top: 44px; right: 20px; padding: 3px 7px; }
+@media (max-width: 1100px) {
+  .tile[data-scored=true] .handle { top: 40px; right: 16px; }
+}
 .handle:hover, .handle:focus-visible { background: var(--tint); }
 @media (hover: hover) and (pointer: fine) {
   .tile:not(:hover):not(:focus-within) .handle { opacity: 0; pointer-events: none; }
 }
 @media (hover: none), (pointer: coarse) {
-  .tile[draggable=true] a > div:first-child { padding-right: 42px; }
+  .tile[draggable=true][data-scored=false] a > div:first-child { padding-right: 42px; }
 }
 
 .targets, .notice {
