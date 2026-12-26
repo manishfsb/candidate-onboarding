@@ -1,9 +1,10 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { calendar } from "@/lib/adapters/calendar";
 import { buildEmail, sendEmail } from "@/lib/adapters/messages";
 import { hmacSha256 } from "@/lib/crypto";
 import { isDuplicate, isOverlap, migrate, openLocal, splitSql, type Db } from "@/lib/db";
 import { seed } from "@/lib/db/seed";
-import { deliverTo, sameInbox } from "@/lib/demo-inbox";
+import { deliverTo, withoutTag } from "@/lib/demo-inbox";
 import { startScreening } from "@/lib/start-screening";
 import { STATUSES, transition, type Status } from "@/lib/status";
 import { handleOnce, verifyFireflies, verifySlack } from "@/lib/webhooks";
@@ -287,9 +288,28 @@ describe("demo inbox", () => {
     expect(deliverTo("amy.lee@example.com")).toBe("amy.lee@example.com");
   });
 
-  it("treats Gmail addresses with and without a tag as one inbox", () => {
-    expect(sameInbox("Me+amy@gmail.com", "me@gmail.com")).toBe(true);
-    expect(sameInbox("me+amy@work.com", "me@work.com")).toBe(false);
-    expect(sameInbox("you@gmail.com", "me@gmail.com")).toBe(false);
+  it("drops the tag from Gmail addresses only", () => {
+    expect(withoutTag("Me+amy@gmail.com")).toBe("me@gmail.com");
+    expect(withoutTag("me+amy@work.com")).toBe("me+amy@work.com");
+  });
+
+  it("reads a guest's answer from their own or plain address, never from another guest", async () => {
+    vi.stubEnv("DEMO_INBOX", "me@gmail.com");
+    for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "x");
+    const answerFrom = async (event: object) => {
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ access_token: "t", expires_in: 3600, id: "e", status: "confirmed", ...event })));
+      return calendar().rsvp(null, "e", "amy@example.com");
+    };
+    const amy = { email: "me+amy@gmail.com", responseStatus: "needsAction" };
+    try {
+      expect(await answerFrom({ attendees: [amy, { email: "me+marcus@gmail.com", responseStatus: "accepted" }] })).toBe("needs_action");
+      expect(await answerFrom({ attendees: [amy, { email: "me@gmail.com", responseStatus: "accepted" }] })).toBe("accepted");
+      expect(await answerFrom({ attendees: [{ ...amy, responseStatus: "declined" }] })).toBe("declined");
+      expect(await answerFrom({ status: "cancelled" })).toBe("cancelled");
+    } finally {
+      vi.unstubAllGlobals();
+      for (const key of ["DEMO_INBOX", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "");
+      (globalThis as unknown as { __db: Promise<Db> }).__db = Promise.resolve(db);
+    }
   });
 });

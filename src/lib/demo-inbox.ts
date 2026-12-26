@@ -15,12 +15,8 @@ export function deliverTo(email: string): string {
   return `${inboxName}+${tag}@${inboxDomain}`;
 }
 
-/** Gmail delivers you+anything@gmail.com to you@gmail.com, and replies may drop the "+anything". */
-export function sameInbox(a: string, b: string): boolean {
-  return withoutTag(a) === withoutTag(b);
-}
-
-function withoutTag(email: string) {
+/** Gmail delivers you+anything@gmail.com to you@gmail.com, and answers may come from the plain address. */
+export function withoutTag(email: string) {
   const [name, domain] = splitAddress(email.toLowerCase());
   return domain === "gmail.com" ? `${name.split("+")[0]}@${domain}` : `${name}@${domain}`;
 }

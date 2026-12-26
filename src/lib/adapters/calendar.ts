@@ -1,6 +1,6 @@
 import { isLive } from "../config";
 import { sha256 } from "../crypto";
-import { deliverTo, sameInbox } from "../demo-inbox";
+import { deliverTo, withoutTag } from "../demo-inbox";
 import { googleHeaders } from "./google-auth";
 import { HttpError, requestJson } from "./http";
 
@@ -132,12 +132,10 @@ const google: Calendar = {
     if (event.status === "cancelled") return "cancelled";
     const address = deliverTo(email).toLowerCase();
     const guests = event.attendees ?? [];
-    // An answer from the same inbox under a slightly different address counts too.
-    const answers = [
-      ...guests.filter((a) => a.email.toLowerCase() === address),
-      ...guests.filter((a) => sameInbox(a.email, address)),
-    ].map((a) => a.responseStatus);
-    const status = answers.find((answer) => answer !== "needsAction");
+    // The plain address counts too, but never another guest's tagged one.
+    const status = [address, withoutTag(address)]
+      .map((from) => guests.find((a) => a.email.toLowerCase() === from)?.responseStatus)
+      .find((answer) => answer && answer !== "needsAction");
     return status === "accepted" || status === "declined" || status === "tentative" ? status : "needs_action";
   },
 };
