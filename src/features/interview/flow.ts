@@ -9,10 +9,10 @@ import { checkFeedback, withComparison } from "./check";
 import { limits } from "./config";
 import { askEmail, guideEmail, remindEmail } from "./emails";
 import { continueAfter } from "./feedback";
-import { factsFor, writeGuide } from "./guide";
+import { factsFor, templateFor, writeGuide } from "./guide";
 import { canRecord, collectNotes, loadSample, sendNotetaker } from "./notes";
 import { dropSummary, givenUp, runStep, type Save } from "./steps";
-import { backgroundOf, jobOf, loadRound, realTranscript, roundsOf, type Round } from "./store";
+import { backgroundOf, jobOf, loadRound, realTranscript, roundsOf, topicsOf, type Round } from "./store";
 import { isUncompared, plainDisagreements, sourcesFor, whyPaused, writeSummary } from "./summary";
 
 const HOUR = 3_600_000;
@@ -55,14 +55,17 @@ const claude = async (work: () => Promise<Save>) => {
 
 async function before(db: Db, round: Round) {
   const { i, slot } = round;
-  if (i.status !== "confirmed" || !slot || slot.ends_at < new Date()) return;
+  // The plan is fixed once the interview starts, because the review form uses the same topics.
+  if (i.status !== "confirmed" || !slot || slot.starts_at <= new Date()) return;
   await runStep(db, i.id, "guide", () => claude(async () => {
-    const [job, background, rounds] = await Promise.all([jobOf(db, i.application_id), backgroundOf(db, i.application_id), roundsOf(db, i.application_id)]);
-    const guide = await writeGuide(job, factsFor(job, background, rounds.filter((r) => r.i.round < i.round)));
-    return async (t) => void (await t.query("update interviews set guide = $2 where id = $1", [i.id, dbJson(guide)]));
+    const [job, background, rounds, template] = await Promise.all([
+      jobOf(db, i.application_id), backgroundOf(db, i.application_id), roundsOf(db, i.application_id), templateFor(db, i.application_id, i.round)]);
+    const guide = await writeGuide(job, factsFor(job, background, rounds.filter((r) => r.i.round < i.round)), { round: i.round, rounds: job.rounds, template });
+    // The interviewer may have written their own plan in the meantime.
+    return async (t) => void (await t.query("update interviews set guide = $2 where id = $1 and guide->>'edited_at' is null", [i.id, dbJson(guide)]));
   }));
   const [{ ready }] = await db.query<{ ready: boolean }>("select guide is not null as ready from interviews where id = $1", [i.id]);
-  if (ready && slot.starts_at > new Date() && -hoursSince(slot.starts_at) <= limits.guideHoursBefore)
+  if (ready && -hoursSince(slot.starts_at) <= limits.guideHoursBefore)
     await runStep(db, i.id, "guide_email", () => email(db, round, guideEmail(i), "guide"));
 }
 
@@ -127,7 +130,7 @@ async function analyseNotes(db: Db, { i, transcript }: Round) {
     if (!round.transcript) return async () => {};
     const { content, analysis: old } = round.transcript;
     const analysis = await analyse({
-      title: job.title, requirements: job.requirements, transcript: content, people: { candidate: i.candidate_name, interviewer: i.interviewer_name },
+      title: job.title, topics: topicsOf(round, job), transcript: content, people: { candidate: i.candidate_name, interviewer: i.interviewer_name },
     });
     return async (t) => {
       // Fireflies' free plan writes only a few summaries, so Claude's fills the gap.

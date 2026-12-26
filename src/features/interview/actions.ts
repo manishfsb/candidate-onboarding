@@ -5,6 +5,7 @@ import { after } from "next/server";
 import { findInterview } from "@/features/scheduling/store";
 import { requireAdmin } from "@/lib/auth";
 import { getDb, type Db } from "@/lib/db";
+import { PersonalTopic, savePlan } from "./plan";
 import { FeedbackError, finishWithoutFeedback, reportNotHeld, settleFeedback, submitFeedback } from "./feedback";
 import { advance } from "./flow";
 import { loadSample, saveNotes, setRecording } from "./notes";
@@ -13,6 +14,10 @@ import { loadRound } from "./store";
 
 export interface FormState {
   error?: string;
+  /** The plan as it was last saved, to show whether something changed since. */
+  saved?: string;
+  /** The interviewer has to say that a question is about the job. */
+  confirm?: boolean;
   /** Put back in the form after an error. */
   notes?: string;
   reason?: string;
@@ -40,7 +45,21 @@ async function respond(form: FormData, change: (db: Db) => Promise<string>): Pro
 }
 
 export async function sendFeedback(token: string, _state: FormState, form: FormData): Promise<FormState> {
-  return respond(form, (db) => submitFeedback(db, String(token), { recommendation: field(form, "recommendation"), notes: field(form, "notes") }));
+  const topics = form.getAll("topic").map((topic, n) => ({ topic: String(topic), note: field(form, `note_${n}`), stars: Number(field(form, `stars_${n}`)) || null }));
+  return respond(form, (db) => submitFeedback(db, String(token), { recommendation: field(form, "recommendation"), notes: field(form, "notes"), topics }));
+}
+
+export async function sendPlan(token: string, state: FormState, form: FormData): Promise<FormState> {
+  try {
+    await savePlan(await getDb(), String(token), {
+      plan: field(form, "plan"), forEveryone: field(form, "everyone") === "on", confirmed: field(form, "confirmed") === "on",
+    });
+  } catch (error) {
+    if (!(error instanceof FeedbackError)) throw error;
+    return { error: error.message, confirm: error instanceof PersonalTopic, saved: state.saved };
+  }
+  refresh();
+  return { saved: field(form, "plan") };
 }
 
 export async function answerFlags(token: string, _state: FormState, form: FormData): Promise<FormState> {

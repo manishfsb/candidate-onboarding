@@ -6,7 +6,8 @@ import { contains } from "./quotes";
 import { dropSummary, resetSteps } from "./steps";
 import { checkFeedback, openFlags, type FeedbackCheck } from "./check";
 import { dbJson } from "@/features/screening/json";
-import { jobOf, loadRound, realTranscript, RECOMMENDATIONS, type Feedback, type Recommendation } from "./store";
+import { ANSWERS, jobOf, loadRound, realTranscript, topicsOf, type Feedback, type Rating, type Recommendation } from "./store";
+import { sameTitle, type Guide } from "./guide";
 
 /** What the interviewer and the recruiter do. Each change happens in one transaction. */
 
@@ -15,7 +16,7 @@ export class FeedbackError extends Error {}
 
 const clean = (text: string) => text.replaceAll("\0", "").trim().slice(0, limits.maxNotes);
 
-async function lockByToken(t: Db, token: string) {
+export async function lockByToken(t: Db, token: string) {
   const [row] = await t.query<{ id: string }>("select id from interviews where interviewer_token = $1", [token]);
   if (!row) throw new FeedbackError("This link is not valid.");
   const i = await lockInterview(t, row.id);
@@ -24,7 +25,7 @@ async function lockByToken(t: Db, token: string) {
   return i;
 }
 
-async function hasStarted(t: Db, interviewId: string) {
+export async function hasStarted(t: Db, interviewId: string) {
   const slot = (await slotsOf(t, interviewId)).find((s) => s.status === "confirmed");
   return !slot || slot.starts_at <= new Date();
 }
@@ -35,16 +36,34 @@ async function finish(t: Db, interviewId: string) {
   await releaseSlots(t, interviewId, ["held", "awaiting_interviewer"]);
 }
 
-export async function submitFeedback(db: Db, token: string, input: { recommendation: string; notes: string }): Promise<string> {
-  const notes = clean(input.notes);
-  if (!Object.hasOwn(RECOMMENDATIONS, input.recommendation)) throw new FeedbackError("Choose a recommendation.");
-  if (notes.length < 20) throw new FeedbackError("Please write at least a sentence about what you saw.");
+export interface TopicNote { topic: string; stars: number | null; note: string }
+
+/** Topic notes become part of the text, so the wording check reads them and an edit covers them too. */
+export function withTopicNotes(takeaways: string, topics: TopicNote[]): string {
+  const lines = topics.filter((t) => t.note.trim()).map((t) => `${t.topic.slice(0, 200)}: ${t.note.replace(/\s+/g, " ").trim().slice(0, limits.maxTopicNote)}`);
+  return clean([takeaways, ...lines].join("\n\n"));
+}
+
+export async function submitFeedback(db: Db, token: string, input: { recommendation: string; notes: string; topics?: TopicNote[] }): Promise<string> {
+  const takeaways = clean(input.notes).slice(0, limits.maxTakeaways);
+  if (!Object.hasOwn(ANSWERS, input.recommendation)) throw new FeedbackError("Choose a recommendation.");
+  if (takeaways.length < 20) throw new FeedbackError("Please write at least a sentence about what you saw.");
+  const { recommendation, strong } = ANSWERS[input.recommendation];
   return db.tx(async (t) => {
     const i = await lockByToken(t, token);
     if (i.status === "confirmed" && !(await hasStarted(t, i.id))) throw new FeedbackError("The interview has not started yet.");
+    const [{ guide }] = await t.query<{ guide: Guide | null }>("select guide from interviews where id = $1", [i.id]);
+    const planned = topicsOf({ guide }, await jobOf(t, i.application_id));
+    const topics = (input.topics ?? []).slice(0, limits.maxTopics);
+    // Only a planned topic can be rated, under the plan's own spelling.
+    const ratings = planned.flatMap(({ title }): Rating[] => {
+      const stars = topics.find((topic) => sameTitle(topic.topic, title))?.stars;
+      return stars && Number.isInteger(stars) && stars >= 1 && stars <= 5 ? [{ topic: title, stars }] : [];
+    });
     const [saved] = await t.query(
-      `insert into feedback (interview_id, author, recommendation, notes) values ($1, $2, $3, $4)
-       on conflict (interview_id) do nothing returning id`, [i.id, i.interviewer_name, input.recommendation as Recommendation, notes]);
+      `insert into feedback (interview_id, author, recommendation, strong, ratings, notes) values ($1, $2, $3, $4, $5, $6)
+       on conflict (interview_id) do nothing returning id`,
+      [i.id, i.interviewer_name, recommendation, strong, dbJson(ratings), withTopicNotes(takeaways, topics)]);
     if (!saved) throw new FeedbackError("Your feedback was already saved.");
     if (i.attention?.includes(NOT_HELD)) await needPerson(t, i.id, null);
     await finish(t, i.id);

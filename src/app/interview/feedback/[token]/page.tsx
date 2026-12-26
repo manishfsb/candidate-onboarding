@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { InterviewerPage } from "@/features/interview/interviewer-page";
+import { contextOf, InterviewerPage } from "@/features/interview/interviewer-page";
 import { loadRound } from "@/features/interview/store";
 import { findInterview } from "@/features/scheduling/store";
 import { getDb } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
-export const metadata: Metadata = { title: "Interview guide and feedback", robots: { index: false }, referrer: "no-referrer" };
+export const metadata: Metadata = { title: "Interview plan and review", robots: { index: false }, referrer: "no-referrer" };
 
 export default async function FeedbackPage({ params }: PageProps<"/interview/feedback/[token]">) {
   const { token } = await params;
@@ -15,5 +15,5 @@ export default async function FeedbackPage({ params }: PageProps<"/interview/fee
   const interview = await findInterview(db, "interviewer_token", token);
   const round = interview && (await loadRound(db, interview.id));
   if (!round) notFound();
-  return <InterviewerPage round={round} />;
+  return <InterviewerPage round={round} {...await contextOf(db, round)} />;
 }

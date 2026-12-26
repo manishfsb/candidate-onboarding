@@ -21,9 +21,26 @@ export interface Transcript {
 export type Recommendation = "hire" | "no_hire" | "unsure";
 export const RECOMMENDATIONS: Record<Recommendation, string> = { hire: "Hire", unsure: "Not sure", no_hire: "Do not hire" };
 
+/** The interviewer's five answers. Everything after it works with three, and "strong" is only shown. */
+export const ANSWERS: Record<string, { label: string; recommendation: Recommendation; strong: boolean }> = {
+  strong_no: { label: "Strong no", recommendation: "no_hire", strong: true },
+  no_hire: { label: "No", recommendation: "no_hire", strong: false },
+  unsure: { label: "Not sure", recommendation: "unsure", strong: false },
+  hire: { label: "Yes", recommendation: "hire", strong: false },
+  strong_yes: { label: "Strong yes", recommendation: "hire", strong: true },
+};
+export const answerOf = ({ recommendation, strong }: Pick<Feedback, "recommendation" | "strong">) =>
+  Object.values(ANSWERS).find((a) => a.recommendation === recommendation && a.strong === Boolean(strong))?.label ?? RECOMMENDATIONS[recommendation];
+
+export interface Rating { topic: string; stars: number }
+
 export interface Feedback {
   author: string;
   recommendation: Recommendation;
+  strong: boolean;
+  /** Only for topics that the interviewer rated. */
+  ratings: Rating[];
+  /** The takeaways, then one line per topic note. */
   notes: string;
   bias_check: FeedbackCheck | null;
   original_notes: string | null;
@@ -61,7 +78,7 @@ export async function loadRound(db: Db, interviewId: string): Promise<Round | nu
     db.query<Transcript>(
       "select external_id, source, content, summary, analysis, is_mock, created_at from transcripts where interview_id = $1", [interviewId]),
     db.query<Feedback>(
-      `select author, recommendation, notes, bias_check, original_notes, kept_reason, settled_at, created_at
+      `select author, recommendation, strong, ratings, notes, bias_check, original_notes, kept_reason, settled_at, created_at
        from feedback where interview_id = $1`, [interviewId]),
     stepsOf(db, interviewId),
   ]);
@@ -98,8 +115,13 @@ export async function jobOf(db: Db, applicationId: string): Promise<Job> {
   const [job] = await db.query<Job>(
     `select j.title, j.summary, j.requirements, j.interview_rounds as rounds
      from jobs j join applications a on a.job_id = j.id where a.id = $1`, [applicationId]);
-  return job;
+  // A job post can hold headings such as "Hands-on experience with:". They are not something to ask about.
+  return job && { ...job, requirements: job.requirements.filter((text) => !/:\s*$/.test(text)) };
 }
+
+/** What the transcript is held against: the interviewer's plan. Without one, the job's requirements. */
+export const topicsOf = ({ guide }: Pick<Round, "guide">, job: Pick<Job, "requirements">): { title: string; question: string; listen_for: string }[] =>
+  guide?.questions.length ? guide.questions : job.requirements.slice(0, limits.maxTopics).map((title) => ({ title, question: "", listen_for: "" }));
 
 export interface Background {
   screening: { score: number; threshold: number; result: ScreeningResult } | null;

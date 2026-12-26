@@ -4,19 +4,21 @@ From a booked interview to a page that helps a hiring manager decide.
 
 | Step | Done by | A person decides |
 |---|---|---|
-| Interview guide: questions about resume gaps, differences found online and points left open earlier | Claude. Code drops personal questions and anything not tied to a listed point | Interviewer picks the questions |
-| Guide emailed 24 hours ahead, feedback requested after the interview, one reminder after 24 hours | Rule | - |
+| Interview plan: 4 to 6 topics with questions about resume gaps, differences found online and points left open earlier. The recruiter screen and the technical interview get different ones | Claude. Code drops personal questions and anything not tied to a listed point | Interviewer changes, removes and adds topics until the interview starts, and can reuse their own for everyone in the job |
+| Plan emailed 24 hours ahead, feedback requested after the interview, one reminder after 24 hours | Rule | - |
 | Fireflies joins the Google Meet call and records it | Rule, on a timer | Candidate can refuse with one click |
 | Transcript and summary saved with the interview | Fireflies webhook, or a search for the meeting when the webhook is lost | - |
-| Transcript compared with each job requirement | Claude. Code checks that every quote is real and that the candidate said it | - |
-| Feedback checked for personal remarks, vague judgements and claims the transcript contradicts | Claude, backed by a word list | Interviewer edits or keeps each passage. Edits are checked again |
+| Transcript compared with the planned topics only: enough evidence, some, asked but not shown, or not asked | Claude. Code checks that every quote is real, that the candidate said it, and that the question was asked | - |
+| Review: takeaways, stars per topic, and a five-step answer on whether to continue | - | Interviewer |
+| Review checked for personal remarks, vague judgements and claims the transcript contradicts | Claude, backed by a word list | Interviewer edits or keeps each passage. Edits are checked again |
 | Decision summary, disagreements first | Rules find plain disagreements, Claude writes the rest and must cite sources | Hiring manager |
 | Next round started after a clear "Hire" that nothing contradicts | Rule | Recruiter, in every other case |
 
 ## Choices
 
 - **Fireflies** was chosen because one API call sends it into a live meeting and a signed webhook reports the transcript. Its bot can only join a call that has started, and three requests are allowed per 20 minutes.
-- **The interviewer writes first.** What Claude found in the transcript appears only after their own opinion is saved.
+- **The interviewer writes first.** Next to the form they see a neutral overview and which topics came up. How well the answers support each topic appears only after their own opinion is saved.
+- **"Not asked" never counts against a candidate.** An interview is short, so the transcript is held against the interviewer's plan and not against the whole job post.
 - **An interview counts as finished** only when the interviewer sends feedback or a recruiter says so. A no-show is reported on the same page.
 - **Without a Fireflies key** a sample transcript is shown and labelled. It is never used to judge feedback or in the summary. A recruiter can paste a real one.
 - **If Claude fails**, a step is tried three times. The feedback check falls back to the word list, and plain disagreements are still shown.
@@ -27,4 +29,4 @@ From a booked interview to a page that helps a hiring manager decide.
 2. In Fireflies, add a V2 webhook to `<APP_URL>/api/webhooks/fireflies` with the same secret, for `meeting.transcribed` and `meeting.summarized`.
 3. Call `POST /api/cron/interviews` every minute with `Authorization: Bearer <CRON_SECRET>`.
 
-`npm run eval:interview` checks the four Claude steps against 22 invented cases. It costs a few cents.
+`npm run eval:interview` checks the four Claude steps against 28 invented cases. It costs a few cents.

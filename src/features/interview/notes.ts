@@ -64,7 +64,7 @@ export async function saveNotes(db: Db, interviewId: string, notes: MeetingNotes
     if (refused && source === "fireflies" && !notes.isMock) return false;
     const [old] = await t.query<{ source: string; external_id: string | null; content: string; summary: string; is_mock: boolean }>(
       "select source, external_id, content, summary, is_mock from transcripts where interview_id = $1", [interviewId]);
-    const summary = clean(notes.summary);
+    const summary = clean(notes.summary).replaceAll("**", "").trim(); // Fireflies marks headings with stars.
     if (old) {
       const newer = notes.externalId === old.external_id || source === "pasted" || content.length > old.content.length;
       if (notes.isMock || (!old.is_mock && !newer) || (old.source === "pasted" && source !== "pasted")) return false;

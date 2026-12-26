@@ -8,9 +8,9 @@ import { getDb } from "@/lib/db";
 import { markFinished, pasteTranscript, recordingFor, retry, useSample as loadSampleNotes } from "./actions";
 import { limits } from "./config";
 import { canRecord } from "./notes";
-import { Evidence, Flags, GuideList } from "./parts";
+import { countEvidence, Evidence, Flags, GuideList, Ratings } from "./parts";
 import { givenUp, type StepName } from "./steps";
-import { backgroundOf, isLate, jobOf, RECOMMENDATIONS, roundsOf, type Round } from "./store";
+import { answerOf, backgroundOf, isLate, jobOf, roundsOf, type Round } from "./store";
 import { ACTIONS, plainDisagreements, whyPaused, type Disagreement, type Summary } from "./summary";
 import s from "./interview.module.css";
 
@@ -103,8 +103,8 @@ function RoundCard({ round }: { round: Round }) {
         {i.status === "confirmed" && steps.notetaker?.done_at && " · Notetaker asked to join"}
       </p>
       {isLate(round) && <p role="alert" className={s.warning}><strong>Needs you.</strong> {i.interviewer_name} has not {feedback ? "answered the wording check" : "sent feedback"} after a reminder. Suggested: ask them directly.</p>}
-      {!over && <Failed round={round} step="guide" text="The guide could not be written." />}
-      {!over && !live && <Failed round={round} step="guide_email" text="The guide was not emailed." />}
+      {!over && !live && <Failed round={round} step="guide" text="The plan could not be drafted." />}
+      {!over && !live && <Failed round={round} step="guide_email" text="The plan was not emailed." />}
       {!feedback && <Failed round={round} step="ask" text="The feedback request was not sent." />}
       {!feedback?.settled_at && <Failed round={round} step="remind" text="The reminder was not sent." />}
       <Failed round={round} step="check" text="The feedback could not be checked." />
@@ -121,14 +121,26 @@ function RoundCard({ round }: { round: Round }) {
           {transcript.is_mock && <p className={s.sub}>A sample, not this conversation. It is left out of the decision summary and the wording check.</p>}
           {!transcript.is_mock && transcript.analysis?.is_mock && <p className={s.sub}>No AI key was set, so the comparison below is a sample. It is left out of the decision summary.</p>}
           {transcript.content.length >= limits.maxTranscript && <p className={s.warning}>This transcript was longer than {limits.maxTranscript.toLocaleString("en-US")} characters. The end is missing here and in the summary.</p>}
-          <p>{transcript.summary || "The summary is being written."}</p>
-          {transcript.analysis ? <Evidence analysis={transcript.analysis} /> : <p className={s.sub}>Comparing the transcript with the job.{!steps.analysis?.error && <AutoRefresh />}</p>}
+          <p className={s.overview}>{transcript.summary || "The summary is being written."}</p>
+          {transcript.analysis ? (
+            <details>
+              <summary>Planned topics: {countEvidence(transcript.analysis)}</summary>
+              <Evidence analysis={transcript.analysis} />
+            </details>
+          ) : <p className={s.sub}>Comparing the transcript with the interviewer&apos;s plan.{!steps.analysis?.error && <AutoRefresh />}</p>}
           <Failed round={round} step="analysis" text="The transcript could not be analysed." />
           <Failed round={round} step="analysis_again" text="The sample analysis could not be replaced." />
           <details><summary>Full transcript ({transcript.source === "pasted" ? "pasted by a recruiter" : transcript.is_mock ? "sample" : "from Fireflies"})</summary><pre>{transcript.content}</pre></details>
         </>
       )}
-      {guide && <details><summary>Interview guide</summary>{guide.is_mock && <MockLabel />}<GuideList guide={guide} /></details>}
+      {guide && (
+        <details>
+          <summary>Interview plan</summary>
+          <p className={s.sub}>{guide.edited_at ? `Changed by ${i.interviewer_name}.` : guide.model === "template" ? `The topics ${i.interviewer_name} uses for everyone in this job.` : "Drafted by Claude."} {guide.is_mock && <MockLabel />}</p>
+          {guide.confirmed?.map((question) => <p key={question} className={s.warning}>{i.interviewer_name} said that this question is about the job: “{question}”</p>)}
+          <GuideList guide={guide} />
+        </details>
+      )}
 
       {i.application_status === "in_interview" && (
         <>
@@ -168,10 +180,11 @@ function RoundCard({ round }: { round: Round }) {
 }
 
 function FeedbackView({ round }: { round: Round }) {
-  const { author, recommendation, notes, bias_check: check, original_notes, kept_reason, created_at } = round.feedback!;
+  const { author, ratings, notes, bias_check: check, original_notes, kept_reason, created_at } = round.feedback!;
   return (
     <>
-      <h4>Feedback from {author}: {RECOMMENDATIONS[recommendation]}</h4>
+      <h4>Review by {author}: {answerOf(round.feedback!)}</h4>
+      <Ratings ratings={ratings} />
       <p className={s.notes}>{notes}</p>
       <p className={s.sub}><LocalTime at={created_at} /></p>
       {check && (check.flags.length === 0

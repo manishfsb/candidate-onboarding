@@ -6,11 +6,11 @@ export const interviewerPage = (i: Interview) => `${config.appUrl()}/interview/f
 
 export function guideEmail(i: Interview) {
   return compose({
-    subject: `Your guide for the interview with ${i.candidate_name}`,
+    subject: `Your plan for the interview with ${i.candidate_name}`,
     name: i.interviewer_name,
-    before: [`Your ${i.job_title} interview with ${i.candidate_name} is coming up. We prepared questions about the points that are still open.`],
-    button: { label: "Open the guide", url: interviewerPage(i) },
-    after: ["After the interview, use the same page to write your feedback."],
+    before: [`Your ${i.job_title} interview with ${i.candidate_name} is coming up. We drafted topics about the points that are still open. You can change, remove or add topics until the interview starts.`],
+    button: { label: "Open your plan", url: interviewerPage(i) },
+    after: ["After the interview, use the same page to rate these topics and write your review."],
   });
 }
 
