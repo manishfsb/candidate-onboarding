@@ -28,7 +28,7 @@ Useful to know:
 
 ## Offers and signatures
 
-Open a candidate profile after all required interview rounds are completed. A reviewer confirms clearance, enters annual pay and other terms, and approves the exact letter. Claude drafts around fixed paragraphs. Code compares each term with the form and a second Claude call quotes possible extra promises. A reviewer can replace the draft with a standard letter or explain a flagged approval in the activity history. Codex helped implement and test this phase.
+Open a candidate profile after all required interview rounds are completed. A reviewer confirms clearance, enters annual pay and other terms, and approves the exact letter. Claude drafts around fixed paragraphs. Code compares each term with the form and a second Claude call quotes possible extra promises. Reviewers can replace the draft with a standard letter. They must explain their approval of any Claude draft with a flag, low confidence or a missing promise check. The activity history records their reason. Codex helped implement and test this phase.
 
 The custom signing page keeps the letter, approval and signature in one database transaction history without requiring another account or a signing vendor. The emailed link is private. Anyone with it can read the letter and type the displayed name. This demonstrates consent and record integrity with mock people, without independent identity verification. Keep the admin outbox and request logs private. Set `APP_URL` to the public origin and use HTTPS when deployed.
 

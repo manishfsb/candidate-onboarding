@@ -5,11 +5,12 @@ import { headers } from "next/headers";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { TransitionError } from "@/lib/status";
 import { Terms } from "./letter";
 import { OfferError, approve, deliver, saveDraft, sign, withdraw } from "./service";
 
 function message(error: unknown) {
-  if (error instanceof OfferError) return error.message;
+  if (error instanceof OfferError || error instanceof TransitionError) return error.message;
   if (error instanceof z.ZodError) {
     const field = String(error.issues[0].path[0] ?? "details").replaceAll("_", " ");
     return `Check the ${field} and try again.`;

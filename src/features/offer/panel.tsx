@@ -77,7 +77,7 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
               </div>}
               <OfferForm intent="approve" label="Approve and send" busy="Sending…" action={action}>
                 <Reviewer/>
-                {needsReason(review) && <label>Why is this wording acceptable despite the concern or low confidence?
+                {needsReason(review) && <label>How did you verify the promises in this letter?
                   <textarea name="reason" required maxLength={offerConfig.maxTermLength}/></label>}
                 <label className={s.consent}><input type="checkbox" name="confirmed" required/>
                   I confirm all rounds were cleared and I reviewed the full letter and its promises.</label>

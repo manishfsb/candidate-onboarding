@@ -121,3 +121,33 @@ test("discard a generated letter that changes the approved salary", async () => 
   expect(result.text).toBe(standard.text);
   expect(result.review.warning).toMatch(/changed/);
 });
+
+test.each(["flagged", "unverified quote", "unavailable", "low confidence"])(
+  "require and record a human reason when Claude's check is %s", async mode => {
+    const db = await openLocal();
+    await migrate(db);
+    await seedDemo(db);
+    const { person } = await lookup(db, id);
+    const { text } = await prepareLetter(person, terms, true);
+    const quote = mode === "unverified quote" ? "Missing quote" : "We look forward to welcoming you";
+    const generate = vi.spyOn(ai, "generateObject").mockResolvedValueOnce({
+      model: "Claude", isMock: false, data: { letter: text, confidence: "high" },
+    });
+    if (mode === "unavailable") generate.mockRejectedValueOnce(new Error("Timeout"));
+    else generate.mockResolvedValueOnce({
+      model: "Claude", isMock: false, data: mode === "low confidence" ? { confidence: "low", flags: [] }
+        : { confidence: "high", flags: [{ quote, concern: "Check this wording" }] },
+    });
+    const revision = await saveDraft(db, id, "", terms, false);
+    const review = (await lookup(db, id)).offer.terms.review!;
+    if (mode === "unverified quote" || mode === "unavailable") expect(review.check).toBeUndefined();
+    if (mode === "flagged") expect(review.check?.flags[0].quote).toBe(quote);
+    const reviewer = { reviewer: "Sam Example", confirmed: "on" };
+    await expect(approve(db, id, revision, form(reviewer))).rejects.toThrow(/Explain/);
+    expect((await lookup(db, id)).offer.status).toBe("draft");
+    const reason = "I compared each statement with the approved form.";
+    await approve(db, id, revision, form({ ...reviewer, reason }));
+    const [event] = await db.query("select reason from status_history where application_id=$1 and to_status='offer'", [id]);
+    expect(event.reason).toContain(reason);
+  },
+);

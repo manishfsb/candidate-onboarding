@@ -64,7 +64,8 @@ export async function saveDraft(db: Db, id: string, previous: string, input: Off
 
 const reviewerName = z.string().trim().min(2).max(offerConfig.maxNameLength);
 export function needsReason(review: Review) {
-  return !!review.check?.flags.length || review.check?.confidence === "low" || review.confidence === "low";
+  if (!review.check) return review.source !== "Standard letter";
+  return review.check.flags.length > 0 || review.check.confidence === "low" || review.confidence === "low";
 }
 
 export async function approve(db: Db, id: string, revision: string, form: FormData) {
@@ -80,7 +81,7 @@ export async function approve(db: Db, id: string, revision: string, form: FormDa
       !matchesTerms(offer.letter_text, person, terms.data)) {
       throw new OfferError("The profile, start date or letter needs a new draft. Edit the terms and draft again.");
     }
-    if (needsReason(review) && !reason) throw new OfferError("Explain why the flagged wording is acceptable.");
+    if (needsReason(review) && !reason) throw new OfferError("Explain how you verified the promises in this letter.");
     await transition(t, { applicationId: id, to: "offer", actor: { type: "human", name: reviewer },
       reason: ["Cleared interviews and approved the offer.", review.warning, reason].filter(Boolean).join(" ") });
     await t.query(
