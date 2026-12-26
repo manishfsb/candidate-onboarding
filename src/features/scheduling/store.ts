@@ -1,0 +1,122 @@
+import type { Db } from "@/lib/db";
+import type { Status } from "@/lib/status";
+import type { Reading } from "./reading";
+
+/** Reading and locking interviews. */
+
+export type InterviewStatus = "awaiting_candidate" | "awaiting_interviewer" | "confirmed" | "completed" | "cancelled";
+export const ACTIVE: InterviewStatus[] = ["awaiting_candidate", "awaiting_interviewer", "confirmed"];
+
+/** One message about times, what Claude understood, and what the app did with it. */
+export interface TimeRequest {
+  id: string;
+  from: "candidate" | "interviewer";
+  text: string;
+  at: string;
+  done: boolean;
+  reading: Reading | null;
+  model: string | null;
+  is_mock: boolean;
+  /** Shown to the candidate and the recruiter. */
+  outcome: string | null;
+  /** Start times the interviewer was asked about. Never suggested again for this request. */
+  proposed: string[];
+}
+
+export interface Interview {
+  id: string;
+  application_id: string;
+  application_status: Status;
+  round: number;
+  status: InterviewStatus;
+  candidate_token: string;
+  interviewer_token: string;
+  candidate_name: string;
+  candidate_email: string;
+  candidate_timezone: string | null;
+  job_title: string;
+  interviewer_id: string;
+  interviewer_name: string;
+  interviewer_email: string;
+  interviewer_timezone: string;
+  calendar_id: string | null;
+  offered_at: Date | null;
+  nudge_sent_at: Date | null;
+  flagged_at: Date | null;
+  calendar_event_id: string | null;
+  meet_link: string | null;
+  candidate_rsvp: "needs_action" | "accepted" | "declined" | "tentative";
+  rsvp_checked_at: Date | null;
+  requests: TimeRequest[];
+  attention: string | null;
+  attention_at: Date | null;
+}
+
+export interface Slot {
+  id: string;
+  starts_at: Date;
+  ends_at: Date;
+  status: "held" | "awaiting_interviewer" | "confirmed" | "released";
+  hold_event_id: string | null;
+}
+
+const SELECT = `
+  select i.id, i.application_id, a.status as application_status, i.round, i.status, i.candidate_token,
+         i.interviewer_token, c.full_name as candidate_name, c.email as candidate_email, i.candidate_timezone,
+         j.title as job_title, i.interviewer_id, v.name as interviewer_name, v.email as interviewer_email,
+         v.timezone as interviewer_timezone, v.calendar_id, i.offered_at, i.nudge_sent_at, i.flagged_at,
+         i.calendar_event_id, i.meet_link, i.candidate_rsvp, i.rsvp_checked_at, i.requests, i.attention, i.attention_at
+  from interviews i
+  join applications a on a.id = i.application_id
+  join candidates c on c.id = a.candidate_id
+  join jobs j on j.id = a.job_id
+  join interviewers v on v.id = i.interviewer_id`;
+
+type Key = "id" | "candidate_token" | "interviewer_token";
+
+export async function findInterview(db: Db, key: Key, value: string): Promise<Interview | null> {
+  const [row] = await db.query<Interview>(`${SELECT} where i.${key} = $1`, [value]);
+  return row ?? null;
+}
+
+export async function interviewsOf(db: Db, applicationId: string): Promise<Interview[]> {
+  return db.query<Interview>(`${SELECT} where i.application_id = $1 order by i.created_at desc`, [applicationId]);
+}
+
+export async function slotsOf(db: Db, interviewId: string): Promise<Slot[]> {
+  return db.query<Slot>(
+    "select id, starts_at, ends_at, status, hold_event_id from interview_slots where interview_id = $1 order by starts_at",
+    [interviewId],
+  );
+}
+
+/** Locks the application, then the interview. Everything uses this order, so two changes cannot block each other. */
+export async function lockInterview(t: Db, interviewId: string): Promise<Interview> {
+  await t.query(
+    "select 1 from applications where id = (select application_id from interviews where id = $1) for update",
+    [interviewId],
+  );
+  await t.query("select 1 from interviews where id = $1 for update", [interviewId]);
+  const interview = await findInterview(t, "id", interviewId);
+  if (!interview) throw new Error("Interview not found");
+  return interview;
+}
+
+export async function saveRequests(t: Db, interviewId: string, requests: TimeRequest[]) {
+  await t.query("update interviews set requests = $2 where id = $1", [interviewId, JSON.stringify(requests)]);
+}
+
+export async function needPerson(db: Db, interviewId: string, attention: string | null) {
+  await db.query(
+    "update interviews set attention = $2, attention_at = case when $2::text is null then null else now() end where id = $1 and attention is distinct from $2",
+    [interviewId, attention],
+  );
+}
+
+export async function releaseSlots(t: Db, interviewId: string, statuses: Slot["status"][], except?: string) {
+  await t.query(
+    `update interview_slots set status = 'released'
+     where interview_id = $1 and status = any($2::text[]) and ($3::uuid is null or id <> $3::uuid)`,
+    [interviewId, statuses, except ?? null],
+  );
+}

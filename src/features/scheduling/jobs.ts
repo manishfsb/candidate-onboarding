@@ -1,0 +1,120 @@
+import { calendar } from "@/lib/adapters/calendar";
+import { sendEmail } from "@/lib/adapters/messages";
+import { config } from "@/lib/config";
+import { getDb, type Db } from "@/lib/db";
+import { closeInterview, resetOptions } from "./cancel";
+import { nudgeEmail } from "./emails";
+import { settle } from "./settle";
+import { ACTIVE, findInterview, lockInterview, needPerson, slotsOf } from "./store";
+
+const HOUR = 3_600_000;
+const olderThan = (at: Date | string | null, hours: number) => at !== null && Date.now() - new Date(at).getTime() >= hours * HOUR;
+
+/**
+ * Everything that depends on time passing. Supabase Cron calls it every few minutes. Running it
+ * twice, or twice at once, sends nothing twice: each step checks the database first.
+ */
+export async function runSchedulingJobs(): Promise<{ checked: number; failed: number }> {
+  const db = await getDb();
+  const rows = await db.query<{ id: string }>(
+    `select i.id from interviews i
+     where i.status = any($1::text[])
+        or (i.status = 'cancelled' and (i.calendar_event_id is not null or exists (
+              select 1 from interview_slots s where s.interview_id = i.id and s.hold_event_id is not null)))
+     order by i.created_at`,
+    [ACTIVE],
+  );
+  let failed = 0;
+  // One failure must not stop the rest.
+  for (const { id } of rows) if (!(await checkInterview(db, id))) failed++;
+  return { checked: rows.length, failed };
+}
+
+/** Also behind the "Check now" button on the profile. */
+export async function checkInterview(db: Db, id: string): Promise<boolean> {
+  try {
+    // The person was rejected, but the cleanup did not run.
+    await closeInterview(db, id, { onlyIfLeft: true });
+    await dropPastOptions(db, id);
+    const settled = await settle(id);
+    await remind(db, id);
+    await checkInvite(db, id);
+    return settled;
+  } catch (error) {
+    console.error(`Scheduling check failed for interview ${id}:`, error instanceof Error ? error.message : error);
+    return false;
+  }
+}
+
+/** Frees options whose time has passed. When none are left, a new set is sent once. */
+async function dropPastOptions(db: Db, id: string) {
+  const sendNew = await db.tx(async (t) => {
+    const i = await lockInterview(t, id);
+    if (!["awaiting_candidate", "awaiting_interviewer"].includes(i.status) || !i.offered_at) return false;
+    await t.query(
+      `update interview_slots set status = 'released'
+       where interview_id = $1 and status in ('held', 'awaiting_interviewer') and starts_at <= now()`,
+      [id],
+    );
+    const left = (await slotsOf(t, id)).filter((s) => ["held", "awaiting_interviewer"].includes(s.status));
+    if (left.length || i.requests.some((r) => !r.done)) return false;
+    if (!i.flagged_at && !i.attention) return true;
+    await needPerson(t, id, i.attention ?? `Every time offered to ${i.candidate_name} has passed. Suggested: send new times.`);
+    return false;
+  });
+  if (sendNew) await resetOptions(db, id);
+}
+
+/** One reminder after 48 hours without an answer. If that is ignored too, a recruiter is told. */
+async function remind(db: Db, id: string) {
+  const i = await findInterview(db, "id", id);
+  if (!i) return;
+  const { nudgeAfterHours, flagAfterNudgeHours } = config.scheduling;
+
+  if (i.status === "awaiting_interviewer") {
+    const asked = i.requests.findLast((r) => r.proposed.length)?.at ?? null;
+    if (!i.attention && olderThan(asked, nudgeAfterHours))
+      await needPerson(db, id, `${i.interviewer_name} has not answered the time request for ${nudgeAfterHours} hours. Suggested: ask them directly.`);
+    return;
+  }
+  // Someone who has written to us does not need a reminder: a recruiter is already looking at it.
+  if (i.status !== "awaiting_candidate" || i.attention || i.requests.some((r) => !r.done)) return;
+
+  if (!i.nudge_sent_at) {
+    if (!olderThan(i.offered_at, nudgeAfterHours)) return;
+    const held = (await slotsOf(db, id)).filter((s) => s.status === "held" && s.starts_at > new Date());
+    if (!held.length) return;
+    await sendEmail({
+      ...nudgeEmail(i, held.map((s) => s.starts_at)),
+      to: i.candidate_email, dedupeKey: `nudge:${id}:${i.offered_at!.toISOString()}`, applicationId: i.application_id,
+    });
+    await db.query("update interviews set nudge_sent_at = now() where id = $1 and nudge_sent_at is null", [id]);
+  } else if (!i.flagged_at && olderThan(i.nudge_sent_at, flagAfterNudgeHours)) {
+    await db.tx(async (t) => {
+      const now = await lockInterview(t, id);
+      if (now.status !== "awaiting_candidate" || now.flagged_at) return;
+      await t.query("update interviews set flagged_at = now() where id = $1", [id]);
+      await needPerson(t, id, `${i.candidate_name} has not answered the invitation or the reminder. Their times are still held. Suggested: call them, send new times, or cancel.`);
+    });
+  }
+}
+
+const DECLINED = "declined the calendar invite";
+
+/** Reads the candidate's Yes, No or Maybe from Google Calendar. */
+async function checkInvite(db: Db, id: string) {
+  const i = await findInterview(db, "id", id);
+  if (!i || i.status !== "confirmed" || !i.calendar_event_id) return;
+  const slot = (await slotsOf(db, id)).find((s) => s.status === "confirmed");
+  if (!slot || slot.ends_at < new Date()) return;
+  const answer = await calendar().rsvp(i.calendar_id, i.calendar_event_id, i.candidate_email);
+  if (answer === "cancelled") {
+    await needPerson(db, id, "The interview was deleted in Google Calendar. Suggested: cancel it here, then send new times.");
+    return;
+  }
+  await db.query("update interviews set candidate_rsvp = $2, rsvp_checked_at = now() where id = $1", [id, answer]);
+  if (answer === "declined" && i.candidate_rsvp !== "declined")
+    await needPerson(db, id, `${i.candidate_name} ${DECLINED}. Suggested: ask why, then cancel or send new times.`);
+  if (answer !== "declined" && i.attention?.includes(DECLINED)) await needPerson(db, id, null);
+}
+

@@ -1,0 +1,46 @@
+.page { max-width: 600px; margin: 0 auto; color: #171631; font-size: 15px; line-height: 1.55; }
+.page h1 { font-size: 26px; font-weight: 650; letter-spacing: -.02em; line-height: 1.25; }
+.page h2 { font-size: 17px; font-weight: 650; }
+.intro { margin-top: 8px; color: #55536b; }
+.section { margin-top: 28px; }
+.divided { margin-top: 32px; padding-top: 26px; border-top: 1px solid #e6e4f0; }
+.booked { margin-top: 22px; border: 1px solid #cfe9dd; border-radius: 12px; padding: 18px 20px; background: #f1fbf6; }
+.booked strong { display: block; font-size: 17px; }
+.booked p { margin-top: 8px; }
+.page a, .panel a { color: #4b3bd1; text-decoration: underline; }
+.quote { margin-top: 14px; border-left: 3px solid #c9c2f5; padding: 6px 14px; color: #48455f; white-space: pre-wrap; overflow-wrap: anywhere; }
+.options { display: grid; gap: 8px; }
+.options legend { margin-bottom: 10px; color: #55536b; font-size: 13px; }
+.options label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; border: 1px solid #dcd9ea; border-radius: 10px; padding: 13px 16px; cursor: pointer; }
+.options label:hover { border-color: #a79ff0; }
+.options label:has(input:checked) { border-color: #4b3bd1; background: #f4f2ff; }
+.options label:has(input:focus-visible) { outline: 2px solid #4b3bd1; outline-offset: 2px; }
+.options input { width: 17px; height: 17px; accent-color: #4b3bd1; }
+.options span { flex: 1; min-width: 170px; }
+.options strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.message label { display: block; font-size: 17px; font-weight: 650; }
+.message p:not(.error) { margin-top: 4px; color: #55536b; font-size: 14px; }
+.message textarea { display: block; width: 100%; margin-top: 12px; border: 1px solid #bdb9d3; border-radius: 10px; padding: 10px 12px; }
+.primary, .secondary { margin-top: 16px; border-radius: 10px; padding: 11px 20px; font-weight: 600; }
+.primary { background: #4b3bd1; color: white; }
+.primary:hover { background: #3c2eb0; }
+.secondary { border: 1px solid #bdb9d3; background: white; }
+.secondary:hover { border-color: #4b3bd1; }
+.primary:disabled, .secondary:disabled { opacity: .6; }
+.primary:focus-visible, .secondary:focus-visible, .message textarea:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
+.error { margin-top: 12px; border-radius: 9px; padding: 9px 12px; background: #ffeef0; color: #8c1c2c; font-size: 14px; }
+.notice { margin-top: 20px; border-radius: 10px; padding: 13px 16px; background: #f4f2ff; }
+
+.panel { font-size: 14px; line-height: 1.55; }
+.panel h3 { margin-top: 18px; font-size: 13px; font-weight: 650; }
+.attention { margin: 12px 0; border-radius: 9px; padding: 10px 13px; background: #fff6e0; color: #6f4700; }
+.slots { margin-top: 6px; display: grid; gap: 4px; }
+.sub { color: #5d6880; font-size: 13px; }
+.request { margin-top: 10px; border-top: 1px solid #ecf0f6; padding-top: 10px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.actions button, .cancel button { border: 1px solid #d5dbe7; border-radius: 9px; padding: 8px 13px; background: white; font-size: 13px; font-weight: 600; }
+.actions button:hover, .cancel button:hover { border-color: #abbeee; background: #edf3ff; }
+.cancel { margin-top: 14px; font-size: 13px; }
+.cancel summary { cursor: pointer; font-weight: 600; }
+.cancel form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.cancel input { flex: 1; min-width: 200px; border: 1px solid #bcc5d6; border-radius: 9px; padding: 8px 11px; }

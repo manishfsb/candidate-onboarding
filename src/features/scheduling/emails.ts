@@ -1,0 +1,91 @@
+import { config } from "@/lib/config";
+import { formatTime } from "./availability";
+import type { Interview } from "./store";
+
+const escape = (text: string) =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+
+/** One plain and one HTML version from the same parts, so they always say the same thing. */
+function compose(input: {
+  subject: string;
+  name: string;
+  before: string[];
+  times?: string[];
+  quote?: string;
+  button: { label: string; url: string };
+  after?: string[];
+}) {
+  const { subject, name, before, times = [], quote, button, after = [] } = input;
+  const greeting = `Hi ${name.trim().split(/\s+/, 1)[0]},`;
+  const signature = "The Niural Recruiting Team";
+  const p = (text: string) => `<p style="margin:0 0 16px">${escape(text)}</p>`;
+  return {
+    subject,
+    text: [
+      greeting, ...before,
+      ...(quote ? [`"${quote}"`] : []),
+      ...(times.length ? [times.map((t) => `- ${t}`).join("\n")] : []),
+      `${button.label}: ${button.url}`, ...after, signature,
+    ].join("\n\n"),
+    html: `<div style="max-width:560px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#171631">
+${p(greeting)}${before.map(p).join("")}${
+      quote ? `<blockquote style="margin:0 0 16px;padding:8px 14px;border-left:3px solid #c9c2f5;color:#48455f;white-space:pre-wrap">${escape(quote)}</blockquote>` : ""
+    }${times.length ? `<ul style="margin:0 0 20px;padding-left:20px">${times.map((t) => `<li style="margin:4px 0">${escape(t)}</li>`).join("")}</ul>` : ""}
+<p style="margin:0 0 20px"><a href="${escape(button.url)}" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#4b3bd1;color:#ffffff;text-decoration:none;font-weight:bold">${escape(button.label)}</a></p>
+${after.map(p).join("")}<p style="margin:0">${signature}</p></div>`,
+  };
+}
+
+const candidateLink = (i: Interview) => `${config.appUrl()}/interview/${i.candidate_token}`;
+const interviewerLink = (i: Interview) => `${config.appUrl()}/interview/review/${i.interviewer_token}`;
+const roundName = (i: Interview) => (i.round > 1 ? `interview (round ${i.round})` : "interview");
+const minutes = config.scheduling.slotMinutes;
+
+export function offerEmail(i: Interview, times: Date[]) {
+  return compose({
+    subject: `Choose a time for your ${i.job_title} interview`,
+    name: i.candidate_name,
+    before: [
+      `We would like to invite you to a ${minutes}-minute video ${roundName(i)} with ${i.interviewer_name} for the ${i.job_title} role.`,
+      "These times are held for you:",
+    ],
+    times: times.map((t) => formatTime(t, i.candidate_timezone ?? i.interviewer_timezone)),
+    button: { label: "Choose a time", url: candidateLink(i) },
+    after: ["The page shows each time in your own time zone. If none of them work, you can ask for another time there."],
+  });
+}
+
+export function nudgeEmail(i: Interview, times: Date[]) {
+  return compose({
+    subject: `Reminder: choose a time for your ${i.job_title} interview`,
+    name: i.candidate_name,
+    before: [`We are still holding these times for your ${roundName(i)} with ${i.interviewer_name}:`],
+    times: times.map((t) => formatTime(t, i.candidate_timezone ?? i.interviewer_timezone)),
+    button: { label: "Choose a time", url: candidateLink(i) },
+    after: ["If none of them work, you can ask for another time on the same page."],
+  });
+}
+
+export function fitsEmail(i: Interview, times: Date[]) {
+  return compose({
+    subject: `A time that fits for your ${i.job_title} interview`,
+    name: i.candidate_name,
+    before: ["Thanks for telling us when you are free. We already hold a time that fits:"],
+    times: times.map((t) => formatTime(t, i.candidate_timezone ?? i.interviewer_timezone)),
+    button: { label: "Confirm this time", url: candidateLink(i) },
+  });
+}
+
+export function approvalEmail(i: Interview, times: Date[], quote: string | null) {
+  return compose({
+    subject: `Can you interview ${i.candidate_name} at a different time?`,
+    name: i.interviewer_name,
+    before: [
+      `${i.candidate_name} (${i.job_title}) asked for a different interview time.${quote ? " They wrote:" : ""}`,
+    ],
+    quote: quote ?? undefined,
+    times: times.map((t) => formatTime(t, i.interviewer_timezone)),
+    button: { label: "Approve or decline", url: interviewerLink(i) },
+    after: ["These times are free on your calendar and held until you answer. Approving one sends the invite."],
+  });
+}
