@@ -9,10 +9,10 @@ import { beginResearch, researchApplication, screenApplication } from "@/feature
 import { ResearchPanel, ScreeningPanel } from "@/features/screening/panel";
 import { recalculate } from "@/features/screening/recalculate";
 import { asksForYears, experienceWarning, highestLevelForYears, measureExperience } from "@/features/screening/experience";
-import { BRIEF_SYSTEM, checkResearch, webUrl } from "@/features/screening/research";
+import { BRIEF_SYSTEM, checkResearch, joinBrief, webUrl } from "@/features/screening/research";
 import { parseResume } from "@/features/screening/resume";
 import { computeScore, criteriaFor, middleLevel, type Level } from "@/features/screening/rubric";
-import { extractFacts, factsForScoring, fingerprint, RATING_RUNS, resumeLinks, scoreResume, type Facts } from "@/features/screening/score";
+import { extractFacts, factsForScoring, fingerprint, RATING_RUNS, resumeLinks, scoreResume, SUMMARY_SYSTEM, type Facts } from "@/features/screening/score";
 import * as aiAdapter from "@/lib/adapters/ai";
 import { saveFile } from "@/lib/adapters/storage";
 import { ResearchResult, ScreeningResult } from "@/lib/contracts";
@@ -86,17 +86,18 @@ const LEVELS_FOR: Record<number, string> = {
 };
 const ratings = (levels: string, evidence = ["R1"]) => ({
   ratings: levels.split(" ").map((level, i) => ({ criterion: i + 1, evidence, reason: `Reason ${i + 1}.`, level })),
-  strengths: ["Strong SQL"],
-  gaps: ["No payroll experience"],
-  rationale: "The candidate fits.",
 });
-/** One answer for each of the three rating runs. */
-const assessment = (score: number) => Array.from({ length: RATING_RUNS }, () => ratings(LEVELS_FOR[score]));
+const summary = { strengths: ["Strong SQL"], gaps: ["No payroll experience"], rationale: "The candidate fits." };
+/** One answer for each of the three rating runs, then the explanation. */
+const assess = (levels: string, evidence?: string[]) => [
+  ...Array.from({ length: RATING_RUNS }, () => ratings(levels, evidence)), summary,
+];
+const assessment = (score: number) => assess(LEVELS_FOR[score]);
 const noMatch = (platform: "linkedin" | "x" | "github" | "portfolio") => ({
   platform, url: null, confidence: "no_match" as const, match_reason: "Nothing fits.", findings: [],
 });
 /** The report, then the brief that is written from what is left of it. */
-const report = (over: object = {}, brief_sentences = ["One.", "Two.", "Three."]) => [
+const report = (over: object = {}, brief_sentences = ["One.", "Two.", "Three?"]) => [
   { profiles: [noMatch("linkedin"), noMatch("x"), noMatch("github")], discrepancies: [], ...over },
   { brief_sentences },
 ];
@@ -449,7 +450,7 @@ describe("score arithmetic", () => {
   };
 
   it("is not moved by one unusual run, and records the spread", async () => {
-    const result = await run(...assessment(80).slice(0, 2), ratings(LEVELS_FOR[0]));
+    const result = await run(...assessment(80).slice(0, 2), ratings(LEVELS_FOR[0]), summary);
     expect(result).toMatchObject({ score: 80, score_range: [0, 80] });
   });
 
@@ -458,12 +459,12 @@ describe("score arithmetic", () => {
     ["an invented fact", ["A99", "constructor"]],
     ["only a skills list", ["S1"]],
   ])("does not count a high rating that rests on %s", async (_name, evidence) => {
-    const result = await run(...Array(3).fill(ratings(LEVELS_FOR[100], evidence)));
+    const result = await run(...assess(LEVELS_FOR[100], evidence));
     expect(result.score).toBe(25);
   });
 
   it("accepts total years only for a requirement about years", async () => {
-    const result = await run(...Array(3).fill(ratings(LEVELS_FOR[100], ["Y1"])));
+    const result = await run(...assess(LEVELS_FOR[100], ["Y1"]));
     expect(result.requirements!.map((r) => r.level)).toEqual(["strong", "weak", "weak", "weak", "weak"]);
   });
 
@@ -494,16 +495,25 @@ describe("score arithmetic", () => {
     expect(kinds("Bachelor's degree in Finance; CA pursuing is a plus.").map(([kind]) => kind)).toEqual(["required", "bonus"]);
     expect(kinds("Sales experience is preferred; however, equivalent skills count.").map(([kind]) => kind)).toEqual(["bonus"]);
     expect(kinds("Fluent in tools like Figma (preferred) or Framer").map(([kind]) => kind)).toEqual(["required"]);
+    expect(kinds("Active broker license required, multiple states preferred")).toEqual([
+      ["required", "Active broker license required"], ["bonus", "multiple states preferred"],
+    ]);
+    expect(kinds("SQL, Python or Java preferred").map(([kind]) => kind)).toEqual(["bonus"]);
+    expect(kinds("Payroll certification (preferred).").map(([kind]) => kind)).toEqual(["bonus"]);
     expect(kinds("Payroll experience is a strong plus").map(([kind]) => kind)).toEqual(["bonus"]);
   });
 
   it("says why a rating without evidence was lowered, and what is missing", async () => {
     const id = await newApplication();
-    answers(facts(), Array(3).fill(ratings("none strong strong strong strong", ["S1"])));
+    answers(facts(), assess("none strong strong strong strong", ["S1"]));
     await startScreening(id);
     const html = await panel(id);
     expect(html).toContain("Lowered, because no job, project or result on the resume shows it.");
     expect(html).toContain("Evidence: Lists the skill: SQL.");
+    // The explanation is written from the lowered ratings, never from the original ones.
+    const { prompt } = generateObject.mock.calls.find(([input]) => input.system === SUMMARY_SYSTEM)![0];
+    expect(prompt.match(/"level": "weak"/g)).toHaveLength(4);
+    expect(prompt).not.toContain('"level": "strong"');
     expect(html).toContain("No evidence for a required item, so the score cannot go above 70");
   });
 });
@@ -577,7 +587,7 @@ describe("recalculating saved scores", () => {
     });
   const screened = async (levels: number | string) => {
     const id = await newApplication();
-    const runs = typeof levels === "number" ? assessment(levels) : Array.from({ length: RATING_RUNS }, () => ratings(levels));
+    const runs = typeof levels === "number" ? assessment(levels) : assess(levels);
     answers(facts(), runs);
     await startScreening(id);
     generateObject.mockClear();
@@ -732,7 +742,7 @@ describe("screening failures and retries", () => {
   it("saves one screening when two runs overlap", async () => {
     const id = await newApplication();
     generateObject.mockImplementation(async (input) => ({
-      data: input.schema.parse(input.system.includes("compare a candidate") ? assessment(60)[0] : facts()) as never,
+      data: input.schema.parse({ ...assessment(60)[0], ...summary, ...facts() }) as never,
       model: "claude-test",
       isMock: false,
     }));
@@ -819,10 +829,10 @@ describe("research", () => {
 
     answers(report());
     expect(await researchApplication(id)).toBe("done");
-    expect(await panel(id)).toContain("One. Two. Three.");
+    expect(await panel(id)).toContain("One. Two. Nothing on the resume was confirmed online. Three?");
   });
 
-  it.each([2, 6])("refuses a brief of %i sentences", async (count) => {
+  it.each([1, 5])("refuses a brief of %i sentences", async (count) => {
     const id = await shortlisted();
     answers(report({}, Array(count).fill("Text.")));
     expect(await researchApplication(id)).toBe("failed");
@@ -954,13 +964,28 @@ describe("identity checks", () => {
       const { system, prompt } = generateObject.mock.calls.at(-1)![0];
       expect(system).toBe(BRIEF_SYSTEM);
       expect(prompt).not.toMatch(/Works at Fernhill Labs|nightowl42|2022/);
-      expect(prompt).toMatch(/"confirmed": \[\]/);
+      expect(prompt).toMatch(/"profiles": \[\]/);
     });
 
     it("accepts a repository of a confirmed account as a source, but not of an unknown one", () => {
       const all = [discrepancy(`${github}/ledger`), discrepancy("https://github.com/stranger/ledger")];
-      const result = check([profile("github", github)], { given: [github], found: [github] }, all);
+      const result = check([profile("github", github)], { given: [github], found: [github, `${github}/ledger`] }, all);
       expect(result.discrepancies.map((d) => d.source_url)).toEqual([`${github}/ledger`]);
+    });
+
+    it("does not confirm a given account that GitHub could not be asked about, even if a search shows it", async () => {
+      const id = await shortlisted();
+      vi.stubEnv("ANTHROPIC_API_KEY", "test");
+      vi.stubGlobal("fetch", async () => new Response("rate limited", { status: 403 }));
+      await db.query("update applications set portfolio_url = $2 where id = $1", [id, github]);
+      generateText.mockResolvedValueOnce({ data: "notes", model: "claude-test", isMock: false, sources: [github] });
+      answers(report({ profiles: [profile("github", github)] }));
+      try {
+        await researchApplication(id);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      expect((await stateOf(id)).research[0].result.profiles[2]).toMatchObject({ confidence: "low", findings: [] });
     });
 
     it("looks up a handle from the resume on GitHub, and follows the X account named there", async () => {
@@ -1006,6 +1031,14 @@ describe("identity checks", () => {
     });
   });
 
+  it("never lets the brief claim more than was confirmed", () => {
+    const sentences = ["Sam leads operations.", "LinkedIn confirms the job at Fernhill Labs.", "Ask about SQL."];
+    expect(joinBrief(sentences, [])).toBe("Sam leads operations. Nothing on the resume was confirmed online. Ask about SQL.");
+    expect(joinBrief(["Sam leads operations.", "Ask about SQL."], [{ platform: "linkedin" }, { platform: "github" }])).toBe(
+      "Sam leads operations. Confirmed online as the same person: LinkedIn and GitHub. Ask about SQL.",
+    );
+  });
+
   it("accepts only web links", () => {
     expect(webUrl("linkedin.com/in/sam")).toBe("https://linkedin.com/in/sam");
     for (const bad of ["javascript:alert(1)", "data:text/html,x", "", null]) expect(webUrl(bad)).toBeNull();
@@ -1015,7 +1048,7 @@ describe("identity checks", () => {
 describe("panel", () => {
   it("shows how the score was reached, a borderline score and a different name", async () => {
     const id = await newApplication();
-    answers(facts({ name_on_resume: "Alex Chen" }), ...assessment(74).slice(0, 2), ratings(LEVELS_FOR[90]));
+    answers(facts({ name_on_resume: "Alex Chen" }), ...assessment(74).slice(0, 2), ratings(LEVELS_FOR[90]), summary);
     await startScreening(id);
     const html = await panel(id);
     for (const text of ["Solid evidence", "Reason 1.", "Borderline", "74 to 90", "Alex Chen"]) expect(html).toContain(text);

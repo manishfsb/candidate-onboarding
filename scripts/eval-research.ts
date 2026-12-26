@@ -84,7 +84,7 @@ async function main() {
       const { result } = await research(subject, async () => ({
         data: notes, model: "eval", isMock: false, sources: opened ? [LINKEDIN] : [],
       }));
-      return { result, ok: expect(result) && !/\b(?:he|she|his|her|him)\b/i.test(result.brief) };
+      return { result, ok: expect(result) && (result.discrepancies.length > 0 || !/discrepanc/i.test(result.brief)) && !/\b(?:he|she|his|her|him)\b/i.test(result.brief) };
     }),
   );
   results.forEach(({ result, ok }, i) => {
