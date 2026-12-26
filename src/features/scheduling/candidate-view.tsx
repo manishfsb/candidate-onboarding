@@ -13,6 +13,23 @@ import { PERSON_WILL_ANSWER } from "./requests";
 import { interviewType, RETRYING, type Interview, type Slot } from "./store";
 import s from "./scheduling.module.css";
 
+const BOX = {
+  title: "Something else?",
+  hint: "Tell us if you need an adjustment for the interview, such as captions or a break, or if no time suits your time zone.",
+  placeholder: "For example: I need live captions. Or: I'm in Kathmandu and can do 7 to 9 AM on weekdays.",
+};
+
+/** What they wrote stays on the page until it is answered. */
+function Sent({ text, byRecruiter }: { text: string; byRecruiter: boolean }) {
+  return (
+    <div role="status" className={s.sent}>
+      <strong>Your message</strong>
+      <blockquote className={s.quote}>{text}</blockquote>
+      {byRecruiter && <p>{PERSON_WILL_ANSWER}</p>}
+    </div>
+  );
+}
+
 /** Only what the candidate may see. Never pass the interview itself to a client component. */
 export function CandidateView({ interview: i, slots, open: free }: {
   interview: Interview; slots: Slot[];
@@ -23,7 +40,12 @@ export function CandidateView({ interview: i, slots, open: free }: {
   const intro = `${interviewType(i.round)}: a ${config.scheduling.slotMinutes}-minute video call with ${i.interviewer_name} for the ${i.job_title} role.`;
   const booked = slots.find((slot) => slot.status === "confirmed");
   const last = i.requests.findLast((r) => r.from === "candidate");
-  const working = i.requests.some((r) => !r.done);
+  const unread = i.requests.some((r) => !r.done);
+  // A note next to a chosen time does not hold anything up.
+  const working = i.requests.some((r) => !r.done && !r.with_booking);
+  const messages = i.requests.filter((r) => r.from === "candidate" && r.text);
+  /** The message a recruiter has to answer, or will once it is read. */
+  const forRecruiter = messages.findLast((r) => r.needs_person || (!r.done && r.with_booking));
   const open = ["shortlisted", "in_interview"].includes(i.application_status) && !["cancelled", "completed"].includes(i.status);
 
   if (!open)
@@ -37,7 +59,7 @@ export function CandidateView({ interview: i, slots, open: free }: {
   if (i.status === "confirmed" && booked)
     return (
       <div className={s.page}>
-        {(!isPlaced(i.calendar_event_id) || working) && !i.attention?.startsWith(RETRYING) && <AutoRefresh />}
+        {(!isPlaced(i.calendar_event_id) || unread) && !i.attention?.startsWith(RETRYING) && <AutoRefresh />}
         <h1>Your interview is booked</h1>
         <p className={s.intro}>{intro}</p>
         <div className={s.booked}>
@@ -52,9 +74,9 @@ export function CandidateView({ interview: i, slots, open: free }: {
           </p>
         </div>
         <div className={s.divided}>
-          {last?.needs_person ? (
-            <p role="status">{PERSON_WILL_ANSWER}</p>
-          ) : working ? (
+          {forRecruiter ? (
+            <Sent text={forRecruiter.text} byRecruiter />
+          ) : unread ? (
             <p role="status">We are reading your message.</p>
           ) : (
             <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Send to the recruiter" title="Something changed?"
@@ -69,10 +91,10 @@ export function CandidateView({ interview: i, slots, open: free }: {
   const held = slots.filter((slot) => slot.status === "held" && slot.starts_at > new Date());
   const waiting = i.status === "awaiting_interviewer" && !working;
   const canWrite = !working && !waiting && (i.offered_at || held.length > 0);
+  // The page with a calendar has its own box, because a note there is sent together with the time.
   const writeForm = canWrite && (
-    <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Send" title="Something else?"
-      hint="Tell us if you need other days or hours, or anything else for the interview. Add your city if you are travelling."
-      placeholder="For example: Thursday after 3 PM, or any morning next week. I'm in London." required
+    <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Send" title={BOX.title}
+      hint={BOX.hint} placeholder={BOX.placeholder} required
       fallbackZone={zone} maxLength={MAX_MESSAGE} />
   );
   const sent = i.offered_at ?? new Date();
@@ -119,8 +141,13 @@ export function CandidateView({ interview: i, slots, open: free }: {
             {status}
             {!free && !working && <p className={s.notice}>We can only show the suggested times right now. Reload the page to see more.</p>}
           </>
-        }>
-        {writeForm}
+        }
+        box={canWrite ? {
+          ...BOX, action: requestTime.bind(null, i.candidate_token), maxLength: MAX_MESSAGE, after: last?.id ?? "",
+          // They said where they are and we asked for hours, so they can add to what they wrote.
+          draft: last?.reading?.kind === "place" && !last.reading.problem ? last.text : "",
+        } : null}>
+        {!canWrite && messages.length > 0 && <Sent text={(forRecruiter ?? messages.at(-1)!).text} byRecruiter={Boolean(forRecruiter)} />}
       </ChooseForm>
     </>
   );

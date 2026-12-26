@@ -24,8 +24,8 @@ const GONE = "That time is no longer available. Please choose another one.";
 const ANSWER_INVITE = "Please answer the calendar invite for this time.";
 const inPipeline = (i: Interview) => ["shortlisted", "in_interview"].includes(i.application_status);
 
-export async function pickTime(db: Db, token: string, slotId: string, timezone: string | null): Promise<string> {
-  return confirmSlot(db, "candidate_token", token, slotId, "held", timezone);
+export async function pickTime(db: Db, token: string, slotId: string, timezone: string | null, note = ""): Promise<string> {
+  return confirmSlot(db, "candidate_token", token, slotId, "held", timezone, clean(note));
 }
 
 export async function approveTime(db: Db, token: string, slotId: string): Promise<string> {
@@ -41,7 +41,8 @@ export async function confirmFromInvite(db: Db, interviewId: string, slotId: str
  * Picks a free time that was not held. In the first two weeks it is booked at once. A later one
  * waits for the interviewer's Yes, and the suggested times stay held until then.
  */
-export async function pickOpenTime(db: Db, token: string, start: string, timezone: string | null): Promise<string> {
+export async function pickOpenTime(db: Db, token: string, start: string, timezone: string | null, text = ""): Promise<string> {
+  const note = clean(text);
   const found = await findInterview(db, "candidate_token", token);
   if (!found) throw new ScheduleError(CLOSED);
   const at = new Date(start);
@@ -72,16 +73,16 @@ export async function pickOpenTime(db: Db, token: string, start: string, timezon
     if (now) {
       // This start can overlap their own suggested times. If it fails, they stay held.
       await releaseSlots(t, i.id, ["held"]);
-      await book(t, i, await reserve(), timezone);
+      await book(t, i, await reserve(), timezone, note);
       return i.id;
     }
 
-    if (i.requests.some((r) => !r.done)) throw new ScheduleError("We are still working on your last message.");
+    if (i.requests.some((r) => !r.done && !r.with_booking)) throw new ScheduleError("We are still working on your last message.");
     limitMessages(i, "candidate");
     await releaseSlots(t, i.id, ["awaiting_interviewer"]);
     const slotId = await reserve();
     const zone = timezone && isTimezone(timezone) ? timezone : (i.candidate_timezone ?? i.interviewer_timezone);
-    await saveRequests(t, i.id, [...i.requests, {
+    await saveRequests(t, i.id, [...i.requests, ...noteFor(i, note), {
       id: randomUUID(), from: "candidate", text: "", at: new Date().toISOString(),
       done: true, reading: null, model: null, is_mock: false, proposed: [time.start.toISOString()], invite: slotId,
       outcome: `We asked ${i.interviewer_name} to confirm ${formatTime(time.start, zone)}. You will get a calendar invite when they do.`,
@@ -98,12 +99,23 @@ function requireOpen(i: Interview) {
 }
 
 function limitMessages(i: Interview, from: "candidate" | "interviewer") {
-  if (i.requests.filter((r) => r.from === from).length >= MAX_MESSAGES)
+  if (i.requests.filter((r) => r.from === from && !r.with_booking).length >= MAX_MESSAGES)
     throw new ScheduleError("Please contact the recruiting team by email to arrange a time.");
 }
 
+const newMessage = (from: "candidate" | "interviewer", text: string): TimeRequest => ({
+  id: randomUUID(), from, text, at: new Date().toISOString(),
+  done: false, reading: null, model: null, is_mock: false, outcome: null, proposed: [],
+});
+
+/** What they wrote next to the time they chose. The same text is not saved again on a second try. */
+function noteFor(i: Interview, text: string): TimeRequest[] {
+  const last = i.requests.findLast((r) => r.from === "candidate" && r.text);
+  return text && last?.text !== text ? [{ ...newMessage("candidate", text), with_booking: true }] : [];
+}
+
 /** Books this slot, frees the others and moves the candidate on. */
-async function book(t: Db, i: Interview, slotId: string, timezone: string | null) {
+async function book(t: Db, i: Interview, slotId: string, timezone: string | null, note = "") {
   await releaseSlots(t, i.id, ["held", "awaiting_interviewer"], slotId);
   await t.query("update interview_slots set status = 'confirmed' where id = $1", [slotId]);
   // A booked time settles notices about times. It does not settle a question, a withdrawal or
@@ -114,8 +126,9 @@ async function book(t: Db, i: Interview, slotId: string, timezone: string | null
        candidate_timezone = coalesce($2, candidate_timezone) where id = $1`,
     [i.id, timezone && isTimezone(timezone) ? timezone : null],
   );
-  if (i.requests.some((r) => !r.done))
-    await saveRequests(t, i.id, i.requests.map((r) => (r.done ? r : { ...r, before_booking: true })));
+  const added = noteFor(i, note);
+  if (added.length || i.requests.some((r) => !r.done))
+    await saveRequests(t, i.id, [...i.requests.map((r) => (r.done ? r : { ...r, before_booking: true })), ...added]);
   // Later rounds are already in this status, and nothing changes.
   await transition(t, {
     applicationId: i.application_id, to: "in_interview",
@@ -130,6 +143,7 @@ async function confirmSlot(
   slotId: string,
   from: Slot["status"],
   timezone: string | null,
+  note = "",
 ): Promise<string> {
   const found = await findInterview(db, key, token);
   if (!found) throw new ScheduleError(CLOSED);
@@ -144,7 +158,7 @@ async function confirmSlot(
     requireOpen(i);
     if (!slot || slot.status !== from || !slot.upcoming) throw new ScheduleError(GONE);
     if (key === "interviewer_token" && isInvited(i, slotId)) throw new ScheduleError(ANSWER_INVITE);
-    await book(t, i, slotId, timezone);
+    await book(t, i, slotId, timezone, note);
     return i.id;
   });
 }
@@ -197,11 +211,7 @@ async function addMessage(
     const from = key === "candidate_token" ? "candidate" : "interviewer";
     limitMessages(i, from);
     await before(t, i);
-    const request: TimeRequest = {
-      id: randomUUID(), from, text, at: new Date().toISOString(),
-      done: false, reading: null, model: null, is_mock: false, outcome: null, proposed: [],
-    };
-    await saveRequests(t, i.id, [...i.requests, request]);
+    await saveRequests(t, i.id, [...i.requests, newMessage(from, text)]);
     return i.id;
   });
 }

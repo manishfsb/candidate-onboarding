@@ -40,7 +40,7 @@ export async function chooseTime(token: string, _state: FormState, form: FormDat
   if (!field(form, "slot")) return { error: "Choose a time first." };
   const [slot, timezone] = [field(form, "slot"), field(form, "timezone") || null];
   // A suggested time has an id because it is held. Any other free time is sent as its start.
-  return respond(form, (db) => (UUID.test(slot) ? pickTime : pickOpenTime)(db, String(token), slot, timezone));
+  return respond(form, (db) => (UUID.test(slot) ? pickTime : pickOpenTime)(db, String(token), slot, timezone, field(form, "message")));
 }
 
 export async function requestTime(token: string, _state: FormState, form: FormData): Promise<FormState> {

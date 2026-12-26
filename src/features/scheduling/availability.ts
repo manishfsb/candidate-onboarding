@@ -15,6 +15,11 @@ export const HOURS = {
   /** Suggested times start on the half hour. A time someone picks or asks for may start on the quarter hour. */
   step: 30,
   requestStep: START_STEP,
+  /**
+   * Searched only when someone in another time zone asks for a time and nothing in working hours
+   * suits them. The interviewer always has to approve these.
+   */
+  wide: { start: 7 * 60, end: 22 * 60 },
   /** A candidate may ask for a later date than the first options cover. */
   requestDays: 15,
   /** Days in each part of the candidate's page: free times first, then later ones the interviewer confirms. */
@@ -74,9 +79,9 @@ export function businessDays(now: Date, count: number, timezone: string): string
 }
 
 /** From the first working day's midnight to the last one's end. */
-export function rangeOf(days: string[], timezone: string): TimeRange {
-  const start = atClock(days[0], HOURS.start, timezone)!;
-  const end = atClock(days[days.length - 1], HOURS.end, timezone)!;
+export function rangeOf(days: string[], timezone: string, hours: { start: number; end: number } = HOURS): TimeRange {
+  const start = atClock(days[0], hours.start, timezone)!;
+  const end = atClock(days[days.length - 1], hours.end, timezone)!;
   return { start, end };
 }
 
@@ -88,12 +93,13 @@ export function freeTimes(input: {
   busy: TimeRange[];
   limits?: Limits[];
   step?: number;
+  hours?: { start: number; end: number };
 }): TimeRange[] {
-  const { days, timezone, busy, limits = [], step = HOURS.step } = input;
+  const { days, timezone, busy, limits = [], step = HOURS.step, hours = HOURS } = input;
   const length = config.scheduling.slotMinutes;
   const free: TimeRange[] = [];
   for (const day of days)
-    for (let minutes = HOURS.start; minutes + length <= HOURS.end; minutes += step) {
+    for (let minutes = hours.start; minutes + length <= hours.end; minutes += step) {
       const start = atClock(day, minutes, timezone);
       if (!start) continue;
       const time = { start, end: new Date(start.getTime() + length * 60_000) };
@@ -131,6 +137,26 @@ export function freeBlocks({ days, timezone, busy }: { days: string[]; timezone:
 
 export function allowed(time: TimeRange, { timezone, ok, avoid }: Limits): boolean {
   return (!ok.length || ok.some((w) => fits(time, w, timezone))) && !avoid.some((w) => touches(time, w, timezone));
+}
+
+/** True when clocks in the two places show different times. */
+export const clocksDiffer = (a: string, b: string, at = new Date()) => clock(at, a).minutes !== clock(at, b).minutes || clock(at, a).day !== clock(at, b).day;
+
+/** True when part of this time is outside the interviewer's working hours. */
+export function outsideHours(start: Date, timezone: string): boolean {
+  const { minutes } = clock(start, timezone);
+  return minutes < HOURS.start || minutes + config.scheduling.slotMinutes > HOURS.end;
+}
+
+/**
+ * "Any morning" from Nepal must not match 1 AM there. Nights, 10 PM to 7 AM on the writer's clock,
+ * are left out unless they named such an hour themselves.
+ */
+export function awake({ timezone, ok }: Limits): Limits {
+  const night = (start: string | null, end: string | null): Window => ({ from: null, to: null, weekdays: [], start, end });
+  const early = ok.some((w) => w.start !== null && w.start < "07:00");
+  const late = ok.some((w) => (w.end !== null && w.end > "22:00") || (w.start !== null && w.start > "21:15"));
+  return { timezone, ok: [], avoid: [...(early ? [] : [night(null, "07:00")]), ...(late ? [] : [night("22:00", null)])] };
 }
 
 const toMinutes = (text: string) => Number(text.slice(0, 2)) * 60 + Number(text.slice(3, 5));

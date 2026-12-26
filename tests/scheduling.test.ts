@@ -1506,3 +1506,130 @@ describe("free times beyond the suggested ones", () => {
     expect(await renderToStaticMarkup(await SchedulingPanel({ applicationId: app(3) }))).toContain("Waiting for");
   });
 });
+
+describe("the text box", () => {
+  const NPT = "Asia/Kathmandu";
+  const blocks = async (i: Interview) => openTimes(db, (await findInterview(db, "id", i.id))!);
+  const page = async (n = 3) => {
+    const i = await current(n);
+    return renderToStaticMarkup(createElement(CandidateView, { interview: i, slots: await slotsOf(db, i.id), open: i.status === "confirmed" ? null : await blocks(i) }));
+  };
+  const nepal = async (i: Interview, window: Partial<Window>) => {
+    claudeSays({ quote: "my time", timezone: NPT, ok: [w(window)] });
+    return asks(i, "I am in Kathmandu, my time");
+  };
+  const localStarts = async (i: Interview) => (await active(i, "awaiting_interviewer")).map((s) => clock(s.starts_at, NPT).minutes / 60);
+
+  it("sends a note together with a suggested time, and a recruiter sees it", async () => {
+    const i = await offered();
+    claudeSays({ kind: "accommodation", quote: "live captions" });
+    await pickTime(db, i.candidate_token, (await active(i))[0].id, NY, " I need live captions ");
+    expect(await page()).toMatch(/Your message[\s\S]*I need live captions[\s\S]*A recruiter will read/);
+    await settle(i.id);
+    const after = await current(3);
+    expect(after).toMatchObject({ status: "confirmed", meet_link: expect.any(String), attention: expect.stringMatching(/needs an adjustment/) });
+    expect(after.requests).toMatchObject([{ text: "I need live captions", with_booking: true, done: true }]);
+    const panel = renderToStaticMarkup(await SchedulingPanel({ applicationId: app(3) })).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(panel).toMatch(/Needs you\. Priya Nair needs an adjustment.*added a note when choosing a time.*I need live captions.*a request for an adjustment/);
+    // A second click does not send it again.
+    await pickTime(db, i.candidate_token, (await active(i, "confirmed"))[0].id, NY, "I need live captions");
+    expect((await current(3)).requests).toHaveLength(1);
+    // Health details are for the recruiter, so they are not in the invite.
+    expect(JSON.stringify([...google.events.values()])).not.toContain("captions");
+  });
+
+  it.each(["times", "place", "unclear", "busy"])("never changes the booking because of a note that Claude reads as %s", async (kind) => {
+    const i = await offered();
+    claudeSays({ kind, quote: "Friday", ok: [w({ start: "09:00", end: "10:00" })] });
+    const [slot] = await active(i);
+    await pickTime(db, i.candidate_token, slot.id, NY, "Friday is my birthday");
+    await settle(i.id);
+    expect(await current(3)).toMatchObject({ status: "confirmed", attention: expect.stringMatching(/added a note/) });
+    expect((await active(i, "confirmed")).map((s) => s.id)).toEqual([slot.id]);
+  });
+
+  it("books the time even when Claude cannot read the note", async () => {
+    const i = await offered();
+    generateObject.mockRejectedValueOnce(new Error("overloaded"));
+    await pickOpenTime(db, i.candidate_token, startsIn((await blocks(i)).soon[1], 45)[0].toISOString(), NY, "captions please");
+    await settle(i.id);
+    expect(await current(3)).toMatchObject({ status: "confirmed", meet_link: expect.any(String), attention: expect.stringMatching(/Claude could not read/) });
+  });
+
+  it("keeps a later time waiting for the interviewer when a note comes with it", async () => {
+    const i = await offered();
+    claudeSays({ kind: "accommodation", quote: "captions" });
+    const start = startsIn((await blocks(i)).later[0], 45)[0];
+    await pickOpenTime(db, i.candidate_token, start.toISOString(), NY, "captions please");
+    // The page is not blocked while the note is read.
+    expect(await page()).toMatch(/We asked Rachel Stone to confirm[\s\S]*captions please/);
+    await settle(i.id);
+    expect(await current(3)).toMatchObject({ status: "awaiting_interviewer", attention: expect.stringMatching(/adjustment/) });
+    expect((await active(i, "awaiting_interviewer")).map((s) => s.starts_at)).toEqual([start]);
+    expect(JSON.stringify([...google.events.values()])).not.toContain("captions");
+    google.interviewer = "accepted";
+    await runSchedulingJobs();
+    expect(await current(3)).toMatchObject({ status: "confirmed", attention: expect.stringMatching(/adjustment/) });
+  });
+
+  it("refuses a note that is too long before anything is booked", async () => {
+    const i = await offered();
+    await expect(pickTime(db, i.candidate_token, (await active(i))[0].id, NY, "x".repeat(1001))).rejects.toThrow(/under 1,000/);
+    expect((await current(3)).status).toBe("awaiting_candidate");
+  });
+
+  it("asks for hours when someone only says where they are, and keeps their text", async () => {
+    const i = await offered();
+    claudeSays({ kind: "place", quote: "Kathmandu", timezone: NPT, confidence: "low" });
+    const asked = await asks(i, "No slot works, I am in Kathmandu");
+    expect(asked).toMatchObject({ status: "awaiting_candidate", candidate_timezone: NPT, attention: expect.stringMatching(/time zone \(Nepal\) and named no hours/) });
+    const html = await page();
+    expect(html).toMatch(/Which days and hours in Nepal work for you/);
+    expect(html).toMatch(/<textarea[^>]*>No slot works, I am in Kathmandu<\/textarea>/);
+    // The hours arrive, so nothing is left for the recruiter.
+    expect(await nepal(i, { start: "07:00", end: "09:00" })).toMatchObject({ status: "awaiting_interviewer", attention: null });
+  });
+
+  it("asks the interviewer about an evening when only that suits the other time zone", async () => {
+    const i = await offered();
+    await nepal(i, { start: "07:00", end: "09:00" });
+    const starts = await localStarts(i);
+    expect(starts).toHaveLength(3);
+    for (const start of starts) expect(start >= 7 && start <= 8.25, String(start)).toBe(true);
+    for (const slot of await active(i, "awaiting_interviewer")) expect(clock(slot.ends_at, NY).minutes).toBeLessThanOrEqual(22 * 60);
+    expect((await mails("approve:%"))[0].body).toMatch(/outside 9 AM to 5 PM, because of the time difference with Nepal/);
+    expect((await current(3)).status).toBe("awaiting_interviewer"); // Nothing is booked without a yes.
+  });
+
+  it("never reads 'any morning' as the middle of the night", async () => {
+    const i = await offered();
+    await nepal(i, { end: "12:00" });
+    const starts = await localStarts(i);
+    expect(starts.length).toBeGreaterThan(0);
+    for (const start of starts) expect(start).toBeGreaterThanOrEqual(7);
+  });
+
+  it("stays inside working hours when those suit, or when both are in the same time zone", async () => {
+    const i = await offered();
+    // A suggested time already suits an evening in Nepal, so nobody has to be asked.
+    expect(await nepal(i, { start: "19:00", end: "22:00" })).toMatchObject({ status: "awaiting_candidate", attention: null });
+    expect(await mails("fits:%")).toHaveLength(1);
+    // The suggested times do not reach this day.
+    await nepal(i, { from: day(8), to: day(8), start: "19:00", end: "22:00" });
+    expect(await active(i, "awaiting_interviewer")).not.toHaveLength(0);
+    for (const slot of await active(i, "awaiting_interviewer")) expect(clock(slot.starts_at, NY).minutes).toBeGreaterThanOrEqual(9 * 60);
+    expect((await mails("approve:%"))[0].body).not.toMatch(/outside 9 AM/);
+    const other = await offered(4);
+    claudeSays({ quote: "after 7 PM", ok: [w({ start: "19:00" })] });
+    expect(await asks(other, "after 7 PM")).toMatchObject({ status: "awaiting_candidate", attention: expect.stringMatching(/No free time/) });
+  });
+
+  it("tells people to use the box once there are no more weeks to show", async () => {
+    const i = await offered();
+    const free = await blocks(i);
+    const html = async (open: typeof free) =>
+      renderToStaticMarkup(createElement(CandidateView, { interview: (await current(3)), slots: await slotsOf(db, i.id), open }));
+    expect(await html(free)).not.toContain("None of these times work?"); // The checkbox comes first.
+    expect(await html({ soon: free.soon, later: [] })).toContain("None of these times work?");
+  });
+});

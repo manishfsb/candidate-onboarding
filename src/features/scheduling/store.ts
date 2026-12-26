@@ -25,6 +25,8 @@ export interface TimeRequest {
   needs_person?: string | null;
   /** Sent before a time was booked, so a wish for another time no longer matters. */
   before_booking?: boolean;
+  /** A note sent together with a chosen time. It goes to a recruiter and never changes the booking. */
+  with_booking?: boolean;
   /** A recruiter was told that the interviewer has not answered this. */
   flagged?: boolean;
   /** The slot, when the candidate picked a later time and the interviewer answers by calendar invite. */
@@ -162,6 +164,9 @@ export async function needPerson(db: Db, interviewId: string, attention: string 
     [interviewId, attention],
   );
 }
+
+/** The message about times that the interviewer is asked about. Notes for the recruiter are not shown to them. */
+export const askedWith = (i: Interview) => i.requests.findLast((r) => r.from === "candidate" && r.reading?.limits)?.text ?? null;
 
 /** Everything a recruiter has to look at: the current notice and every unanswered message. */
 export const openNotices = (i: Interview) =>

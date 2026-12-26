@@ -7,11 +7,11 @@ import { lockInterview, needPerson, type Interview } from "./store";
 /** Finding and reserving times. Google knows about other meetings; Postgres stops double bookings. */
 
 /** Free times by the interviewer's Google Calendar. Our own bookings are checked in `holdTimes`. */
-export async function findTimes(i: Interview, dayCount: number, limits: Limits[] = [], step = HOURS.step) {
+export async function findTimes(i: Interview, dayCount: number, limits: Limits[] = [], step = HOURS.step, hours: { start: number; end: number } = HOURS) {
   const timezone = i.interviewer_timezone;
   const days = businessDays(new Date(), dayCount, timezone);
-  const busy = await calendar().busy(i.calendar_id, rangeOf(days, timezone));
-  return freeTimes({ days, timezone, busy, limits, step });
+  const busy = await calendar().busy(i.calendar_id, rangeOf(days, timezone, hours));
+  return freeTimes({ days, timezone, busy, limits, step, hours });
 }
 
 /** The calendar Google will use. An empty setting means the default one, so the two must match. */

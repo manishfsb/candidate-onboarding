@@ -7,7 +7,7 @@ import { approvalEmail, offerEmail, refusedEmail } from "./emails";
 import { canForget, googleId, homeOf, inviteKey, isInvited, isPlaced, pendingId } from "./events";
 import { holdOptions } from "./holds";
 import { answerRequests } from "./requests";
-import { findInterview, flagQuestion, lockInterview, needPerson, releaseSlots, RETRYING, saveRequests, slotsOf, type Interview } from "./store";
+import { askedWith, findInterview, flagQuestion, lockInterview, needPerson, releaseSlots, RETRYING, saveRequests, slotsOf, type Interview } from "./store";
 
 /**
  * Brings Google Calendar and email in line with the database. Every step checks whether it was
@@ -90,7 +90,7 @@ async function advance(db: Db, id: string): Promise<boolean> {
   }
   if (i.status === "awaiting_interviewer") {
     const asked = slots.filter((s) => s.status === "awaiting_interviewer");
-    const quote = i.requests.findLast((r) => r.from === "candidate")?.text ?? null;
+    const quote = askedWith(i);
     // One email per question, however many of its times are left.
     const question = i.requests.findLast((r) => r.proposed.length);
     // A later time is answered from its calendar invite, which `addHolds` sends.

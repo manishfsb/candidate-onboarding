@@ -17,7 +17,7 @@ export default async function InterviewPage({ params }: PageProps<"/interview/[t
   const interview = await findInterview(db, "candidate_token", token);
   if (!interview) notFound();
   const choosing =
-    ["awaiting_candidate", "awaiting_interviewer"].includes(interview.status) && interview.offered_at && interview.requests.every((r) => r.done);
+    ["awaiting_candidate", "awaiting_interviewer"].includes(interview.status) && interview.offered_at && interview.requests.every((r) => r.done || r.with_booking);
   // Without Google, the suggested times still work: they are held in the database.
   const open = choosing
     ? await openTimes(db, interview).catch((error) => {

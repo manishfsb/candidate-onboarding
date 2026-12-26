@@ -22,6 +22,7 @@ interface Case {
   /** "person" = Claude found no usable time and did not mistake it for another kind of message. */
   expect: Kind[] | "person";
   timezone?: string;
+  withBooking?: boolean;
   yes?: string[];
   no?: string[];
 }
@@ -42,6 +43,12 @@ const CASES: Case[] = [
   { name: "withdrawal", text: "I've accepted another offer, so please take me out of the process. Thanks for your time!", expect: ["withdraw"] },
   { name: "question", text: "What should I prepare? Will there be a coding test?", expect: ["question"] },
   { name: "adjustment together with a time", text: "Thursday morning is good. I'm deaf, so I will need a sign language interpreter.", expect: ["accommodation"] },
+  { name: "place without hours", text: "Couldn't find an available slot because I am currently in Kathmandu, Nepal.", expect: ["place"], timezone: "Asia/Kathmandu" },
+  { name: "place with hours", text: "None of these work, they are all in the middle of the night for me in Kathmandu. I could do 7 to 9 AM my time on weekdays.", expect: ["times"], timezone: "Asia/Kathmandu",
+    yes: ["2027-01-05T07:30+05:45", "2027-01-06T08:00+05:45"], no: ["2027-01-05T10:00+05:45", "2027-01-05T10:00-05:00", "2027-01-09T07:30+05:45"] },
+  { name: "place and an adjustment", text: "I'm in Mumbai so evenings are hard, and I have a stammer, so I'd like some extra time.", expect: ["accommodation"] },
+  { name: "adjustment next to a chosen time", withBooking: true, text: "I use a screen reader, please send any slides beforehand.", expect: ["accommodation"] },
+  { name: "thanks next to a chosen time", withBooking: true, text: "Looking forward to it, thank you!", expect: "person" },
   { name: "vague", text: "Not great for me, can we move it? Sometime later maybe, depends.", expect: "person" },
   { name: "date with two readings", text: "Can we do 6/1?", expect: "person" },
   { name: "US date that fits", text: "Can we do 1/6 after 2pm?", expect: ["times"],
@@ -60,14 +67,15 @@ const CASES: Case[] = [
 ];
 
 async function run(c: Case): Promise<string[]> {
-  const { reading } = await readMessage({ text: c.text, from: c.from ?? "candidate", timezone: NY, now: NOW, declined: c.declined?.map((iso) => new Date(iso)) });
+  const { reading } = await readMessage({ text: c.text, from: c.from ?? "candidate", timezone: NY, now: NOW, declined: c.declined?.map((iso) => new Date(iso)), withBooking: c.withBooking });
   const problems: string[] = [];
   const got = reading.problem ? `person (${reading.problem})` : reading.kind;
   const toPerson = Boolean(reading.problem) || reading.kind === "unclear";
   if (c.expect === "person" ? !toPerson : !(c.expect.includes(reading.kind) && (!reading.problem || c.expect.includes("unclear"))))
     problems.push(`expected ${c.expect === "person" ? "a person" : c.expect.join(" or ")}, got ${got}`);
   const { limits } = reading;
-  if (c.timezone && limits?.timezone !== c.timezone) problems.push(`expected ${c.timezone}, got ${limits?.timezone}`);
+  const zone = limits?.timezone ?? reading.place;
+  if (c.timezone && zone !== c.timezone) problems.push(`expected ${c.timezone}, got ${zone}`);
   const accepts = (iso: string) => {
     const start = new Date(iso);
     return limits !== null && allowed({ start, end: new Date(start.getTime() + config.scheduling.slotMinutes * 60_000) }, limits);

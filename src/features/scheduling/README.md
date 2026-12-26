@@ -9,7 +9,10 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
 3. The candidate gets an email with a "Choose a time" button. The page is a week calendar of the interviewer's free blocks in the two weeks after the email, with the held times marked as suggestions. The candidate picks a block, then any quarter-hour start that leaves 45 free minutes. A gap that is too short is not shown. The page never shows what the interviewer is doing.
 4. A picked time is booked at once. It becomes a Google Calendar event with a Meet link, the interviewer is down as Yes, and Google emails the candidate an invite. The holds are removed.
 5. If nothing fits, a checkbox opens two more weeks. A time there sends the interviewer a calendar invite. Their Yes books it and adds the candidate to the same event. After a No, the candidate gets an email to choose again, and that time is not offered to them again.
-6. For anything else there is a text box. Claude reads the message, code finds matching free times, and the interviewer approves or declines by link. A declined reason limits the next search.
+6. For anything else there is a text box.
+   - **With a chosen time**, the text is sent together with the booking. A recruiter always sees it, and it never changes the booking. The interviewer does not see it, because it can be about someone's health.
+   - **When no time suits**, Claude reads the message, code finds matching free times, and the interviewer approves or declines by link. A declined reason limits the next search. If the message says only where they are, the page asks for hours and keeps their text in the box.
+   - **Time differences:** the calendar only shows the interviewer's working hours. For a message from another time zone, 7 AM to 10 PM is searched too when nothing in working hours matches. The email tells the interviewer. Nights on the candidate's clock are never proposed unless they named that hour.
 7. A timed job sends the reminder, reads the answers from Google Calendar, and finishes anything that failed.
 
 ## Two candidates can never get the same time
@@ -39,7 +42,7 @@ If Claude fails, the message goes to a recruiter and the first times stay availa
 ## Running it
 
 - `POST /api/cron/scheduling` runs the timed job. Call it every few minutes with `Authorization: Bearer <CRON_SECRET>`. "Check now" on a candidate's profile does the same for one interview.
-- `npm run eval:scheduling` checks how Claude reads 18 invented messages, twice each. On 2026-12-25 with Claude Haiku 5.5, the last two runs passed 35 of 36 each. Both misses were the same message, "I pick up my kids until 3 that afternoon": one reading was too narrow and one went to a person. Neither allowed a time that had been ruled out. Earlier runs passed 27 of 28, 30 of 30 twice, and 32 of 34. In the last of those Claude read "6/1" as January 6, so code now sends such dates to a person. It is a small set, written by the builder, so it does not show how often real messages are misread.
+- `npm run eval:scheduling` checks how Claude reads 23 invented messages, twice each. On 2026-12-26 with Claude Haiku 5.5, 46 of 46 passed, on the first run after five cases about time zones and notes were added. The day before, with 18 messages, the last two runs passed 35 of 36 each. Both misses were the same message, "I pick up my kids until 3 that afternoon": one reading was too narrow and one went to a person. Neither allowed a time that had been ruled out. Earlier runs passed 27 of 28, 30 of 30 twice, and 32 of 34. In the last of those Claude read "6/1" as January 6, so code now sends such dates to a person. It is a small set, written by the builder, so it does not show how often real messages are misread.
 - `DEMO_INBOX` sends mail for made-up addresses to one real inbox.
 - Working hours, holidays and search limits are in `availability.ts`. Delays are in `src/lib/config.ts`.
 

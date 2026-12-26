@@ -27,6 +27,17 @@ interface Person {
   name: string;
   picture: React.ReactNode;
 }
+interface Box {
+  action: (state: FormState, form: FormData) => Promise<FormState>;
+  title: string;
+  hint: string;
+  placeholder: string;
+  maxLength: number;
+  /** The text to start from. */
+  draft: string;
+  /** The last message that was sent. A new one empties the box. */
+  after: string;
+}
 interface Block extends Free {
   kind: "soon" | "later";
 }
@@ -56,7 +67,7 @@ function piecesOf({ start, end }: Range, zone: string) {
  * then a start inside it. It shows when the interviewer is free and nothing about their meetings.
  * Later weeks open only when someone asks for them.
  */
-export function ChooseForm({ suggested, soon, later, firstDay, action, candidate, interviewer, title, minutes, fallbackZone, status, children }: {
+export function ChooseForm({ suggested, soon, later, firstDay, action, candidate, interviewer, title, minutes, fallbackZone, status, box, children }: {
   suggested: { id: string; start: string; week: number }[];
   soon: Free[];
   later: Free[];
@@ -69,6 +80,8 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
   minutes: number;
   fallbackZone: string;
   status: React.ReactNode;
+  /** Null while an earlier message is being answered. */
+  box: Box | null;
   children: React.ReactNode;
 }) {
   const [state, submit, pending] = useActionState(action, {});
@@ -81,6 +94,11 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
   const zone = useZone(fallbackZone);
   const device = useDeviceZone(fallbackZone);
   const starts = useRef<HTMLFieldSetElement>(null);
+  /** Kept here so that it survives an error or another week, and goes along with a chosen time. */
+  const [typed, setTyped] = useState<{ after: string; text: string } | null>(null);
+  const message = !box ? "" : typed?.after === box.after ? typed.text : box.draft;
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const [sent, send, sending] = useActionState(box?.action ?? (async (): Promise<FormState> => ({})), {});
 
   const interview = (at: string): Range => ({ start: at, end: new Date(Date.parse(at) + minutes * 60_000).toISOString() });
   const startsOf = (block: Range) => startsIn({ start: new Date(block.start), end: new Date(block.end) }, minutes).map((at) => at.toISOString());
@@ -111,6 +129,10 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
   useEffect(() => {
     if (open && !slotOnly) starts.current?.focus({ preventScroll: true });
   }, [open, slotOnly]);
+
+  const hasMore = first.length > 0 && extra.length > 0;
+  /** They have seen every week there is. */
+  const noneFits = box !== null && (showLater || !hasMore);
 
   /** Names like EST and EDT depend on the date, so they follow the first time shown. */
   const now = new Date(all[0].start);
@@ -185,7 +207,24 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
             </ul>
           </Detail>
         </dl>
-        {children && <div className={s.detail}><Icon name="chat" size={20} />{children}</div>}
+        {(box || children) && (
+          <div className={s.detail}>
+            <Icon name="chat" size={20} />
+            {box ? (
+              <form action={send} className={s.message}>
+                <input type="hidden" name="timezone" value={zone} />
+                <label htmlFor="message">{box.title}</label>
+                <p id="message-hint">{box.hint}</p>
+                <textarea ref={textarea} id="message" name="message" aria-describedby="message-hint" rows={4} maxLength={box.maxLength} required
+                  placeholder={box.placeholder} value={message} onChange={(event) => setTyped({ after: box.after, text: event.target.value })} />
+                {sent.error && !sending && <p role="alert" className={s.error}>{sent.error}</p>}
+                {chosen
+                  ? message.trim() && <p role="status">This is sent to the recruiting team together with the time you chose.</p>
+                  : <button type="submit" disabled={sending} className={s.secondary}>{sending ? "Sending..." : "Send"}</button>}
+              </form>
+            ) : children}
+          </div>
+        )}
       </div>
 
       <div className={s.calendar}>
@@ -242,23 +281,35 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
           {first.some(shown) && <li className={s.keyFree}>Other available times</li>}
           {visible.some((block) => block.kind === "later" && shown(block)) && <li className={s.keyLater}>{interviewer.name} has to confirm</li>}
         </ul>
-        {first.length > 0 && extra.length > 0 && (
+        {(hasMore || noneFits) && (
           <div className={s.later}>
-            <label>
+            {hasMore && <label>
               <input type="checkbox" checked={showLater} onChange={(event) => {
                 setShowLater(event.target.checked);
                 if (event.target.checked) setWeek(extra[0].week);
                 else if (asks) setOpen(null);
               }} />
               Couldn’t find a time that works for you?
-            </label>
+            </label>}
             {showLater && <p>Pick a time from the additional 2 weeks. {interviewer.name} has to confirm a time there before it is booked.</p>}
+            {noneFits && (
+              <div className={s.caution}>
+                <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 3 2 20h20ZM12 10v4m0 3v.01" />
+                </svg>
+                <span>
+                  <strong>None of these times work?</strong> Write the days and hours you can do, and why, under{" "}
+                  <button type="button" onClick={() => textarea.current?.focus()}>{box!.title}</button>
+                </span>
+              </div>
+            )}
           </div>
         )}
       </div>
 
       <form action={submit} className={s.foot}>
         <input type="hidden" name="timezone" value={zone} />
+        <input type="hidden" name="message" value={message} />
         {/* A suggested time has an id because it is held. The others are sent as their start. */}
         <input type="hidden" name="slot" value={chosen ? (suggested.find((time) => time.start === chosen.start)?.id ?? chosen.start) : ""} />
         {!slotOnly && possible.length > 1 && chosenBlock && (

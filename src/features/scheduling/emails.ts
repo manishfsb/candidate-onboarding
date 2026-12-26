@@ -1,6 +1,7 @@
 import { config } from "@/lib/config";
-import { formatTime } from "./availability";
+import { formatTime, outsideHours } from "./availability";
 import { interviewType, type Interview } from "./store";
+import { zonePlace } from "./zones";
 
 const escape = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -93,6 +94,10 @@ export function approvalEmail(i: Interview, times: Date[], quote: string | null)
     quote: quote ?? undefined,
     times: times.map((t) => formatTime(t, i.interviewer_timezone)),
     button: { label: "Approve or decline", url: interviewerLink(i) },
-    after: ["These times are free on your calendar and held until you answer. Approving one sends the invite."],
+    after: [
+      ...(times.some((t) => outsideHours(t, i.interviewer_timezone))
+        ? [`Some of these are outside 9 AM to 5 PM, because of the time difference with ${zonePlace(i.candidate_timezone ?? i.interviewer_timezone)}. Decline if that does not suit you.`] : []),
+      "These times are free on your calendar and held until you answer. Approving one sends the invite.",
+    ],
   });
 }

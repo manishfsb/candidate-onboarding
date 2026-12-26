@@ -125,7 +125,7 @@ function Message({ r, i }: { r: TimeRequest; i: Interview }) {
     <div className={s.request}>
       <p>
         <strong>{r.from === "candidate" ? i.candidate_name : i.interviewer_name}</strong>{" "}
-        {r.invite ? "chose a later time" : r.from === "candidate" ? "wrote" : r.text ? "declined" : "declined without a reason"}{" "}
+        {r.invite ? "chose a later time" : r.with_booking ? "added a note when choosing a time" : r.from === "candidate" ? "wrote" : r.text ? "declined" : "declined without a reason"}{" "}
         <span className={s.sub}><LocalTime at={new Date(r.at)} /></span>
       </p>
       {r.text && <blockquote className={s.quote}>{r.text}</blockquote>}
@@ -148,7 +148,7 @@ function Message({ r, i }: { r: TimeRequest; i: Interview }) {
 
 const KINDS = {
   times: "times", busy: "a plain no", withdraw: "a withdrawal", question: "a question",
-  accommodation: "a request for an adjustment", unclear: "unclear",
+  accommodation: "a request for an adjustment", place: "where they are, with no days or hours", unclear: "unclear",
 };
 
 export function describe({ timezone, ok, avoid }: Limits): string {

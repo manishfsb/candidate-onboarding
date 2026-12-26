@@ -1,7 +1,7 @@
 import type { TimeRange } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
 import type { Db } from "@/lib/db";
-import { allowed, formatTime, HOURS, overlaps, type Limits } from "./availability";
+import { allowed, awake, clocksDiffer, formatTime, HOURS, overlaps, type Limits } from "./availability";
 import { deliver, unsure } from "./deliver";
 import { fitsEmail } from "./emails";
 import { findTimes, holdTimes } from "./holds";
@@ -9,19 +9,21 @@ import { readMessage, type Kind, type Reading } from "./reading";
 import {
   findInterview, lockInterview, needPerson, releaseSlots, saveRequests, slotsOf, type Interview, type TimeRequest,
 } from "./store";
+import { zonePlace } from "./zones";
 
 /** Handles messages about times, from candidates and from interviewers who declined. */
 
 const MAX_DECLINES = 3;
 const MAX_PROPOSED = 3;
 
-const FOR_A_PERSON: Record<Exclude<Kind, "times" | "busy">, string> = {
+const FOR_A_PERSON: Record<Exclude<Kind, "times" | "busy" | "place">, string> = {
   withdraw: "wants to withdraw. Suggested: confirm with them, then reject the application with a note",
-  question: "asked a question. Suggested: answer by email. Their held times stay reserved",
-  accommodation: "needs an adjustment for the interview. Suggested: ask what they need before confirming a time",
+  question: "asked a question. Suggested: answer by email",
+  accommodation: "needs an adjustment for the interview. Suggested: agree with them what to arrange before the interview",
   unclear: "sent a message the app could not turn into times. Suggested: reply and ask for days and hours",
 };
 const AFTER_BOOKING = "wrote after the interview was booked. Suggested: reply, and cancel the interview if they need another time";
+const NOTE = "added a note when choosing a time. Suggested: read it, and reply if they need something";
 const UNSURE_LIMIT = "declined with a reason the app was not sure about. Suggested: ask which times suit them";
 export const PERSON_WILL_ANSWER = "Thanks. A recruiter will read your message and get back to you.";
 
@@ -46,7 +48,7 @@ async function answer(db: Db, i: Interview, request: TimeRequest): Promise<void>
       open: request.from === "candidate",
     });
   const booked = i.status === "confirmed";
-  if (booked && !request.before_booking) return toPerson(AFTER_BOOKING);
+  if (booked && !request.before_booking && !request.with_booking) return toPerson(AFTER_BOOKING);
 
   let reading: Reading | null = request.reading;
   let found: Changes = {};
@@ -54,7 +56,7 @@ async function answer(db: Db, i: Interview, request: TimeRequest): Promise<void>
     try {
       const timezone = request.from === "candidate" ? (i.candidate_timezone ?? i.interviewer_timezone) : i.interviewer_timezone;
       const declined = request.from === "interviewer" ? i.requests.findLast((r) => r.proposed.length)?.proposed.map((iso) => new Date(iso)) : [];
-      const result = await readMessage({ text: request.text, from: request.from === "interviewer" ? "interviewer" : "candidate", timezone, now: new Date(request.at), declined });
+      const result = await readMessage({ text: request.text, from: request.from === "interviewer" ? "interviewer" : "candidate", timezone, now: new Date(request.at), declined, withBooking: request.with_booking });
       reading = result.reading;
       found = { reading, model: result.model, is_mock: result.isMock };
     } catch (error) {
@@ -62,12 +64,19 @@ async function answer(db: Db, i: Interview, request: TimeRequest): Promise<void>
       return toPerson("sent a message that Claude could not read. Suggested: read it and reply");
     }
   }
+  if (request.with_booking) {
+    const kind = reading && !reading.problem ? reading.kind : "unclear";
+    return toPerson(kind === "accommodation" || kind === "question" || kind === "withdraw" ? FOR_A_PERSON[kind] : NOTE, found);
+  }
+  if (reading?.kind === "place" && !reading.problem && request.from === "candidate" && !booked) return askForHours(db, i, request, reading, found);
   if (reading) {
     // "Busy" from an interviewer is a clear no without limits, so the next best time is tried.
     // Anything less clear is not: it may be a limit, and the next time could break it.
     const plainNo = request.from === "interviewer" && reading.kind === "busy" && !reading.problem;
-    const kind = reading.problem || reading.kind === "busy" ? "unclear" : reading.kind;
-    if (kind !== "times" && !plainNo)
+    const kind = reading.problem || reading.kind === "busy" || reading.kind === "place" ? "unclear" : reading.kind;
+    // They only said where they were, and then found a time after all.
+    const settled = booked && reading.kind === "place" && !reading.problem;
+    if (kind !== "times" && !plainNo && !settled)
       return toPerson(request.from === "interviewer" && kind === "unclear" ? UNSURE_LIMIT : FOR_A_PERSON[kind], found);
   }
   // They asked for another time, then booked one. Nothing is left to answer.
@@ -77,15 +86,19 @@ async function answer(db: Db, i: Interview, request: TimeRequest): Promise<void>
   const requests = i.requests.map((r) => (r.id === request.id ? current : r));
   const start = requests.findLastIndex((r) => r.from === "candidate" && r.reading?.limits);
   const asked = requests.slice(Math.max(start, 0));
-  const limits = asked.flatMap((r) => (r.reading?.limits ? [r.reading.limits] : []));
+  const theirs = asked[0]?.from === "candidate" ? asked[0].reading?.limits : null;
+  const limits = [...asked.flatMap((r) => (r.reading?.limits ? [r.reading.limits] : [])), ...(theirs ? [awake(theirs)] : [])];
 
   if (request.from === "candidate" && (await offerFittingTime(db, i, current, limits))) return;
   if (asked.filter((r) => r.from === "interviewer").length >= MAX_DECLINES)
     return toPerson(`declined ${MAX_DECLINES} times. Suggested: agree a time with them directly`, found);
 
   const refused = asked.flatMap((r) => r.proposed).map(slotAt);
-  const times = (await findTimes(i, HOURS.requestDays, limits, HOURS.requestStep))
-    .filter((time) => !refused.some((r) => overlaps(r, time)));
+  const search = async (hours?: typeof HOURS.wide) =>
+    (await findTimes(i, HOURS.requestDays, limits, HOURS.requestStep, hours)).filter((time) => !refused.some((r) => overlaps(r, time)));
+  let times = await search();
+  // 8 AM in Nepal is the evening in New York. The interviewer sees that and can say no.
+  if (!times.length && theirs && clocksDiffer(theirs.timezone, i.interviewer_timezone)) times = await search(HOURS.wide);
   await propose(db, i, current, times);
 }
 
@@ -93,6 +106,16 @@ const slotAt = (iso: string): TimeRange => {
   const start = new Date(iso);
   return { start, end: new Date(start.getTime() + config.scheduling.slotMinutes * 60_000) };
 };
+
+/** The page keeps their message in the box, so they only add the hours. A recruiter sees it in case they do not. */
+async function askForHours(db: Db, i: Interview, request: TimeRequest, { place }: Reading, found: Changes) {
+  const where = place ? ` in ${zonePlace(place)}` : "";
+  await finish(db, i.id, request.id, {
+    attention: `${i.candidate_name} found no time that suits their time zone${place ? ` (${zonePlace(place)})` : ""} and named no hours. The page asks them for hours. Suggested: email them if they do not answer.`,
+    timezone: place,
+    changes: { ...found, outcome: `Thanks. Which days and hours${where} work for you? Add them to your message under “Something else?” and send it again.` },
+  });
+}
 
 /** When one of the held options already fits, nobody has to approve anything. */
 async function offerFittingTime(db: Db, i: Interview, request: TimeRequest, limits: Limits[]): Promise<boolean> {
@@ -156,10 +179,12 @@ async function finish(
 ) {
   await db.tx(async (t) => {
     const now = await lockInterview(t, interviewId);
-    if (now.requests.find((r) => r.id === requestId)?.done) return;
+    const request = now.requests.find((r) => r.id === requestId);
+    if (!request || request.done) return;
     await record(t, now, requestId, { ...result.changes, done: true, needs_person: (result.open && result.attention) || null });
     if (result.attention !== undefined) await needPerson(t, interviewId, result.attention);
-    if (now.status === "awaiting_interviewer") {
+    // A note does not touch the time that was sent with it.
+    if (now.status === "awaiting_interviewer" && !request.with_booking) {
       await releaseSlots(t, interviewId, ["awaiting_interviewer"]);
       await t.query("update interviews set status = 'awaiting_candidate' where id = $1", [interviewId]);
     }

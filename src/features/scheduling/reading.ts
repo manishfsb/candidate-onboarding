@@ -13,7 +13,7 @@ const WindowShape = z.object({
 });
 
 const Answer = z.object({
-  kind: z.enum(["times", "busy", "withdraw", "question", "accommodation", "unclear"]),
+  kind: z.enum(["times", "busy", "withdraw", "question", "accommodation", "place", "unclear"]),
   timezone: z.string().nullable().describe("IANA name, only if the message names a place or time zone"),
   ok: z.array(WindowShape).describe("Times that work for them"),
   avoid: z.array(WindowShape).describe("Times that do not work for them"),
@@ -26,6 +26,8 @@ export type Kind = Answer["kind"];
 export interface Reading {
   kind: Kind;
   limits: Limits | null;
+  /** The time zone the message named, for a message of kind "place". */
+  place?: string;
   /** True when the message itself named the time zone. */
   statedTimezone: boolean;
   quote: string;
@@ -46,6 +48,7 @@ Choose one kind:
 - withdraw: they no longer want the job or the interview.
 - question: they ask about something other than the time.
 - accommodation: they need an adjustment for health, disability, religion, language or similar.
+- place: they say where they are, or that the time difference is the problem, but name no days or hours that suit them.
 - unclear: you cannot tell which times they mean, or the message is not about times.
 If a message gives times and also withdraws, asks something else or needs an adjustment, choose that other kind, because a person must answer it.
 
@@ -74,10 +77,14 @@ export async function readMessage(input: {
   now: Date;
   /** The times an interviewer declined, so that "that afternoon" has a date. */
   declined?: Date[];
+  /** Written next to a time the candidate chose. */
+  withBooking?: boolean;
 }): Promise<{ reading: Reading; model: string; isMock: boolean }> {
-  const { text, from, timezone, now, declined = [] } = input;
+  const { text, from, timezone, now, declined = [], withBooking = false } = input;
   const context =
-    from === "candidate"
+    withBooking
+      ? "A candidate chose an interview time and added this note. It can be about anything."
+      : from === "candidate"
       ? "A candidate wrote this instead of choosing one of the interview times we offered."
       : "An interviewer wrote this when declining the interview times that a candidate asked for. Reasons such as 'team offsite Thursday' are times to avoid. Words such as 'that day' mean the day of the declined times." +
         (declined.length ? `\n\n<declined>\n${declined.map((at) => `${clock(at, timezone).day} ${formatTime(at, timezone)}`).join("\n")}\n</declined>` : "");
@@ -117,8 +124,9 @@ export function check(answer: Answer, source: { text: string; timezone: string; 
 
   if (!quote || !plain(source.text).includes(plain(quote))) return reject("The quote is not in the message");
   if (["times", "busy"].includes(answer.kind) && answer.confidence === "low") return reject("Claude was not sure what they meant");
-  if (answer.kind !== "times") return reading;
+  if (!["times", "place"].includes(answer.kind)) return reading;
   if (!isTimezone(timezone)) return reject("The time zone is not a real one");
+  if (answer.kind === "place") return { ...reading, ...(answer.timezone && { place: timezone }) };
   if (hasUnclearDate(source.text, source.now, timezone)) return reject("A date can be read in two ways");
 
   const today = clock(source.now, timezone).day;
