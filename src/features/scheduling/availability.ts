@@ -1,0 +1,232 @@
+import type { TimeRange } from "@/lib/adapters/calendar";
+import { config } from "@/lib/config";
+import { zoneShort } from "./zones";
+import { addDays, clock, START_STEP, startsIn, weekdayOf, type Weekday } from "./clock";
+
+export { addDays, clock, startsIn, weekdayOf, WEEKDAYS, type Weekday } from "./clock";
+export { isTimezone } from "./zones";
+
+/** Finding free times. Rules only: no Claude, no database, no Google. */
+
+export const HOURS = {
+  /** Working hours in the interviewer's time zone, in minutes after midnight. */
+  start: 9 * 60,
+  end: 17 * 60,
+  /** Suggested times start on the half hour. A time someone picks or asks for may start on the quarter hour. */
+  step: 30,
+  requestStep: START_STEP,
+  /**
+   * Searched only when someone in another time zone asks for a time and nothing in working hours
+   * suits them. The interviewer always has to approve these.
+   */
+  wide: { start: 7 * 60, end: 22 * 60 },
+  /** A candidate may ask for a later date than the first options cover. */
+  requestDays: 15,
+  /** Days in each part of the candidate's page: free times first, then later ones the interviewer confirms. */
+  openDays: 14,
+};
+
+/** Part of a calendar, as a person would describe it. Null means "no limit". */
+export interface Window {
+  from: string | null; // YYYY-MM-DD
+  to: string | null;
+  weekdays: Weekday[];
+  start: string | null; // HH:MM
+  end: string | null; // Same as `start` when they named one exact time
+}
+export interface Limits {
+  timezone: string;
+  /** Times must fit one of these. Empty = anything. */
+  ok: Window[];
+  /** Times must not touch any of these. */
+  avoid: Window[];
+}
+
+/** The moment a clock in this time zone shows this time. Null when clocks skip it. */
+export function atClock(day: string, minutes: number, timezone: string): Date | null {
+  const wanted = Date.parse(`${day}T00:00:00Z`) + minutes * 60_000;
+  let guess = wanted;
+  // Twice, because the first correction can cross a clock change.
+  for (let i = 0; i < 2; i++) {
+    const shown = clock(new Date(guess), timezone);
+    guess += wanted - (Date.parse(`${shown.day}T00:00:00Z`) + shown.minutes * 60_000);
+  }
+  const shown = clock(new Date(guess), timezone);
+  return shown.day === day && shown.minutes === minutes ? new Date(guess) : null;
+}
+
+const FIXED = ["01-01", "06-19", "07-04", "11-11", "12-25"];
+/** US federal holidays, including the Friday or Monday when one falls on a weekend. */
+export function isHoliday(day: string): boolean {
+  if (FIXED.includes(day.slice(5))) return true;
+  const weekday = weekdayOf(day);
+  if (weekday === "fri" && FIXED.includes(addDays(day, 1).slice(5))) return true;
+  if (weekday === "mon" && FIXED.includes(addDays(day, -1).slice(5))) return true;
+  const month = Number(day.slice(5, 7));
+  const nth = Math.ceil(Number(day.slice(8)) / 7);
+  if (weekday === "thu") return month === 11 && nth === 4;
+  if (weekday !== "mon") return false;
+  const lastInMonth = addDays(day, 7).slice(5, 7) !== day.slice(5, 7);
+  return ([1, 2].includes(month) && nth === 3) || (month === 5 && lastInMonth) || (month === 9 && nth === 1) || (month === 10 && nth === 2);
+}
+
+/** The next `count` working days in this time zone. Today is left out, so nobody gets a same-day interview. */
+export function businessDays(now: Date, count: number, timezone: string): string[] {
+  const days: string[] = [];
+  for (let day = addDays(clock(now, timezone).day, 1); days.length < count; day = addDays(day, 1))
+    if (!["sat", "sun"].includes(weekdayOf(day)) && !isHoliday(day)) days.push(day);
+  return days;
+}
+
+/** From the first working day's midnight to the last one's end. */
+export function rangeOf(days: string[], timezone: string, hours: { start: number; end: number } = HOURS): TimeRange {
+  const start = atClock(days[0], hours.start, timezone)!;
+  const end = atClock(days[days.length - 1], hours.end, timezone)!;
+  return { start, end };
+}
+
+export const overlaps = (a: TimeRange, b: TimeRange) => a.start < b.end && a.end > b.start;
+
+export function freeTimes(input: {
+  days: string[];
+  timezone: string;
+  busy: TimeRange[];
+  limits?: Limits[];
+  step?: number;
+  hours?: { start: number; end: number };
+}): TimeRange[] {
+  const { days, timezone, busy, limits = [], step = HOURS.step, hours = HOURS } = input;
+  const length = config.scheduling.slotMinutes;
+  const free: TimeRange[] = [];
+  for (const day of days)
+    for (let minutes = hours.start; minutes + length <= hours.end; minutes += step) {
+      const start = atClock(day, minutes, timezone);
+      if (!start) continue;
+      const time = { start, end: new Date(start.getTime() + length * 60_000) };
+      if (!busy.some((b) => overlaps(time, b)) && limits.every((l) => allowed(time, l))) free.push(time);
+    }
+  return free;
+}
+
+/** What is left of these periods when the cuts are taken out. */
+export function subtract(periods: TimeRange[], cuts: TimeRange[]): TimeRange[] {
+  let left = periods;
+  for (const cut of cuts)
+    left = left.flatMap((p) =>
+      overlaps(p, cut) ? [{ start: p.start, end: cut.start }, { start: cut.end, end: p.end }].filter((part) => part.start < part.end) : [p]);
+  return left;
+}
+
+/**
+ * Whole stretches of free time inside working hours, from quarter hour to quarter hour. One that
+ * is too short for the interview is left out.
+ */
+export function freeBlocks({ days, timezone, busy }: { days: string[]; timezone: string; busy: TimeRange[] }): TimeRange[] {
+  const step = START_STEP * 60_000;
+  return days.flatMap((day) => {
+    const [start, end] = [atClock(day, HOURS.start, timezone), atClock(day, HOURS.end, timezone)];
+    if (!start || !end) return [];
+    return subtract([{ start, end }], busy)
+      .map((part) => ({
+        start: new Date(Math.ceil(part.start.getTime() / step) * step),
+        end: new Date(Math.floor(part.end.getTime() / step) * step),
+      }))
+      .filter((block) => startsIn(block, config.scheduling.slotMinutes).length > 0);
+  });
+}
+
+export function allowed(time: TimeRange, { timezone, ok, avoid }: Limits): boolean {
+  return (!ok.length || ok.some((w) => fits(time, w, timezone))) && !avoid.some((w) => touches(time, w, timezone));
+}
+
+/** True when clocks in the two places show different times. */
+export const clocksDiffer = (a: string, b: string, at = new Date()) => clock(at, a).minutes !== clock(at, b).minutes || clock(at, a).day !== clock(at, b).day;
+
+/** True when part of this time is outside the interviewer's working hours. */
+export function outsideHours(start: Date, timezone: string): boolean {
+  const { minutes } = clock(start, timezone);
+  return minutes < HOURS.start || minutes + config.scheduling.slotMinutes > HOURS.end;
+}
+
+/**
+ * "Any morning" from Nepal must not match 1 AM there. Nights, 10 PM to 7 AM on the writer's clock,
+ * are left out unless they named such an hour themselves.
+ */
+export function awake({ timezone, ok }: Limits): Limits {
+  const night = (start: string | null, end: string | null): Window => ({ from: null, to: null, weekdays: [], start, end });
+  const early = ok.some((w) => w.start !== null && w.start < "07:00");
+  const late = ok.some((w) => (w.end !== null && w.end > "22:00") || (w.start !== null && w.start > "21:15"));
+  return { timezone, ok: [], avoid: [...(early ? [] : [night(null, "07:00")]), ...(late ? [] : [night("22:00", null)])] };
+}
+
+const toMinutes = (text: string) => Number(text.slice(0, 2)) * 60 + Number(text.slice(3, 5));
+
+function onDay(day: string, w: Window) {
+  return (!w.from || day >= w.from) && (!w.to || day <= w.to) && (!w.weekdays.length || w.weekdays.includes(weekdayOf(day)));
+}
+
+function fits(time: TimeRange, w: Window, timezone: string): boolean {
+  const start = clock(time.start, timezone);
+  if (!onDay(start.day, w)) return false;
+  if (w.start && w.start === w.end) return start.minutes === toMinutes(w.start);
+  // Counted from the start, so a time that runs past midnight is still later than `end`.
+  const end = start.minutes + (time.end.getTime() - time.start.getTime()) / 60_000;
+  return (!w.start || start.minutes >= toMinutes(w.start)) && (!w.end || end <= toMinutes(w.end));
+}
+
+function touches(time: TimeRange, w: Window, timezone: string): boolean {
+  const start = clock(time.start, timezone);
+  if (!onDay(start.day, w)) return false;
+  const end = start.minutes + (time.end.getTime() - time.start.getTime()) / 60_000;
+  const from = w.start ? toMinutes(w.start) : 0;
+  const to = w.end ? toMinutes(w.end) : 24 * 60;
+  return from === to ? start.minutes <= from && end > from : start.minutes < to && end > from;
+}
+
+/**
+ * Picks times on different days and at different hours, so the options are a real choice. A good
+ * hour can block two others. If that leaves too few, it picks from the fullest possible set.
+ */
+export function spread(free: TimeRange[], count: number, timezone: string): TimeRange[] {
+  const picks = pickVaried(free, count, timezone);
+  if (picks.length === count) return picks;
+  // Taking whatever ends first always gives the most times that do not overlap.
+  const most: TimeRange[] = [];
+  for (const time of [...free].sort((a, b) => a.end.getTime() - b.end.getTime()))
+    if (!most.length || time.start >= most[most.length - 1].end) most.push(time);
+  return most.length > picks.length ? pickVaried(most, count, timezone) : picks;
+}
+
+function pickVaried(free: TimeRange[], count: number, timezone: string): TimeRange[] {
+  const aims = [10 * 60, 14 * 60, 11 * 60 + 30, 15 * 60 + 30];
+  const byDay = new Map<string, TimeRange[]>();
+  for (const time of free) {
+    const { day } = clock(time.start, timezone);
+    byDay.set(day, [...(byDay.get(day) ?? []), time]);
+  }
+  const days = [...byDay.values()];
+  const chosen: TimeRange[] = [];
+  for (let round = 0, found = true; found && chosen.length < count; round++) {
+    found = false;
+    for (const [i, times] of days.entries()) {
+      if (chosen.length === count) break;
+      const aim = aims[(i + round) % aims.length];
+      const distance = (time: TimeRange) => Math.abs(clock(time.start, timezone).minutes - aim);
+      const best = times
+        .filter((time) => !chosen.some((c) => overlaps(c, time)))
+        .reduce<TimeRange | null>((a, b) => (a && distance(a) <= distance(b) ? a : b), null);
+      if (!best) continue;
+      chosen.push(best);
+      found = true;
+    }
+  }
+  return chosen.sort((a, b) => a.start.getTime() - b.start.getTime());
+}
+
+/** For emails and server-made text, e.g. "Tuesday, December 29, 9:30 AM EST". */
+export function formatTime(at: Date, timezone: string): string {
+  const time = at.toLocaleString("en-US", {
+    timeZone: timezone, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
+  return `${time} ${zoneShort(timezone, at)}`;
+}

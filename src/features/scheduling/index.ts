@@ -1,11 +1,7 @@
 /**
- * Called when someone is shortlisted, and when they leave the interview stage. Neither throws.
- * These do nothing until Phase 3 is merged.
+ * What other phases call. `beginScheduling` runs when someone is shortlisted, and again when a
+ * finished interview leaves another round. `cancelInterviews` runs when someone leaves the
+ * interview stage. Neither throws.
  */
-export async function beginScheduling(applicationId: string): Promise<void> {
-  void applicationId;
-}
-
-export async function cancelInterviews(applicationId: string): Promise<void> {
-  void applicationId;
-}
+export { beginScheduling } from "./offer";
+export { cancelInterviews } from "./cancel";
