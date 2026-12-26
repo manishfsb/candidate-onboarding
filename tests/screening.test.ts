@@ -5,8 +5,9 @@ import { deflateSync } from "node:zlib";
 import Anthropic from "@anthropic-ai/sdk";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { researchApplication, screenApplication } from "@/features/screening";
+import { beginResearch, researchApplication, screenApplication } from "@/features/screening";
 import { ScreeningPanel } from "@/features/screening/panel";
+import { recalculate } from "@/features/screening/recalculate";
 import { asksForYears, experienceWarning, highestLevelForYears, measureExperience } from "@/features/screening/experience";
 import { checkResearch, webUrl } from "@/features/screening/research";
 import { parseResume } from "@/features/screening/resume";
@@ -22,6 +23,8 @@ import { transition } from "@/lib/status";
 import { seedDemo } from "./helpers/demo";
 import { simpleDocx } from "./helpers/docx";
 
+// The running notice refreshes the page, which needs a router.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 vi.mock("@/lib/adapters/ai", async (original) => {
   const real = await original<typeof aiAdapter>();
   return { ...real, generateObject: vi.fn(real.generateObject), generateText: vi.fn(real.generateText) };
@@ -536,6 +539,82 @@ describe("saving a screening", () => {
   });
 });
 
+describe("recalculating saved scores", () => {
+  const setJob = (threshold: number, change: (r: string[]) => string[] = (r) => r) =>
+    db.query<{ requirements: string[] }>("select requirements from jobs where id = $1", [JOB_ID]).then(async ([job]) => {
+      await db.query("update jobs set shortlist_threshold = $2, requirements = $3 where id = $1", [JOB_ID, threshold, change(job.requirements)]);
+      return () => db.query("update jobs set shortlist_threshold = 75, requirements = $2 where id = $1", [JOB_ID, job.requirements]);
+    });
+  const screened = async (levels: number | string) => {
+    const id = await newApplication();
+    const runs = typeof levels === "number" ? assessment(levels) : Array.from({ length: RATING_RUNS }, () => ratings(levels));
+    answers(facts(), runs);
+    await startScreening(id);
+    generateObject.mockClear();
+    return id;
+  };
+
+  it("applies a new threshold without asking Claude, shortlists once, and starts no research", async () => {
+    const id = await screened(60);
+    expect(await recalculate(db, id)).toBe("unchanged");
+    const undo = await setJob(60);
+    try {
+      expect(await recalculate(db, id)).toBe("shortlisted");
+      expect(await recalculate(db, id)).toBe("unchanged");
+      const state = await stateOf(id);
+      expect(state).toMatchObject({ status: "shortlisted", history: ["screened", "shortlisted"], research: [] });
+      expect(state.screenings.map((s) => s.threshold).sort()).toEqual([60, 75]);
+      expect(generateObject).not.toHaveBeenCalled();
+    } finally {
+      await undo();
+    }
+  });
+
+  it("counts an item that is now optional as a bonus, and keeps the explanation in line with it", async () => {
+    const id = await screened("none solid solid solid solid"); // a missing requirement: at most 70
+    const undo = await setJob(75, ([first, ...rest]) => [`Nice to have: ${first}`, ...rest]);
+    try {
+      expect(await recalculate(db, id)).toBe("shortlisted");
+      const latest = (await stateOf(id)).screenings.find((s) => s.score === 80);
+      expect(ScreeningResult.parse(latest?.result).score).toBe(80);
+      expect(JSON.stringify(latest?.result)).toContain("Nice to have: ");
+    } finally {
+      await undo();
+    }
+  });
+
+  it("keeps a person's decision and never moves anyone back", async () => {
+    const undone = await screened(80);
+    await transition(db, { applicationId: undone, to: "screened", actor: human, reason: "Not senior enough" });
+    const passed = await screened(80);
+    let undo = await setJob(60);
+    try {
+      expect(await recalculate(db, undone)).toBe("recalculated");
+      expect(await stateOf(undone)).toMatchObject({ status: "screened" });
+    } finally {
+      await undo();
+    }
+    undo = await setJob(95);
+    try {
+      expect(await recalculate(db, passed)).toBe("recalculated");
+      expect(await stateOf(passed)).toMatchObject({ status: "shortlisted" });
+    } finally {
+      await undo();
+    }
+  });
+
+  it("leaves the score alone when a requirement was never rated", async () => {
+    const id = await screened(60);
+    const undo = await setJob(50, (r) => [...r, "Speaks Nepali"]);
+    try {
+      expect(await recalculate(db, id)).toBe("needs new ratings");
+      expect(await stateOf(id)).toMatchObject({ status: "screened", screenings: [{ score: 60 }] });
+    } finally {
+      await undo();
+    }
+  });
+});
+
 describe("the request sent to Claude", () => {
   it("uses the configured model, and no option that Haiku refuses", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "test");
@@ -621,11 +700,11 @@ describe("screening failures and retries", () => {
 });
 
 describe("research", () => {
-  it("runs only for shortlisted candidates, and only once", async () => {
+  it("starts by itself only for shortlisted candidates, and runs only once", async () => {
     const id = await newApplication();
     answers(facts(), assessment(60));
     await startScreening(id);
-    expect(await researchApplication(id)).toBe("skipped");
+    expect((await stateOf(id)).research).toHaveLength(0);
     expect(await researchApplication(randomUUID())).toBe("skipped");
     await transition(db, { applicationId: id, to: "shortlisted", actor: human, reason: "Good portfolio" });
     expect((await Promise.all([researchApplication(id), researchApplication(id)])).sort()).toEqual(["done", "skipped"]);
@@ -633,6 +712,20 @@ describe("research", () => {
     const { research } = await stateOf(id);
     expect(research).toHaveLength(1);
     expect(ResearchResult.parse(research[0].result).profiles.every((p) => p.confidence === "no_match")).toBe(true);
+  });
+
+  it("runs for a candidate who is not shortlisted when a person asks, without changing the status", async () => {
+    const id = await newApplication();
+    answers(facts(), assessment(60));
+    await startScreening(id);
+    expect(await panel(id)).toContain("Research now");
+    const run = await beginResearch(id);
+    expect(await panel(id)).toContain("Checking LinkedIn");
+    expect(await beginResearch(id)).toBeNull(); // a second click
+    answers(report());
+    expect(await run!()).toBe("done");
+    expect(await stateOf(id)).toMatchObject({ status: "screened", research: [{}] });
+    expect(await beginResearch(id)).toBeNull();
   });
 
   it("replaces a mock once a key is available", async () => {
@@ -676,7 +769,7 @@ describe("research", () => {
       id, JSON.stringify({ profiles: [], discrepancies: [], brief: "Running", state: "running" }),
     ]);
     expect(await researchApplication(id)).toBe("skipped");
-    expect(await panel(id)).toContain("Research is running");
+    expect(await panel(id)).toContain("Checking LinkedIn");
     await db.query("update research_profiles set created_at = now() - interval '11 minutes' where application_id = $1", [id]);
     expect(await panel(id)).toContain("Try again");
     expect(await researchApplication(id)).toBe("done");

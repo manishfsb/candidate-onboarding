@@ -1,7 +1,7 @@
 import { MockLabel, Panel } from "@/components/panel";
 import { getDb } from "@/lib/db";
-import type { Status } from "@/lib/status";
 import { researchNow, screenNow } from "./actions";
+import { AutoRefresh } from "./auto-refresh";
 import { experienceWarning } from "./experience";
 import { STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
 import { RunButton } from "./run-button";
@@ -9,7 +9,6 @@ import type { Level } from "./rubric";
 import type { StoredScreening } from "./score";
 
 interface Application {
-  status: Status;
   screening_state: "pending" | "running" | "done" | "failed";
   screening_error: string | null;
   stuck: boolean;
@@ -46,7 +45,7 @@ const CONFIDENCE = {
 export async function ScreeningPanel({ applicationId }: { applicationId: string }) {
   const db = await getDb();
   const [application] = await db.query<Application>(
-    `select status, screening_state, screening_error,
+    `select screening_state, screening_error,
             coalesce(screening_started_at < now() - interval '10 minutes', false) as stuck
      from applications where id = $1`,
     [applicationId],
@@ -69,7 +68,7 @@ export async function ScreeningPanel({ applicationId }: { applicationId: string 
       ) : (
         <NotScreened application={application} action={screenNow.bind(null, applicationId)} />
       )}
-      <Research row={research} status={application.status} action={researchNow.bind(null, applicationId)} />
+      <Research row={research} screened={!!screening} action={researchNow.bind(null, applicationId)} />
     </Panel>
   );
 }
@@ -83,9 +82,10 @@ function NotScreened({ application, action }: { application: Application; action
         <Problem title="Screening failed." detail={error} />
       ) : (
         <p>
-          {running && "Screening is running. Reload the page in a minute."}
+          {running && "Screening is running. The score will appear here."}
           {state === "running" && stuck && "Screening stopped before it finished."}
           {state !== "running" && "Not screened yet."}
+          {running && <AutoRefresh />}
         </p>
       )}
       {!running && state !== "done" && (
@@ -153,21 +153,24 @@ function Screening({ row }: { row: ScreeningRow }) {
   );
 }
 
-function Research(props: { row?: ResearchRow; status: Status; action: () => Promise<void> }) {
-  const { row, status, action } = props;
+function Research(props: { row?: ResearchRow; screened: boolean; action: () => Promise<void> }) {
+  const { row, screened, action } = props;
   const state = row?.result.state;
-  const shortlisted = status === "shortlisted";
   const running = state === "running" && !row?.stuck;
-  if (!row && !shortlisted) return null;
+  if (!row && !screened) return null;
   return (
     <div className="space-y-2 pt-4">
       <h3 className="font-semibold">Online research</h3>
-      {!row && <p>Not researched yet.</p>}
-      {running && <p>Research is running. Reload the page in a few minutes.</p>}
+      {!row && <p>Not researched yet. This starts by itself when the candidate is shortlisted.</p>}
+      {running && (
+        <p role="status">
+          Checking LinkedIn, X, GitHub and portfolio pages. This can take a few minutes. <AutoRefresh />
+        </p>
+      )}
       {state === "running" && !running && <p>Research stopped before it finished.</p>}
       {state === "failed" && <Problem title="Research failed. The screening is not affected." detail={row?.result.error} />}
       {row && !state && <Findings row={row} />}
-      {shortlisted && !running && (!row || state) && (
+      {screened && !running && (!row || state) && (
         <form action={action}>
           <RunButton label={row ? "Try again" : "Research now"} busy="Researching..." />
         </form>

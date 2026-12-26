@@ -5,7 +5,7 @@ import { runResearch } from "./research";
 import { readResume } from "./resume";
 import { fingerprint, scoreResume, StoredScreening, type Job } from "./score";
 
-export { researchApplication } from "./research";
+export { beginResearch, researchApplication } from "./research";
 
 const CLAUDE = { type: "ai", name: "Claude" } as const;
 
@@ -32,8 +32,8 @@ export async function screenApplication(db: Db, applicationId: string): Promise<
     scored.result.fingerprint = key;
     await saveScreening(db, applicationId, scored);
   }
-  // Does nothing unless the candidate is shortlisted. Never throws, so the screening is kept.
-  await runResearch(db, applicationId);
+  // Never throws, so the screening is kept.
+  await runResearch(db, applicationId, { onlyIfShortlisted: true });
 }
 
 const hasScreening = async (db: Db, applicationId: string) =>

@@ -1,9 +1,10 @@
 "use server";
 
 import { refresh } from "next/cache";
+import { after } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { startScreening } from "@/lib/start-screening";
-import { researchApplication } from "./research";
+import { beginResearch } from "./research";
 
 // Both are safe to click twice: work that is running or finished is skipped, and failures are saved.
 
@@ -15,7 +16,8 @@ export async function screenNow(applicationId: string) {
 
 export async function researchNow(applicationId: string) {
   await requireAdmin();
-  await researchApplication(checkId(applicationId));
+  const research = await beginResearch(checkId(applicationId));
+  if (research) after(research);
   refresh();
 }
 

@@ -33,29 +33,57 @@ interface Subject {
 }
 
 /**
- * Researches a shortlisted candidate. Call it after a person shortlists someone, outside `db.tx()`
- * and inside `after()` from next/server, because it can take minutes. It never throws: a failure is
- * saved and shown on the profile, and calling it again retries. Finished or running work is skipped.
+ * Researches any screened candidate and waits for the result, which can take minutes. It never throws:
+ * a failure is saved and shown on the profile, and calling it again retries. Finished or running work
+ * is skipped.
  */
 export async function researchApplication(applicationId: string): Promise<Outcome> {
   return runResearch(await getDb(), applicationId);
 }
 
-export async function runResearch(db: Db, applicationId: string): Promise<Outcome> {
-  let rowId: number | null = null;
+/**
+ * For a click, such as a person shortlisting someone. Marks research as running, so the page can show it
+ * at once, and returns the slow part to pass to `after()` from next/server. Returns null if there is
+ * nothing to do. Call it outside `db.tx()`. It never throws.
+ */
+export async function beginResearch(applicationId: string): Promise<(() => Promise<Outcome>) | null> {
   try {
-    rowId = await claim(db, applicationId);
-    if (rowId === null) return "skipped";
+    const db = await getDb();
+    const rowId = await claim(db, applicationId, false);
+    return rowId === null ? null : () => finish(db, applicationId, rowId);
+  } catch (error) {
+    console.error(`Research could not start for ${applicationId}: ${error instanceof Error ? error.message : error}`);
+    return null;
+  }
+}
+
+/** Screening passes `onlyIfShortlisted`, so AI never researches someone it did not shortlist. */
+export async function runResearch(
+  db: Db,
+  applicationId: string,
+  { onlyIfShortlisted = false } = {},
+): Promise<Outcome> {
+  let rowId: number | null;
+  try {
+    rowId = await claim(db, applicationId, onlyIfShortlisted);
+  } catch (error) {
+    console.error(`Research could not start for ${applicationId}: ${error instanceof Error ? error.message : error}`);
+    return "failed";
+  }
+  return rowId === null ? "skipped" : finish(db, applicationId, rowId);
+}
+
+async function finish(db: Db, applicationId: string, rowId: number): Promise<Outcome> {
+  try {
     const { result, model, isMock } = await research(await loadSubject(db, applicationId));
     await save(db, rowId, result, model, isMock);
     return "done";
   } catch (raw) {
     const error = explainAiError(raw, "research");
     console.error(`Research failed for ${applicationId}: ${error.message}`);
-    if (rowId !== null)
-      await save(db, rowId, unfinished("failed", error.message), "none", false).catch((e) =>
-        console.error(`Could not save the research failure for ${applicationId}: ${e.message}`),
-      );
+    await save(db, rowId, unfinished("failed", error.message), "none", false).catch((e) =>
+      console.error(`Could not save the research failure for ${applicationId}: ${e.message}`),
+    );
     return "failed";
   }
 }
@@ -73,13 +101,13 @@ async function save(db: Db, rowId: number, result: StoredResearch, model: string
 }
 
 /** Adds a "running" row, or returns null if there is nothing to do. The lock stops two runs at once. */
-async function claim(db: Db, applicationId: string): Promise<number | null> {
+async function claim(db: Db, applicationId: string, onlyIfShortlisted: boolean): Promise<number | null> {
   return db.tx(async (t) => {
     const [application] = await t.query<{ status: Status }>(
       "select status from applications where id = $1 for update",
       [applicationId],
     );
-    if (application?.status !== "shortlisted") return null;
+    if (!application || (onlyIfShortlisted && application.status !== "shortlisted")) return null;
     const [latest] = await t.query<{ state: string | null; is_mock: boolean; stuck: boolean }>(
       `select result->>'state' as state, is_mock,
               created_at < now() - make_interval(mins => $2) as stuck
