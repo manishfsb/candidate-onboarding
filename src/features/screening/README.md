@@ -38,7 +38,7 @@ The panel warns the recruiter when the claimed years are at least one year above
 
 ## Model
 
-Every request uses `claudeModel` in `src/lib/config.ts`, now Claude Haiku 5.5 because of its low price. It has not been compared with a larger model yet. To compare, change that line and run `npm run eval:screening` again. Haiku cannot pass a declined request to another model, so a declined resume goes to a person.
+Every request uses `claudeModel` in `src/lib/config.ts`, now Claude Haiku 5.5 because of its low price. It passed all 10 checks in `npm run eval:screening` on 2026-12-25, for about 3 cents. Online research is not covered by those checks, and no larger model has been compared. To compare, change that line and run `npm run eval:screening` again. Haiku cannot pass a declined request to another model, so a declined resume goes to a person.
 
 ## Mocks
 

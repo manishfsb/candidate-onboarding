@@ -7,7 +7,7 @@ function numberFromEnv(name: string, fallback: number) {
 
 export const config = {
   appUrl: () => (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, ""),
-  claudeModel: "claude-opus-5-6",
+  claudeModel: "claude-haiku-5-5",
   resume: {
     maxBytes: 4 * 1024 * 1024, // Vercel rejects request bodies above 4.5 MB
     types: {

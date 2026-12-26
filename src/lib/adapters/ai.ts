@@ -15,11 +15,13 @@ export class AiError extends Error {}
 
 const client = () => new Anthropic({ timeout: 4 * 60_000, maxRetries: 2 });
 
-/** If a safety check declines a request, the API retries it on a suitable model. */
-const fallback = {
-  betas: ["server-side-fallback-2026-07-01" as const],
-  fallbacks: "default" as const,
-};
+/**
+ * If a safety check declines a request, the API retries it on a suitable model. Haiku does not support
+ * this, so a declined request fails there and goes to a person.
+ */
+const fallback = config.claudeModel.startsWith("claude-haiku")
+  ? {}
+  : { betas: ["server-side-fallback-2026-07-01" as const], fallbacks: "default" as const };
 
 /**
  * Asks Claude for data in a fixed shape. `mock` supplies the answer when there is no API key.
