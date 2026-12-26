@@ -6,6 +6,7 @@ import { getDb } from "@/lib/db";
 import type { Status } from "@/lib/status";
 import { cancelInterview, checkNow, markHandled, sendNewTimes, startNow } from "./actions";
 import type { Limits, Window } from "./availability";
+import { isPlaced } from "./events";
 import { interviewsOf, slotsOf, type Interview, type TimeRequest } from "./store";
 import s from "./scheduling.module.css";
 
@@ -81,7 +82,7 @@ function InterviewCard({ i, slots }: { i: Interview; slots: Awaited<ReturnType<t
       )}
       {i.status === "confirmed" && (
         <p className={s.sub}>
-          {i.calendar_event_id ? RSVP[i.candidate_rsvp] : "Sending the calendar invite"}
+          {isPlaced(i.calendar_event_id) ? RSVP[i.candidate_rsvp] : "Sending the calendar invite"}
           {i.rsvp_checked_at && <> (checked <LocalTime at={i.rsvp_checked_at} />)</>}
           {i.meet_link && <> · <a href={i.meet_link}>Meeting link</a></>}
         </p>
@@ -92,7 +93,7 @@ function InterviewCard({ i, slots }: { i: Interview; slots: Awaited<ReturnType<t
         <>
           <div className={s.actions}>
             <form action={checkNow.bind(null, i.id)}><RunButton label="Check now" busy="Checking..." /></form>
-            {i.status !== "confirmed" && i.offered_at && (
+            {i.status !== "confirmed" && (i.offered_at || i.attention) && (
               <form action={sendNewTimes.bind(null, i.id)}><RunButton label="Send new times" busy="Finding times..." /></form>
             )}
             {i.attention && <form action={markHandled.bind(null, i.id)}><RunButton label="Mark as handled" busy="Saving..." /></form>}
@@ -111,6 +112,13 @@ function InterviewCard({ i, slots }: { i: Interview; slots: Awaited<ReturnType<t
 }
 
 function Message({ r, i }: { r: TimeRequest; i: Interview }) {
+  if (r.from === "recruiter")
+    return (
+      <div className={s.request}>
+        <p><strong>Recruiter:</strong> {r.outcome} <span className={s.sub}><LocalTime at={new Date(r.at)} /></span></p>
+        {r.text && <blockquote className={s.quote}>{r.text}</blockquote>}
+      </div>
+    );
   const reading = r.reading;
   return (
     <div className={s.request}>
@@ -123,7 +131,7 @@ function Message({ r, i }: { r: TimeRequest; i: Interview }) {
       {reading && (
         <p>
           Claude read this as: {reading.problem ? `not usable. ${reading.problem}` : reading.limits ? describe(reading.limits) : KINDS[reading.kind]}.{" "}
-          {!reading.problem && <span className={s.sub}>Based on: “{reading.quote}”</span>} {r.is_mock && <MockLabel />}
+          {!reading.problem && <span className={s.sub}>Based on: “{reading.quote}”{reading.confidence && `, ${reading.confidence} confidence`}</span>} {r.is_mock && <MockLabel />}
         </p>
       )}
       <p className={s.sub}>{r.done ? r.outcome : "Being answered"}</p>

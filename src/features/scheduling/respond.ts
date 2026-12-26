@@ -50,13 +50,17 @@ async function confirmSlot(
 
     await releaseSlots(t, i.id, ["held", "awaiting_interviewer"], slotId);
     await t.query("update interview_slots set status = 'confirmed' where id = $1", [slotId]);
+    // A booked time settles notices about times. It does not settle a question, a withdrawal or
+    // an adjustment, and a message that nobody has read yet could be any of those.
+    const open = i.requests.some((r) => r.needs_person);
     await t.query(
-      `update interviews set status = 'confirmed', candidate_rsvp = 'needs_action', attention = null, attention_at = null,
+      `update interviews set status = 'confirmed', candidate_rsvp = 'needs_action',
+         attention = case when $3 then attention end, attention_at = case when $3 then attention_at end,
          candidate_timezone = coalesce($2, candidate_timezone) where id = $1`,
-      [i.id, timezone && isTimezone(timezone) ? timezone : null],
+      [i.id, timezone && isTimezone(timezone) ? timezone : null, open],
     );
-    // A time is agreed, so an earlier message about times needs no answer.
-    if (i.requests.some((r) => !r.done)) await saveRequests(t, i.id, i.requests.map((r) => ({ ...r, done: true })));
+    if (i.requests.some((r) => !r.done))
+      await saveRequests(t, i.id, i.requests.map((r) => (r.done ? r : { ...r, before_booking: true })));
     // Later rounds are already in this status, and nothing changes.
     await transition(t, {
       applicationId: i.application_id, to: "in_interview",
@@ -78,12 +82,15 @@ export async function askForTime(db: Db, token: string, text: string, timezone: 
   });
 }
 
-export async function declineTimes(db: Db, token: string, reason: string): Promise<string> {
+/** `seen` = the times on the page they answered from. An old tab must not decline newer times. */
+export async function declineTimes(db: Db, token: string, reason: string, seen: string[]): Promise<string> {
   return addMessage(db, "interviewer_token", token, clean(reason), async (t, i) => {
-    const [asked] = await t.query(
-      "select 1 from interview_slots where interview_id = $1 and status = 'awaiting_interviewer' limit 1", [i.id],
+    const asked = await t.query<{ id: string }>(
+      "select id from interview_slots where interview_id = $1 and status = 'awaiting_interviewer'", [i.id],
     );
-    if (i.status !== "awaiting_interviewer" || !asked) throw new ScheduleError("There is nothing waiting for your answer.");
+    if (i.status !== "awaiting_interviewer" || !asked.length) throw new ScheduleError("There is nothing waiting for your answer.");
+    if (!asked.every(({ id }) => seen.includes(id)))
+      throw new ScheduleError("These times have changed since you opened the page. Please look at the new ones.");
     await releaseSlots(t, i.id, ["awaiting_interviewer"]);
   });
 }

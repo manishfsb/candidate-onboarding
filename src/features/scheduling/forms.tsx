@@ -37,14 +37,17 @@ export function PickForm({ options, action, label, fallbackZone }: {
   );
 }
 
-export function MessageForm({ action, label, title, hint, placeholder, required, fallbackZone, maxLength }: {
+export function MessageForm({ action, label, title, hint, placeholder, required, fallbackZone, maxLength, seen }: {
   action: Action; label: string; title: string; hint: string; placeholder: string;
   required: boolean; fallbackZone: string; maxLength: number;
+  /** The times this answer is about. */
+  seen?: string[];
 }) {
   const [state, submit, pending] = useActionState(action, {});
   const zone = useZone(fallbackZone);
   return (
     <form action={submit} className={s.message}>
+      {seen && <input type="hidden" name="seen" value={seen.join(",")} />}
       <input type="hidden" name="timezone" value={zone} />
       <label htmlFor="message">{title}</label>
       <p id="message-hint">{hint}</p>

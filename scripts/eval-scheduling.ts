@@ -19,7 +19,7 @@ interface Case {
   text: string;
   from?: "interviewer";
   declined?: string[];
-  /** "person" = anything that code hands to a recruiter. */
+  /** "person" = Claude found no usable time and did not mistake it for another kind of message. */
   expect: Kind[] | "person";
   timezone?: string;
   yes?: string[];
@@ -59,7 +59,7 @@ async function run(c: Case): Promise<string[]> {
   const { reading } = await readMessage({ text: c.text, from: c.from ?? "candidate", timezone: NY, now: NOW, declined: c.declined?.map((iso) => new Date(iso)) });
   const problems: string[] = [];
   const got = reading.problem ? `person (${reading.problem})` : reading.kind;
-  const toPerson = Boolean(reading.problem) || reading.kind !== "times";
+  const toPerson = Boolean(reading.problem) || reading.kind === "unclear";
   if (c.expect === "person" ? !toPerson : !(c.expect.includes(reading.kind) && (!reading.problem || c.expect.includes("unclear"))))
     problems.push(`expected ${c.expect === "person" ? "a person" : c.expect.join(" or ")}, got ${got}`);
   const { limits } = reading;

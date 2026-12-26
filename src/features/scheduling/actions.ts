@@ -4,12 +4,11 @@ import { refresh, revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { getDb, type Db } from "@/lib/db";
-import { closeInterview, resetOptions } from "./cancel";
+import { closeInterview, resetOptions, resolveNotice } from "./cancel";
 import { checkInterview } from "./jobs";
 import { beginScheduling } from "./offer";
 import { approveTime, askForTime, declineTimes, pickTime, ScheduleError } from "./respond";
 import { settle } from "./settle";
-import { needPerson } from "./store";
 
 export interface FormState {
   error?: string;
@@ -51,7 +50,7 @@ export async function approve(token: string, _state: FormState, form: FormData):
 }
 
 export async function decline(token: string, _state: FormState, form: FormData): Promise<FormState> {
-  return respond(form, (db) => declineTimes(db, String(token), field(form, "message")));
+  return respond(form, (db) => declineTimes(db, String(token), field(form, "message"), field(form, "seen").split(",")));
 }
 
 // For recruiters, from the candidate profile.
@@ -77,13 +76,13 @@ export async function checkNow(interviewId: string) {
 
 export async function sendNewTimes(interviewId: string) {
   await requireAdmin();
-  if (await resetOptions(await getDb(), checkId(interviewId))) await settle(interviewId);
+  if (await resetOptions(await getDb(), checkId(interviewId), true)) await settle(interviewId);
   showChanges();
 }
 
 export async function markHandled(interviewId: string) {
   await requireAdmin();
-  await needPerson(await getDb(), checkId(interviewId), null);
+  await resolveNotice(await getDb(), checkId(interviewId));
   showChanges();
 }
 

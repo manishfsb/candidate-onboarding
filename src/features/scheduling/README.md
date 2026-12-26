@@ -16,7 +16,7 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
 - **Postgres decides.** The `no_overlapping_slots` rule refuses any two active times that overlap for one interviewer, even when two requests arrive in the same instant. The app then tries the next free time.
 - **Times stay held until the final choice.** All offered times are held in the database and shown as tentative events in Google Calendar, so people who book the interviewer directly see them as busy.
 - **Interviewers who share one calendar** also wait for each other and check each other's times.
-- **Google is updated after the database.** If Google fails, the booking is kept and the step is retried. The same time always gets the same Google event id, so a retry cannot create a second event.
+- **Google is updated after the database.** If Google fails, the booking is kept and the step is retried. The same time always gets the same Google event id, so a retry cannot create a second event. The id is saved as `pending:...` before the call, so an event whose answer was lost can still be removed. Use `isPlaced()` in `events.ts` to check that Google confirmed it.
 
 ## What automates each step
 
@@ -35,7 +35,7 @@ If Claude fails, the message goes to a recruiter and the first times stay availa
 ## Running it
 
 - `POST /api/cron/scheduling` runs the timed job. Call it every few minutes with `Authorization: Bearer <CRON_SECRET>`. "Check now" on a candidate's profile does the same for one interview.
-- `npm run eval:scheduling` checks how Claude reads 15 invented messages, twice each. On 2026-12-25 with Claude Haiku 5.5, the first run passed 27 of 28; the miss was a clear message that went to a person. One message was added after the live test and the prompt was given the declined times. That run passed 30 of 30. It is a small set, written by the builder, so it does not show how often real messages are misread.
+- `npm run eval:scheduling` checks how Claude reads 15 invented messages, twice each. On 2026-12-25 with Claude Haiku 5.5, the first run passed 27 of 28; the miss was a clear message that went to a person. One message was added after the live test and the prompt was given the declined times. That run passed 30 of 30, and so did a third run with a stricter check for messages that must go to a person. It is a small set, written by the builder, so it does not show how often real messages are misread.
 - `DEMO_INBOX` sends mail for made-up addresses to one real inbox.
 - Working hours, holidays and search limits are in `availability.ts`. Delays are in `src/lib/config.ts`.
 
@@ -45,3 +45,4 @@ If Claude fails, the message goes to a recruiter and the first times stay availa
 - Holidays are US federal holidays for every interviewer.
 - A meeting added to the interviewer's calendar on top of a held time is not noticed when the candidate picks it.
 - After booking, a change request goes to the recruiter.
+- Two interviewers on one calendar are recognised by an empty setting, `GOOGLE_CALENDAR_ID` or the same address. The word `primary` and the address of that same account are not recognised as one calendar, so leave the interviewer's `calendar_id` empty for the default one.

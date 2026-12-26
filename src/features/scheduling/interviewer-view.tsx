@@ -44,7 +44,7 @@ export function InterviewerView({ interview: i, slots }: { interview: Interview;
       <div className={s.divided}>
         <MessageForm action={decline.bind(null, i.interviewer_token)} label="Decline these times" title="None of these work?"
           hint="We will look for the next best time. Any limits you add here are used in the search."
-          placeholder="For example: I'm at an offsite on Thursday. Mornings are better." required={false}
+          placeholder="For example: I'm at an offsite on Thursday. Mornings are better." required={false} seen={asked.map((slot) => slot.id)}
           fallbackZone={zone} maxLength={MAX_MESSAGE} />
       </div>
     </div>

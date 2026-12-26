@@ -29,6 +29,7 @@ export interface Reading {
   /** True when the message itself named the time zone. */
   statedTimezone: boolean;
   quote: string;
+  confidence: Answer["confidence"];
   /** Why code did not accept Claude's answer. A person then handles the message. */
   problem: string | null;
 }
@@ -98,7 +99,7 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 export function check(answer: Answer, source: { text: string; timezone: string; now: Date }): Reading {
   const timezone = answer.timezone ?? source.timezone;
   const quote = answer.quote.trim();
-  const reading: Reading = { kind: answer.kind, limits: null, statedTimezone: answer.timezone !== null, quote, problem: null };
+  const reading: Reading = { kind: answer.kind, limits: null, statedTimezone: answer.timezone !== null, quote, confidence: answer.confidence, problem: null };
   const reject = (problem: string): Reading => ({ ...reading, problem });
 
   if (!quote || !plain(source.text).includes(plain(quote))) return reject("The quote is not in the message");

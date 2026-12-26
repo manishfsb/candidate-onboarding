@@ -14,6 +14,13 @@ export async function findTimes(i: Interview, dayCount: number, limits: Limits[]
   return freeTimes({ days, timezone, busy, limits, step });
 }
 
+/** The calendar Google will use. An empty setting means the default one, so the two must match. */
+const CALENDAR = "lower(coalesce(nullif(v.calendar_id, ''), $1))";
+const calendarOf = (i: Interview) => {
+  const standard = (process.env.GOOGLE_CALENDAR_ID || "primary").toLowerCase();
+  return [standard, (i.calendar_id || standard).toLowerCase()];
+};
+
 /**
  * Reserves up to `count` of these times. Postgres refuses a time that overlaps another active
  * booking for the interviewer; the next best time is then tried.
@@ -27,13 +34,13 @@ export async function holdTimes(
 ): Promise<TimeRange[]> {
   // Interviewers who share one calendar wait for each other here.
   await t.query(
-    `select 1 from interviewers where calendar_id is not distinct from $1 order by id for no key update`,
-    [i.calendar_id],
+    `select 1 from interviewers v where ${CALENDAR} = $2 order by v.id for no key update`,
+    calendarOf(i),
   );
   const taken = await t.query<{ starts_at: Date; ends_at: Date }>(
     `select s.starts_at, s.ends_at from interview_slots s join interviewers v on v.id = s.interviewer_id
-     where v.calendar_id is not distinct from $1 and s.status <> 'released' and s.ends_at > now()`,
-    [i.calendar_id],
+     where ${CALENDAR} = $2 and s.status <> 'released' and s.ends_at > now()`,
+    calendarOf(i),
   );
   let free = times.filter((time) => !taken.some((s) => overlaps(time, { start: s.starts_at, end: s.ends_at })));
   const held: TimeRange[] = [];

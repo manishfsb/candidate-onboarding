@@ -4,6 +4,7 @@ import { chooseTime, requestTime } from "./actions";
 import { MessageForm, PickForm } from "./forms";
 import { When } from "./local-times";
 import { MAX_MESSAGE } from "./reading";
+import { isPlaced } from "./events";
 import { PERSON_WILL_ANSWER } from "./requests";
 import type { Interview, Slot } from "./store";
 import s from "./scheduling.module.css";
@@ -28,7 +29,7 @@ export function CandidateView({ interview: i, slots }: { interview: Interview; s
   if (i.status === "confirmed" && booked)
     return (
       <div className={s.page}>
-        {(!i.calendar_event_id || working) && !i.attention && <AutoRefresh />}
+        {(!isPlaced(i.calendar_event_id) || working) && !i.attention && <AutoRefresh />}
         <h1>Your interview is booked</h1>
         <p className={s.intro}>{intro}</p>
         <div className={s.booked}>
@@ -37,13 +38,13 @@ export function CandidateView({ interview: i, slots }: { interview: Interview; s
           <p>
             {i.candidate_rsvp === "accepted"
               ? "You accepted the calendar invite."
-              : i.calendar_event_id
+              : isPlaced(i.calendar_event_id)
                 ? "We emailed you a calendar invite. Please answer Yes so we know you are coming."
                 : "Your calendar invite is on its way."}
           </p>
         </div>
         <div className={s.divided}>
-          {last?.outcome === PERSON_WILL_ANSWER ? (
+          {last?.outcome === PERSON_WILL_ANSWER && last.needs_person ? (
             <p role="status">{last.outcome}</p>
           ) : working ? (
             <p role="status">We are reading your message.</p>
@@ -57,7 +58,7 @@ export function CandidateView({ interview: i, slots }: { interview: Interview; s
       </div>
     );
 
-  const held = slots.filter((slot) => slot.status === "held" && slot.starts_at > new Date() && i.offered_at);
+  const held = slots.filter((slot) => slot.status === "held" && slot.starts_at > new Date());
   const waiting = i.status === "awaiting_interviewer" && !working;
   return (
     <div className={s.page}>
@@ -82,7 +83,7 @@ export function CandidateView({ interview: i, slots }: { interview: Interview; s
           !waiting && !working && <p>We are finding times for you. We will email you when they are ready.</p>
         )}
       </div>
-      {!working && !waiting && i.offered_at && (
+      {!working && !waiting && (i.offered_at || held.length > 0) && (
         <div className={s.divided}>
           <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Ask for another time" title="None of these work?"
             hint="Tell us which days and hours suit you, and your city if you are travelling."

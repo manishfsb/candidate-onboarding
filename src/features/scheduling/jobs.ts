@@ -1,11 +1,12 @@
 import { calendar } from "@/lib/adapters/calendar";
-import { sendEmail } from "@/lib/adapters/messages";
 import { config } from "@/lib/config";
 import { getDb, type Db } from "@/lib/db";
 import { closeInterview, resetOptions } from "./cancel";
+import { deliver } from "./deliver";
 import { nudgeEmail } from "./emails";
+import { isPlaced } from "./events";
 import { settle } from "./settle";
-import { ACTIVE, findInterview, lockInterview, needPerson, slotsOf } from "./store";
+import { ACTIVE, findInterview, flagQuestion, lockInterview, needPerson, saveRequests, slotsOf } from "./store";
 
 const HOUR = 3_600_000;
 const olderThan = (at: Date | string | null, hours: number) => at !== null && Date.now() - new Date(at).getTime() >= hours * HOUR;
@@ -56,8 +57,19 @@ async function dropPastOptions(db: Db, id: string) {
        where interview_id = $1 and status in ('held', 'awaiting_interviewer') and starts_at <= now()`,
       [id],
     );
-    const left = (await slotsOf(t, id)).filter((s) => ["held", "awaiting_interviewer"].includes(s.status));
-    if (left.length || i.requests.some((r) => !r.done)) return false;
+    const slots = await slotsOf(t, id);
+    if (i.requests.some((r) => !r.done)) return false;
+    // The interviewer never answered. Give the candidate their page back and say why.
+    const missed = i.status === "awaiting_interviewer" && !slots.some((s) => s.status === "awaiting_interviewer");
+    if (missed) {
+      const last = i.requests.findLast((r) => r.from === "candidate");
+      await saveRequests(t, id, i.requests.map((r) =>
+        r.id === last?.id ? { ...r, outcome: `${i.interviewer_name} did not answer in time. Choose one of the times on this page, or ask for another one.` } : r));
+      await t.query("update interviews set status = 'awaiting_candidate' where id = $1", [id]);
+      await needPerson(t, id, `${i.interviewer_name} did not answer before the times ${i.candidate_name} asked for had passed. Suggested: agree a time with both.`);
+      return false;
+    }
+    if (slots.some((s) => ["held", "awaiting_interviewer"].includes(s.status))) return false;
     if (!i.flagged_at && !i.attention) return true;
     await needPerson(t, id, i.attention ?? `Every time offered to ${i.candidate_name} has passed. Suggested: send new times.`);
     return false;
@@ -72,9 +84,9 @@ async function remind(db: Db, id: string) {
   const { nudgeAfterHours, flagAfterNudgeHours } = config.scheduling;
 
   if (i.status === "awaiting_interviewer") {
-    const asked = i.requests.findLast((r) => r.proposed.length)?.at ?? null;
-    if (!i.attention && olderThan(asked, nudgeAfterHours))
-      await needPerson(db, id, `${i.interviewer_name} has not answered the time request for ${nudgeAfterHours} hours. Suggested: ask them directly.`);
+    const question = i.requests.findLast((r) => r.proposed.length);
+    if (question && olderThan(question.at, nudgeAfterHours))
+      await flagQuestion(db, id, question.id, `${i.interviewer_name} has not answered the time request for ${nudgeAfterHours} hours. Suggested: ask them directly.`);
     return;
   }
   // Someone who has written to us does not need a reminder: a recruiter is already looking at it.
@@ -84,11 +96,12 @@ async function remind(db: Db, id: string) {
     if (!olderThan(i.offered_at, nudgeAfterHours)) return;
     const held = (await slotsOf(db, id)).filter((s) => s.status === "held" && s.starts_at > new Date());
     if (!held.length) return;
-    await sendEmail({
+    const result = await deliver(db, {
       ...nudgeEmail(i, held.map((s) => s.starts_at)),
       to: i.candidate_email, dedupeKey: `nudge:${id}:${i.offered_at!.toISOString()}`, applicationId: i.application_id,
     });
-    await db.query("update interviews set nudge_sent_at = now() where id = $1 and nudge_sent_at is null", [id]);
+    // One that got stuck counts as sent. The recruiter is told anyway if there is no answer.
+    if (result !== "sending") await db.query("update interviews set nudge_sent_at = now() where id = $1 and nudge_sent_at is null", [id]);
   } else if (!i.flagged_at && olderThan(i.nudge_sent_at, flagAfterNudgeHours)) {
     await db.tx(async (t) => {
       const now = await lockInterview(t, id);
@@ -104,7 +117,7 @@ const DECLINED = "declined the calendar invite";
 /** Reads the candidate's Yes, No or Maybe from Google Calendar. */
 async function checkInvite(db: Db, id: string) {
   const i = await findInterview(db, "id", id);
-  if (!i || i.status !== "confirmed" || !i.calendar_event_id) return;
+  if (!i || i.status !== "confirmed" || !isPlaced(i.calendar_event_id)) return;
   const slot = (await slotsOf(db, id)).find((s) => s.status === "confirmed");
   if (!slot || slot.ends_at < new Date()) return;
   const answer = await calendar().rsvp(i.calendar_id, i.calendar_event_id, i.candidate_email);

@@ -1,10 +1,12 @@
 import { calendar } from "@/lib/adapters/calendar";
-import { sendEmail } from "@/lib/adapters/messages";
+import { config } from "@/lib/config";
 import { getDb, type Db } from "@/lib/db";
+import { deliver } from "./deliver";
 import { approvalEmail, offerEmail } from "./emails";
+import { googleId, isPlaced, pendingId } from "./events";
 import { holdOptions } from "./holds";
 import { answerRequests } from "./requests";
-import { findInterview, slotsOf, type Interview } from "./store";
+import { findInterview, flagQuestion, lockInterview, needPerson, releaseSlots, slotsOf, type Interview } from "./store";
 
 const RETRYING = "The app could not finish a step and will try again";
 
@@ -16,6 +18,7 @@ const RETRYING = "The app could not finish a step and will try again";
 export async function settle(interviewId: string): Promise<boolean> {
   const db = await getDb();
   try {
+    await dropUnsentPastTimes(db, interviewId);
     // First, or times that were just freed would still look busy to the search.
     const before = await findInterview(db, "id", interviewId);
     if (before && before.status !== "confirmed") await removeHolds(db, before);
@@ -36,6 +39,26 @@ export async function settle(interviewId: string): Promise<boolean> {
   }
 }
 
+/** Google can be down for days. Times that passed before the first email are replaced, never sent. */
+async function dropUnsentPastTimes(db: Db, id: string) {
+  await db.tx(async (t) => {
+    const i = await lockInterview(t, id);
+    if (i.status !== "awaiting_candidate" || i.offered_at) return;
+    const held = (await slotsOf(t, id)).filter((s) => s.status === "held");
+    const upcoming = held.filter((s) => s.starts_at > new Date());
+    if (upcoming.length === held.length) return;
+    // Too few left to be a choice: free them all, and `advance` holds a full set.
+    if (upcoming.length < config.scheduling.minOptions) await releaseSlots(t, id, ["held"]);
+    else
+      await t.query(
+        "update interview_slots set status = 'released' where interview_id = $1 and status = 'held' and starts_at <= now()", [id],
+      );
+  });
+}
+
+const unsure = (name: string) =>
+  `An email to ${name} may not have arrived, because the app stopped while sending it. Suggested: check the outbox and contact them, or send new times.`;
+
 async function advance(db: Db, id: string): Promise<void> {
   let i = await findInterview(db, "id", id);
   if (!i) return;
@@ -48,23 +71,30 @@ async function advance(db: Db, id: string): Promise<void> {
   if (i.status === "awaiting_candidate" && !i.offered_at) {
     const held = slots.filter((s) => s.status === "held");
     if (held.length) {
-      await sendEmail({
+      const result = await deliver(db, {
         ...offerEmail(i, held.map((s) => s.starts_at)),
         to: i.candidate_email, dedupeKey: `offer:${held[0].id}`, applicationId: i.application_id,
       });
-      await db.query("update interviews set offered_at = now(), attention = null, attention_at = null where id = $1", [id]);
+      // A stuck one goes to a recruiter once, and the reminder still follows after that.
+      if (result !== "sending")
+        await db.query("update interviews set offered_at = now(), attention = null, attention_at = null where id = $1 and offered_at is null", [id]);
+      if (result === "stuck") await needPerson(db, id, unsure(i.candidate_name));
     }
   }
   if (i.status === "awaiting_interviewer") {
     const asked = slots.filter((s) => s.status === "awaiting_interviewer");
     const quote = i.requests.findLast((r) => r.from === "candidate")?.text ?? null;
-    if (asked.length)
-      await sendEmail({
+    // One email per question, however many of its times are left.
+    const question = i.requests.findLast((r) => r.proposed.length);
+    if (asked.length && question) {
+      const result = await deliver(db, {
         ...approvalEmail(i, asked.map((s) => s.starts_at), quote),
-        to: i.interviewer_email, dedupeKey: `approve:${asked[0].id}`, applicationId: i.application_id,
+        to: i.interviewer_email, dedupeKey: `approve:${question.id}`, applicationId: i.application_id,
       });
+      if (result === "stuck") await flagQuestion(db, id, question.id, unsure(i.interviewer_name));
+    }
   }
-  if (i.status === "confirmed" && !i.calendar_event_id) await sendInvite(db, i);
+  if (i.status === "confirmed" && !isPlaced(i.calendar_event_id)) await sendInvite(db, i);
   if (i.status === "cancelled" && i.calendar_event_id) await removeEvent(db, i);
   // Last, so a time is never free on the calendar before the invite is on it.
   await removeHolds(db, i);
@@ -72,9 +102,11 @@ async function advance(db: Db, id: string): Promise<void> {
 
 async function addHolds(db: Db, i: Interview) {
   for (const slot of await slotsOf(db, i.id)) {
-    if (!["held", "awaiting_interviewer"].includes(slot.status) || slot.hold_event_id) continue;
+    if (!["held", "awaiting_interviewer"].includes(slot.status) || isPlaced(slot.hold_event_id)) continue;
+    const key = `hold:${slot.id}`;
+    if (!(await claimHold(db, slot.id, pendingId(key)))) continue;
     const eventId = await calendar().createHold(i.calendar_id, {
-      key: `hold:${slot.id}`,
+      key,
       title: `Hold: interview with ${i.candidate_name} (${i.job_title})`,
       start: slot.starts_at,
       end: slot.ends_at,
@@ -84,10 +116,19 @@ async function addHolds(db: Db, i: Interview) {
   }
 }
 
+/** False when the slot was released a moment ago, so no event is made for it. */
+async function claimHold(db: Db, slotId: string, id: string) {
+  const claimed = await db.query(
+    "update interview_slots set hold_event_id = $2 where id = $1 and status in ('held', 'awaiting_interviewer') and (hold_event_id is null or hold_event_id = $2) returning id",
+    [slotId, id],
+  );
+  return claimed.length > 0;
+}
+
 async function removeHolds(db: Db, i: Interview) {
   for (const slot of await slotsOf(db, i.id)) {
     if (!slot.hold_event_id || !["released", "confirmed"].includes(slot.status)) continue;
-    await calendar().deleteEvent(i.calendar_id, slot.hold_event_id);
+    await calendar().deleteEvent(i.calendar_id, googleId(slot.hold_event_id));
     await db.query("update interview_slots set hold_event_id = null where id = $1", [slot.id]);
   }
 }
@@ -95,8 +136,13 @@ async function removeHolds(db: Db, i: Interview) {
 async function sendInvite(db: Db, i: Interview) {
   const slot = (await slotsOf(db, i.id)).find((s) => s.status === "confirmed");
   if (!slot) return;
+  const key = `interview:${slot.id}`;
+  const [claimed] = await db.query(
+    "update interviews set calendar_event_id = $2 where id = $1 and status = 'confirmed' and (calendar_event_id is null or calendar_event_id = $2) returning id", [i.id, pendingId(key)],
+  );
+  if (!claimed) return;
   const { eventId, meetLink } = await calendar().createInterview(i.calendar_id, {
-    key: `interview:${slot.id}`,
+    key,
     title: `Niural interview: ${i.candidate_name}, ${i.job_title}`,
     description:
       `Video interview for the ${i.job_title} role with ${i.interviewer_name}.\n\n` +
@@ -116,6 +162,6 @@ async function sendInvite(db: Db, i: Interview) {
 
 async function removeEvent(db: Db, i: Interview) {
   const upcoming = (await slotsOf(db, i.id)).some((s) => s.ends_at > new Date());
-  await calendar().deleteEvent(i.calendar_id, i.calendar_event_id!, upcoming);
+  await calendar().deleteEvent(i.calendar_id, googleId(i.calendar_event_id!), upcoming);
   await db.query("update interviews set calendar_event_id = null, meet_link = null where id = $1", [i.id]);
 }

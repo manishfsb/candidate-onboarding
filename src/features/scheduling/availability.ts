@@ -158,8 +158,21 @@ function touches(time: TimeRange, w: Window, timezone: string): boolean {
   return from === to ? start.minutes <= from && end > from : start.minutes < to && end > from;
 }
 
-/** Picks times on different days and at different hours, so the options are a real choice. */
+/**
+ * Picks times on different days and at different hours, so the options are a real choice. A good
+ * hour can block two others. If that leaves too few, it picks from the fullest possible set.
+ */
 export function spread(free: TimeRange[], count: number, timezone: string): TimeRange[] {
+  const picks = pickVaried(free, count, timezone);
+  if (picks.length === count) return picks;
+  // Taking whatever ends first always gives the most times that do not overlap.
+  const most: TimeRange[] = [];
+  for (const time of [...free].sort((a, b) => a.end.getTime() - b.end.getTime()))
+    if (!most.length || time.start >= most[most.length - 1].end) most.push(time);
+  return most.length > picks.length ? pickVaried(most, count, timezone) : picks;
+}
+
+function pickVaried(free: TimeRange[], count: number, timezone: string): TimeRange[] {
   const aims = [10 * 60, 14 * 60, 11 * 60 + 30, 15 * 60 + 30];
   const byDay = new Map<string, TimeRange[]>();
   for (const time of free) {

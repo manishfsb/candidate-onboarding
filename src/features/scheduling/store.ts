@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Db } from "@/lib/db";
 import type { Status } from "@/lib/status";
 import type { Reading } from "./reading";
@@ -10,7 +11,8 @@ export const ACTIVE: InterviewStatus[] = ["awaiting_candidate", "awaiting_interv
 /** One message about times, what Claude understood, and what the app did with it. */
 export interface TimeRequest {
   id: string;
-  from: "candidate" | "interviewer";
+  /** A recruiter entry records what they did and why. It is never read by Claude. */
+  from: "candidate" | "interviewer" | "recruiter";
   text: string;
   at: string;
   done: boolean;
@@ -19,6 +21,12 @@ export interface TimeRequest {
   is_mock: boolean;
   /** Shown to the candidate and the recruiter. */
   outcome: string | null;
+  /** A recruiter still has to answer this. Booking a time does not settle it. */
+  needs_person?: boolean;
+  /** Sent before a time was booked, so a wish for another time no longer matters. */
+  before_booking?: boolean;
+  /** A recruiter was told that the interviewer has not answered this. */
+  flagged?: boolean;
   /** Start times the interviewer was asked about. Never suggested again for this request. */
   proposed: string[];
 }
@@ -104,6 +112,26 @@ export async function lockInterview(t: Db, interviewId: string): Promise<Intervi
 
 export async function saveRequests(t: Db, interviewId: string, requests: TimeRequest[]) {
   await t.query("update interviews set requests = $2 where id = $1", [interviewId, JSON.stringify(requests)]);
+}
+
+/** Tells a recruiter once that a question to the interviewer needs help. It stays away once handled. */
+export async function flagQuestion(db: Db, interviewId: string, requestId: string, attention: string) {
+  await db.tx(async (t) => {
+    const i = await lockInterview(t, interviewId);
+    if (i.status !== "awaiting_interviewer" || i.attention || i.requests.find((r) => r.id === requestId)?.flagged) return;
+    await saveRequests(t, i.id, i.requests.map((r) => (r.id === requestId ? { ...r, flagged: true } : r)));
+    await needPerson(t, i.id, attention);
+  });
+}
+
+/** Keeps recruiter actions and reasons next to the messages they belong to. */
+export async function recordAction(t: Db, i: Interview, text: string, outcome: string) {
+  // Whatever was waiting for a recruiter has now been dealt with.
+  const settled = i.requests.map((r) => ({ ...r, needs_person: false }));
+  await saveRequests(t, i.id, [...settled, {
+    id: randomUUID(), from: "recruiter", text, at: new Date().toISOString(),
+    done: true, reading: null, model: null, is_mock: false, outcome, proposed: [],
+  }]);
 }
 
 export async function needPerson(db: Db, interviewId: string, attention: string | null) {

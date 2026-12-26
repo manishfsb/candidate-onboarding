@@ -1,8 +1,8 @@
 import type { TimeRange } from "@/lib/adapters/calendar";
-import { sendEmail } from "@/lib/adapters/messages";
 import { config } from "@/lib/config";
 import type { Db } from "@/lib/db";
 import { allowed, formatTime, HOURS, overlaps, type Limits } from "./availability";
+import { deliver } from "./deliver";
 import { fitsEmail } from "./emails";
 import { findTimes, holdTimes } from "./holds";
 import { readMessage, type Kind, type Reading } from "./reading";
@@ -21,6 +21,8 @@ const FOR_A_PERSON: Record<Exclude<Kind, "times">, string> = {
   accommodation: "needs an adjustment for the interview. Suggested: ask what they need before confirming a time",
   unclear: "sent a message the app could not turn into times. Suggested: reply and ask for days and hours",
 };
+const AFTER_BOOKING = "wrote after the interview was booked. Suggested: reply, and cancel the interview if they need another time";
+const UNSURE_LIMIT = "declined with a reason the app was not sure about. Suggested: ask which times suit them";
 export const PERSON_WILL_ANSWER = "Thanks. A recruiter will read your message and get back to you.";
 
 type Changes = Partial<Omit<TimeRequest, "id">>;
@@ -41,9 +43,10 @@ async function answer(db: Db, i: Interview, request: TimeRequest): Promise<void>
     finish(db, i.id, request.id, {
       attention: `${who} ${reason}.`,
       changes: { outcome: request.from === "candidate" ? PERSON_WILL_ANSWER : "Passed to the recruiter.", ...changes },
+      open: request.from === "candidate",
     });
-
-  if (i.status === "confirmed") return toPerson("wrote after the interview was booked. Suggested: reply, and cancel the interview if they need another time");
+  const booked = i.status === "confirmed";
+  if (booked && !request.before_booking) return toPerson(AFTER_BOOKING);
 
   let reading: Reading | null = request.reading;
   let found: Changes = {};
@@ -51,7 +54,7 @@ async function answer(db: Db, i: Interview, request: TimeRequest): Promise<void>
     try {
       const timezone = request.from === "candidate" ? (i.candidate_timezone ?? i.interviewer_timezone) : i.interviewer_timezone;
       const declined = request.from === "interviewer" ? i.requests.findLast((r) => r.proposed.length)?.proposed.map((iso) => new Date(iso)) : [];
-      const result = await readMessage({ text: request.text, from: request.from, timezone, now: new Date(request.at), declined });
+      const result = await readMessage({ text: request.text, from: request.from === "interviewer" ? "interviewer" : "candidate", timezone, now: new Date(request.at), declined });
       reading = result.reading;
       found = { reading, model: result.model, is_mock: result.isMock };
     } catch (error) {
@@ -61,10 +64,14 @@ async function answer(db: Db, i: Interview, request: TimeRequest): Promise<void>
   }
   if (reading) {
     const kind = reading.problem || reading.kind === "unclear" ? "unclear" : reading.kind;
-    // "I'm busy" from an interviewer is still a clear no, so the next best time is tried.
-    const plainNo = kind === "unclear" && request.from === "interviewer";
-    if (kind !== "times" && !plainNo) return toPerson(FOR_A_PERSON[kind], found);
+    // "Busy" from an interviewer is a clear no without limits, so the next best time is tried.
+    // A limit that Claude was unsure about is not: suggesting a bad time again would ignore it.
+    const plainNo = request.from === "interviewer" && reading.kind === "unclear" && !reading.problem && reading.confidence === "high";
+    if (kind !== "times" && !plainNo)
+      return toPerson(request.from === "interviewer" && kind === "unclear" ? UNSURE_LIMIT : FOR_A_PERSON[kind], found);
   }
+  // They asked for another time, then booked one. Nothing is left to answer.
+  if (booked) return finish(db, i.id, request.id, { attention: undefined, changes: found });
 
   const current: TimeRequest = { ...request, ...found };
   const requests = i.requests.map((r) => (r.id === request.id ? current : r));
@@ -95,10 +102,12 @@ async function offerFittingTime(db: Db, i: Interview, request: TimeRequest, limi
   if (!fitting.length) return false;
   const timezone = limits[0]?.timezone ?? i.interviewer_timezone;
   // Sent before the message is marked as answered. The key stops a second copy.
-  await sendEmail({
+  const result = await deliver(db, {
     ...fitsEmail({ ...i, candidate_timezone: timezone }, fitting.map((s) => s.starts_at)),
     to: i.candidate_email, dedupeKey: `fits:${request.id}`, applicationId: i.application_id,
   });
+  // Another process is on it. The answer also appears on the candidate's page.
+  if (result === "sending") throw new Error("An email is still being sent");
   await finish(db, i.id, request.id, {
     attention: null,
     timezone,
@@ -142,13 +151,14 @@ async function finish(
   db: Db,
   interviewId: string,
   requestId: string,
-  result: { attention: string | null; changes: Changes; timezone?: string },
+  /** `attention` undefined = leave the current notice. `open` = a recruiter has to answer the message. */
+  result: { attention: string | null | undefined; changes: Changes; timezone?: string; open?: boolean },
 ) {
   await db.tx(async (t) => {
     const now = await lockInterview(t, interviewId);
     if (now.requests.find((r) => r.id === requestId)?.done) return;
-    await record(t, now, requestId, { ...result.changes, done: true });
-    await needPerson(t, interviewId, result.attention);
+    await record(t, now, requestId, { ...result.changes, done: true, needs_person: Boolean(result.open) });
+    if (result.attention !== undefined) await needPerson(t, interviewId, result.attention);
     if (now.status === "awaiting_interviewer") {
       await releaseSlots(t, interviewId, ["awaiting_interviewer"]);
       await t.query("update interviews set status = 'awaiting_candidate' where id = $1", [interviewId]);

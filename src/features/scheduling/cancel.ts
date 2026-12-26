@@ -1,7 +1,7 @@
 import { getDb, type Db } from "@/lib/db";
 import { transition } from "@/lib/status";
 import { settle } from "./settle";
-import { ACTIVE, lockInterview, releaseSlots } from "./store";
+import { ACTIVE, lockInterview, needPerson, recordAction, releaseSlots } from "./store";
 
 /**
  * Frees everything held for someone who left the interview stage. Does nothing for a person who is
@@ -33,6 +33,7 @@ export async function closeInterview(
     if (options.onlyIfLeft && !["applied", "screened", "rejected"].includes(i.application_status)) return false;
     await releaseSlots(t, i.id, ["held", "awaiting_interviewer", "confirmed"]);
     await t.query("update interviews set status = 'cancelled', attention = null, attention_at = null where id = $1", [i.id]);
+    if (options.note) await recordAction(t, i, options.note, "Cancelled the interview.");
     // A recruiter called off a booked first interview, so the candidate is waiting for one again.
     if (options.note && i.status === "confirmed" && i.round === 1 && i.application_status === "in_interview")
       await transition(t, {
@@ -44,7 +45,7 @@ export async function closeInterview(
 }
 
 /** Frees the old options so that a new set can be sent. */
-export async function resetOptions(db: Db, interviewId: string): Promise<boolean> {
+export async function resetOptions(db: Db, interviewId: string, byRecruiter = false): Promise<boolean> {
   return db.tx(async (t) => {
     const i = await lockInterview(t, interviewId);
     if (!["awaiting_candidate", "awaiting_interviewer"].includes(i.status)) return false;
@@ -54,6 +55,17 @@ export async function resetOptions(db: Db, interviewId: string): Promise<boolean
          attention = null, attention_at = null where id = $1`,
       [i.id],
     );
+    if (byRecruiter) await recordAction(t, i, i.attention ?? "", "Sent new times.");
     return true;
+  });
+}
+
+/** Clears the notice and keeps what it said. */
+export async function resolveNotice(db: Db, interviewId: string): Promise<void> {
+  await db.tx(async (t) => {
+    const i = await lockInterview(t, interviewId);
+    if (!i.attention) return;
+    await recordAction(t, i, i.attention, "Marked as handled.");
+    await needPerson(t, i.id, null);
   });
 }
