@@ -1,0 +1,496 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import * as aiAdapter from "@/lib/adapters/ai";
+import * as notetaker from "@/lib/adapters/notetaker";
+import { POST as cron } from "@/app/api/cron/interviews/route";
+import { POST as webhook } from "@/app/api/webhooks/fireflies/route";
+import { checkAnalysis } from "@/features/interview/analysis";
+import { byWords, keepProven } from "@/features/interview/check";
+import { finishWithoutFeedback, reportNotHeld, settleFeedback, submitFeedback } from "@/features/interview/feedback";
+import { advance, runInterviewJobs } from "@/features/interview/flow";
+import { checkGuide, type Fact } from "@/features/interview/guide";
+import { InterviewerPage } from "@/features/interview/interviewer-page";
+import { saveNotes } from "@/features/interview/notes";
+import { InterviewPanel } from "@/features/interview/panel";
+import { contains, personalTopic, saidByCandidate, turnsOf } from "@/features/interview/quotes";
+import { runStep } from "@/features/interview/steps";
+import { isLate, loadRound, roundsOf, type Round } from "@/features/interview/store";
+import { checkSummary, fairNotes, plainDisagreements } from "@/features/interview/summary";
+import { hmacSha256 } from "@/lib/crypto";
+import { migrate, openLocal, type Db } from "@/lib/db";
+import { transition } from "@/lib/status";
+import { seedDemo } from "./helpers/demo";
+
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), refresh: vi.fn() }));
+vi.mock("next/server", async (original) => ({ ...(await original<object>()), after: (work: () => unknown) => void later.push(work) }));
+vi.mock("@/features/screening/auto-refresh", () => ({ AutoRefresh: () => "[refreshing]" }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("@/lib/adapters/storage", () => ({ saveFile: vi.fn(), prepareStorage: vi.fn(), readStoredFile: vi.fn() }));
+vi.mock("@/lib/adapters/ai", async (original) => ({ ...(await original<object>()), generateObject: vi.fn() }));
+vi.mock("@/lib/adapters/notetaker", async (original) => ({
+  ...(await original<object>()), joinMeeting: vi.fn(), findMeeting: vi.fn(), fetchNotes: vi.fn(),
+}));
+const later = vi.hoisted(() => [] as (() => unknown)[]);
+const generateObject = vi.mocked(aiAdapter.generateObject);
+const [joinMeeting, findMeeting, fetchNotes] = [vi.mocked(notetaker.joinMeeting), vi.mocked(notetaker.findMeeting), vi.mocked(notetaker.fetchNotes)];
+
+const app = (n: number) => `00000000-0000-4000-8000-${String(200 + n).padStart(12, "0")}`;
+const MEET = "https://meet.google.com/abc-defg-hij";
+const GOOD = "Explained the import problem step by step and fixed it with a check on totals.";
+let db: Db;
+
+/** Claude's next answers, by task. Without one, the sample answer is used. */
+let claude: Partial<Record<"guide" | "analysis" | "check" | "summary", unknown>> = {};
+const task = (system: string) =>
+  system.startsWith("You prepare") ? "guide" : system.startsWith("You compare") ? "analysis" : system.startsWith("You check") ? "check" : "summary";
+const calls = (name: string) => generateObject.mock.calls.filter(([input]) => task(input.system) === name);
+
+beforeAll(async () => {
+  for (const key of ["DATABASE_URL", "GOOGLE_REFRESH_TOKEN", "SLACK_BOT_TOKEN", "DEMO_INBOX", "CRON_SECRET", "ANTHROPIC_API_KEY"]) vi.stubEnv(key, "");
+  db = await openLocal();
+  await migrate(db);
+  vi.stubGlobal("__db", Promise.resolve(db));
+});
+
+beforeEach(async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  vi.stubEnv("FIREFLIES_API_KEY", "");
+  vi.stubEnv("FIREFLIES_WEBHOOK_SECRET", "hook-secret");
+  claude = {};
+  later.length = 0;
+  for (const mock of [joinMeeting, findMeeting, fetchNotes, generateObject]) mock.mockReset();
+  joinMeeting.mockResolvedValue({ isMock: false });
+  findMeeting.mockResolvedValue(null);
+  generateObject.mockImplementation(async ({ schema, system, mock }) => {
+    const answer = claude[task(system)];
+    if (answer instanceof Error) throw answer;
+    return { data: schema.parse(answer ?? mock()) as never, model: "test-model", isMock: !answer };
+  });
+  await db.query("truncate interviewers, candidates, webhook_events cascade");
+  await seedDemo(db);
+  // Only candidate 5's booked interview matters, unless a test says otherwise.
+  await db.query("delete from interviews where application_id <> $1", [app(5)]);
+  await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
+});
+
+const current = async () => (await roundsOf(db, app(5))).at(-1)!;
+/** Moves the booked time, in minutes from now. */
+async function startsIn(minutes: number): Promise<Round> {
+  await db.query(
+    `update interview_slots set starts_at = now() + make_interval(mins => $2), ends_at = now() + make_interval(mins => $2 + 45)
+     where interview_id = $1`, [(await current()).i.id, minutes]);
+  return current();
+}
+const mails = (name: string) => db.query<{ recipient: string; body: string }>("select recipient, body from messages where dedupe_key like $1", [`interview-${name}:%`]);
+const page = async () => renderToStaticMarkup(createElement(InterviewerPage, { round: await current() }));
+const panel = async () => renderToStaticMarkup(await InterviewPanel({ applicationId: app(5) }));
+const agoStep = (step: string, hours: number) =>
+  db.query("update interview_steps set done_at = now() - make_interval(hours => $2) where step = $1", [step, hours]);
+const recorded = async () => {
+  vi.stubEnv("FIREFLIES_API_KEY", "key");
+  await db.query("update interviews set meet_link = $1", [MEET]);
+};
+const real = (content = "Rachel Stone: Do you know SQL?\nSam: I write joins most days.", summary = "They talked about SQL.") =>
+  ({ externalId: "ff-1", meetingLink: `${MEET}?authuser=0`, content, summary, isMock: false });
+
+describe("quotes", () => {
+  const turns = turnsOf("[00:12] Rachel Stone: Do you use SQL daily?\nSam Park: I do.\nSam Park: I write “window functions”  most days.\nand joins\n");
+
+  it("joins following lines by one speaker and ignores case, spacing and quotation marks", () => {
+    expect(turns).toHaveLength(2);
+    expect(saidByCandidate(turns, 'I do. i write "window functions" most days', "Rachel Stone")).toBe(true);
+    expect(saidByCandidate(turns, "most days. and joins", "Rachel Stone")).toBe(true); // A line without a name continues the turn.
+    expect(saidByCandidate(turns, "I do and I write joins", "Rachel Stone")).toBe(false);
+    expect(contains("anything", " “” ")).toBe(false);
+  });
+
+  it("does not take the interviewer's words as evidence", () => {
+    expect(saidByCandidate(turns, "use SQL daily", "Rachel Stone")).toBe(false);
+    expect(saidByCandidate(turnsOf("Interviewer: You led ten people?"), "led ten people", "Marcus Lee")).toBe(false);
+  });
+
+  it("finds personal topics without tripping over technical words", () => {
+    for (const text of ["He is young and energetic.", "She has two kids.", "Strong accent.", "Asked about maternity leave", "He seems very old for this"])
+      expect(personalTopic(text), text).not.toBeNull();
+    for (const text of ["Explained foreign keys and why the flag is off.", "The old system was slow.", "Young companies need this.", "Disabled the job, then fixed it.", "Works with medical data."])
+      expect(personalTopic(text), text).toBeNull();
+  });
+});
+
+describe("what Claude returns is checked", () => {
+  it("drops guide questions about nothing on the list and personal ones", () => {
+    const facts: Fact[] = [1, 2, 3, 4].map((n) => ({ id: `R${n}`, topic: "requirement", text: `Need ${n}` }));
+    const q = (about: string, question: string) => ({ about, question, listen_for: "x" });
+    const good = facts.map((f) => q(f.id, `Tell me about ${f.text}`));
+    expect(checkGuide([q("Z9", "Made up?"), q("R1", "Do you have kids?"), ...good, good[0]], facts)).toHaveLength(4);
+    expect(() => checkGuide(good.slice(0, 2), facts)).toThrow(/enough/);
+  });
+
+  it("marks evidence as not proven when the quote is invented, and fills in what is missing", () => {
+    const result = checkAnalysis({
+      summary: "s", open_questions: [], addressed_to_ai: false,
+      requirements: [
+        { id: "R1", evidence: "strong", quote: "I write joins", note: "ok" },
+        { id: "R2", evidence: "strong", quote: "I ran a team of 50", note: "invented" },
+      ],
+    }, ["SQL", "Leading", "Writing"], real().content, "Rachel Stone");
+    expect(result.requirements.map((r) => [r.evidence, Boolean(r.unproven)])).toEqual([["strong", false], ["none", true], ["none", true]]);
+  });
+
+  it("keeps only flags that quote the feedback, and contradictions that quote the transcript", () => {
+    const flag = (kind: "contradicted" | "unsupported" | "vague", quote: string, transcript_quote: string | null = null) => ({ kind, quote, transcript_quote, concern: "c", suggestion: "s" });
+    const data = { summary: "", flags: [flag("contradicted", "no SQL", "I write joins"), flag("contradicted", "never on time", "invented"), flag("vague", "not in the notes")] };
+    const input = { notes: "Has no SQL. Is never on time.", transcript: { content: real().content } };
+    expect(keepProven(data, input).flags.map((f) => f.kind)).toEqual(["contradicted", "unsupported"]);
+    expect(keepProven(data, { ...input, transcript: null }).flags).toEqual([]);
+  });
+
+  it("adds an obvious personal remark that Claude missed", () => {
+    expect(keepProven({ flags: [], summary: "" }, { notes: "Good SQL. She is pregnant.", transcript: null }).flags).toMatchObject([{ kind: "personal", quote: "She is pregnant." }]);
+  });
+
+  it("drops summary points without real sources, and suggests no decision without feedback", () => {
+    const sources = [{ id: "S1", label: "Resume gap", text: "x" }, { id: "S2", label: "Recruiter Screen, transcript", text: "y" }];
+    const data = {
+      headline: "h", open_questions: [], action: "offer" as const, action_reason: "r",
+      disagreements: [{ text: "one-sided", sources: ["S1"] }, { text: "real", sources: ["S1", "S2"] }],
+      for: [{ text: "invented", sources: ["S9"] }, { text: "ok", sources: ["S2"] }], against: [],
+    };
+    expect(checkSummary(data, sources, true)).toMatchObject({ action: "offer", disagreements: [{ text: "real" }], for: [{ text: "ok", sources: ["Recruiter Screen, transcript"] }] });
+    expect(checkSummary(data, sources, false).action).toBe("discuss");
+  });
+});
+
+describe("before and during the interview", () => {
+  it("writes the guide once and emails it a day ahead", async () => {
+    await startsIn(60 * 30);
+    await runInterviewJobs();
+    expect((await current()).guide?.questions.length).toBeGreaterThan(3);
+    expect(await mails("guide")).toHaveLength(0);
+    await startsIn(60 * 20);
+    await Promise.all([runInterviewJobs(), runInterviewJobs()]);
+    expect(calls("guide")).toHaveLength(1);
+    const [mail, ...more] = await mails("guide");
+    expect(more).toHaveLength(0);
+    expect(mail.body).toContain("/interview/feedback/");
+    expect(await page()).toContain("The feedback form opens here when the interview starts");
+  });
+
+  it("tries a failed step again later and stops after three tries", async () => {
+    claude.guide = new Error("down");
+    await startsIn(600);
+    const { i } = await current();
+    for (let n = 0; n < 5; n++) {
+      await runInterviewJobs();
+      await runInterviewJobs();
+      await db.query("update interview_steps set tried_at = now() - interval '11 minutes'");
+    }
+    expect(calls("guide")).toHaveLength(3);
+    expect((await loadRound(db, i.id))!.steps.guide?.error).toBeTruthy();
+    expect(await panel()).toContain("The guide could not be written.");
+  });
+
+  it("sends the notetaker only to a real call that is running", async () => {
+    await startsIn(-5);
+    await runInterviewJobs();
+    expect(joinMeeting).not.toHaveBeenCalled(); // No key.
+    await recorded();
+    await startsIn(5);
+    await runInterviewJobs();
+    expect(joinMeeting).not.toHaveBeenCalled(); // Not started.
+    await startsIn(-1);
+    await Promise.all([runInterviewJobs(), runInterviewJobs()]);
+    expect(joinMeeting).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers the timed job only with the secret", async () => {
+    vi.stubEnv("CRON_SECRET", "s");
+    const call = (secret: string) => cron(new Request("http://x", { method: "POST", headers: { authorization: `Bearer ${secret}` } }));
+    expect((await call("wrong")).status).toBe(401);
+    expect((await call("s")).status).toBe(200);
+    vi.stubEnv("CRON_SECRET", "");
+  });
+});
+
+describe("transcripts from Fireflies", () => {
+  const send = (payload: object, secret = "hook-secret") => {
+    const body = JSON.stringify(payload);
+    return webhook(new Request("http://x", { method: "POST", body, headers: { "x-hub-signature": `sha256=${hmacSha256(secret, body)}` } }));
+  };
+  const event = { event: "meeting.transcribed", timestamp: 1, meeting_id: "ff-1" };
+
+  beforeEach(async () => { await recorded(); await startsIn(-60); });
+
+  it("refuses a wrong signature and ignores other events", async () => {
+    expect((await send(event, "wrong")).status).toBe(401);
+    expect(await (await send({ ...event, event: "meeting.bot_joined" })).json()).toEqual({ result: "ignored" });
+    expect((await send({ hello: 1 })).status).toBe(400);
+    expect(fetchNotes).not.toHaveBeenCalled();
+  });
+
+  it("matches the meeting by its link, saves it once and analyses it afterwards", async () => {
+    fetchNotes.mockResolvedValue(real());
+    expect(await (await send(event)).json()).toEqual({ result: "processed" });
+    expect(await (await send({ ...event, timestamp: 2 })).json()).toEqual({ result: "duplicate" });
+    expect(later).toHaveLength(1);
+    await later[0]();
+    expect((await current()).transcript).toMatchObject({ is_mock: false, summary: "They talked about SQL.", analysis: { model: "test-model" } });
+    // A transcript does not end the interview. That needs the interviewer.
+    expect((await current()).i.status).toBe("confirmed");
+  });
+
+  it("asks Fireflies to try again when the transcript is not ready", async () => {
+    fetchNotes.mockRejectedValueOnce(new Error("not ready")).mockResolvedValue(real());
+    expect((await send(event)).status).toBe(503);
+    expect((await send(event)).status).toBe(200);
+  });
+
+  it("does not attach someone else's meeting", async () => {
+    fetchNotes.mockResolvedValue({ ...real(), meetingLink: "https://meet.google.com/zzz-zzzz-zzz" });
+    expect((await send(event)).status).toBe(200);
+    expect((await current()).transcript).toBeNull();
+  });
+
+  it("finds the transcript itself when the webhook got lost", async () => {
+    await runInterviewJobs();
+    expect((await current()).steps.notes?.error).toContain("no transcript");
+    findMeeting.mockResolvedValue("ff-1");
+    fetchNotes.mockResolvedValue(real());
+    await db.query("update interview_steps set tried_at = now() - interval '11 minutes'");
+    await runInterviewJobs();
+    expect((await current()).transcript?.external_id).toBe("ff-1");
+  });
+
+  it("lets a real transcript replace the sample but never the other way round, and keeps the longer recording", async () => {
+    const { i } = await current();
+    const sample = notetaker.mockNotes("mock:1");
+    await saveNotes(db, i.id, sample, "fireflies");
+    await saveNotes(db, i.id, real(), "fireflies");
+    expect((await current()).transcript?.is_mock).toBe(false);
+    expect(await saveNotes(db, i.id, sample, "fireflies")).toBe(false);
+    expect(await saveNotes(db, i.id, { ...real("Sam: Hi."), externalId: "ff-2" }, "fireflies")).toBe(false);
+    expect(await saveNotes(db, i.id, { ...real(`${real().content}\nSam: And more.`), externalId: "ff-3" }, "fireflies")).toBe(true);
+  });
+
+  it("uses Claude's summary when Fireflies has none, and keeps the analysis when only the summary changes", async () => {
+    const { i } = await current();
+    claude.analysis = { summary: "Written by Claude.", requirements: [], open_questions: [], addressed_to_ai: false };
+    await saveNotes(db, i.id, real(undefined, ""), "fireflies");
+    await advance(i.id);
+    expect((await current()).transcript?.summary).toBe("Written by Claude.");
+    await saveNotes(db, i.id, real(), "fireflies");
+    await advance(i.id);
+    expect((await current()).transcript?.summary).toBe("They talked about SQL.");
+    expect(calls("analysis")).toHaveLength(1);
+  });
+});
+
+describe("feedback", () => {
+  const send = async (notes = GOOD, recommendation = "hire") => {
+    const id = await submitFeedback(db, (await current()).i.interviewer_token, { recommendation, notes });
+    await advance(id);
+  };
+
+  it("is asked for after the interview, reminded once, then passed to a recruiter", async () => {
+    await startsIn(-50);
+    await runInterviewJobs();
+    await runInterviewJobs();
+    expect(await mails("ask")).toHaveLength(1);
+    expect(await mails("remind")).toHaveLength(0);
+    await agoStep("ask", 25);
+    await runInterviewJobs();
+    await runInterviewJobs();
+    expect(await mails("remind")).toHaveLength(1);
+    expect(isLate(await current())).toBe(false);
+    await agoStep("remind", 25);
+    expect(await panel()).toContain("has not sent feedback after a reminder");
+  });
+
+  it("is refused before the start, when incomplete, twice, or with a wrong link", async () => {
+    const { i } = await startsIn(30);
+    const submit = (token = i.interviewer_token, notes = GOOD, recommendation = "hire") => submitFeedback(db, token, { recommendation, notes });
+    await expect(submit()).rejects.toThrow("not started");
+    await startsIn(-30);
+    await expect(submit(i.candidate_token)).rejects.toThrow("not valid");
+    await expect(submit(undefined, "ok")).rejects.toThrow("at least a sentence");
+    await expect(submit(undefined, undefined, "toString")).rejects.toThrow("Choose a recommendation");
+    const results = await Promise.allSettled([submit(), submit()]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect((await current()).i.status).toBe("completed");
+  });
+
+  it("counts at once when nothing is flagged, then the summary is written", async () => {
+    await startsIn(-50);
+    await send();
+    const round = await current();
+    expect(round.feedback?.settled_at).toBeTruthy();
+    expect(round.transcript?.is_mock).toBe(true); // The sample stands in and is labelled.
+    expect(round.decision_summary).toBeTruthy();
+    expect(await panel()).toContain("A sample, not this conversation");
+    // It must not count for or against anyone.
+    expect(round.feedback?.bias_check?.compared).toBe("nothing");
+    expect(calls("check")[0][0].prompt).toContain("No transcript is available");
+    expect(calls("summary")[0][0].prompt).not.toContain(", transcript");
+    expect(calls("summary")).toHaveLength(1);
+  });
+
+  it("shows the transcript analysis to the interviewer only after their own opinion", async () => {
+    await startsIn(-50);
+    await saveNotes(db, (await current()).i.id, real(), "fireflies");
+    await advance((await current()).i.id);
+    expect(await page()).not.toContain("What the transcript shows");
+    expect(await page()).not.toContain("They talked about SQL.");
+    await send();
+    expect(await page()).toContain("What the transcript shows");
+  });
+
+  it("waits for the interviewer to edit or explain a flagged passage", async () => {
+    await startsIn(-50);
+    await send("Good at SQL. He is young and energetic, a nice fit.");
+    const { i, feedback, decision_summary } = await current();
+    expect(feedback).toMatchObject({ settled_at: null, bias_check: { flags: [{ kind: "personal" }] } });
+    expect(decision_summary).toBeNull();
+    expect(await page()).toContain("look at one passage again");
+    const settle = (notes: string, reason = "") => settleFeedback(db, i.interviewer_token, { notes, reason });
+    await expect(settle(feedback!.notes)).rejects.toThrow("write why");
+    await settle("Good at SQL, with clear examples of joins.");
+    await expect(settle("Changed my mind about all of it.")).rejects.toThrow("already saved");
+    await advance(i.id);
+    expect(await current()).toMatchObject({ feedback: { original_notes: "Good at SQL. He is young and energetic, a nice fit.", kept_reason: null } });
+    expect((await current()).decision_summary).toBeTruthy();
+  });
+
+  it("keeps personal wording out of the summary, also when the interviewer keeps it", async () => {
+    await startsIn(-50);
+    await send("Good at SQL. He is young and energetic, a nice fit. Clear answers.");
+    const { i, feedback } = await current();
+    await settleFeedback(db, i.interviewer_token, { notes: feedback!.notes, reason: "I meant motivated" });
+    await advance(i.id);
+    expect(fairNotes(await current())).toBe("Good at SQL. [left out] Clear answers.");
+    expect(calls("summary")[0][0].prompt).not.toMatch(/young/i);
+    expect(await panel()).toContain("I meant motivated");
+  });
+
+  it("compares the feedback with a transcript that arrives later, without asking the interviewer again", async () => {
+    await recorded();
+    await startsIn(-50);
+    await send("Friendly and clear. Has never used SQL.", "no_hire");
+    expect((await current()).decision_summary).toBeNull(); // Waits for the transcript.
+    claude.check = { summary: "", flags: [{ kind: "contradicted", quote: "Has never used SQL", concern: "c", suggestion: "s", transcript_quote: "I write joins most days" }] };
+    await saveNotes(db, (await current()).i.id, real(), "fireflies");
+    await advance((await current()).i.id);
+    await advance((await current()).i.id);
+    expect(await current()).toMatchObject({ feedback: { bias_check: { compared: "transcript", flags: [{ kind: "contradicted" }] } } });
+    expect((await current()).feedback?.settled_at).toBeTruthy();
+    expect(calls("check")).toHaveLength(2);
+    expect(calls("summary")).toHaveLength(1);
+    expect(calls("summary")[0][0].prompt).toContain("but the transcript says");
+    expect(await panel()).toContain("but the transcript says “I write joins most days”");
+    // A corrected transcript is compared again, and what the old one showed is dropped.
+    claude.check = { summary: "", flags: [] };
+    await saveNotes(db, (await current()).i.id, { ...real("Rachel Stone: SQL?\nSam: No, I have never used it."), externalId: "p" }, "pasted");
+    expect(await panel()).not.toContain("but the transcript says");
+    await advance((await current()).i.id);
+    expect((await current()).feedback?.bias_check).toMatchObject({ compared: "transcript", flags: [] });
+    expect(calls("check")).toHaveLength(3);
+  });
+
+  it("hides the old summary while new evidence is being read", async () => {
+    await startsIn(-50);
+    await send();
+    const { i, decision_summary } = await current();
+    expect(decision_summary).toBeTruthy();
+    await saveNotes(db, i.id, real(), "pasted");
+    expect((await current()).decision_summary).toBeNull();
+    await advance(i.id);
+    expect((await current()).decision_summary).toBeTruthy();
+    expect(calls("summary").at(-1)![0].prompt).toContain(", transcript");
+  });
+
+  it("falls back to the word list when Claude is down, and says so", async () => {
+    claude.check = new Error("down");
+    await startsIn(-50);
+    await send("Good at SQL, but she is pregnant.");
+    expect((await current()).feedback?.bias_check).toMatchObject({ words_only: true, flags: [{ kind: "personal" }] });
+    expect(await page()).toContain("Claude was not available");
+  });
+
+  it("still shows plain disagreements when the summary fails", async () => {
+    claude.summary = new Error("down");
+    await db.query("update screenings set score = 90, threshold = 60 where application_id = $1", [app(5)]);
+    await startsIn(-50);
+    await send(GOOD, "no_hire");
+    const html = await panel();
+    expect(html).toContain("above the threshold of 60");
+    expect(html).toContain("The summary could not be written.");
+  });
+});
+
+describe("other ways an interview ends", () => {
+  it("tells the recruiter when it did not take place, and stops asking", async () => {
+    const { i } = await startsIn(-50);
+    await reportNotHeld(db, i.interviewer_token, "Nobody joined");
+    await runInterviewJobs();
+    const round = await current();
+    expect(round.i.status).toBe("confirmed"); // Does not count as a finished round.
+    expect(round.i.attention).toContain("Nobody joined");
+    expect(await mails("ask")).toHaveLength(0);
+    // A mistake can be corrected.
+    await submitFeedback(db, i.interviewer_token, { recommendation: "hire", notes: GOOD });
+    expect(await current()).toMatchObject({ i: { status: "completed", attention: null }, not_held_at: null });
+  });
+
+  it("can be finished by a recruiter without feedback, which the summary shows first", async () => {
+    const { i } = await startsIn(-50);
+    claude.summary = { headline: "h", disagreements: [], for: [], against: [], open_questions: [], action: "offer", action_reason: "r" };
+    await finishWithoutFeedback(db, i.id, "Rachel is on leave");
+    await advance(i.id);
+    expect((await current()).decision_summary?.action).toBe("discuss");
+    expect(await panel()).toContain("There is no feedback from");
+  });
+
+  it("does nothing more after a rejection", async () => {
+    const { i } = await startsIn(-50);
+    await transition(db, { applicationId: app(5), to: "rejected", actor: { type: "human", name: "Admin" }, reason: "x" });
+    await runInterviewJobs();
+    expect(await mails("ask")).toHaveLength(0);
+    await expect(submitFeedback(db, i.interviewer_token, { recommendation: "hire", notes: GOOD })).rejects.toThrow("closed");
+  });
+
+  it.each([["hire", 1], ["unsure", 0]])("after %s, starts the next round by itself: %i", async (recommendation, started) => {
+    await db.query("update jobs set interview_rounds = 2 where id = (select job_id from applications where id = $1)", [app(5)]);
+    const { i } = await startsIn(-50);
+    await submitFeedback(db, i.interviewer_token, { recommendation, notes: GOOD });
+    await advance(i.id);
+    expect(await db.query("select 1 from interviews where application_id = $1 and round = 2", [app(5)])).toHaveLength(started);
+  });
+});
+
+describe("plain disagreements", () => {
+  const round = (n: number, recommendation: string | null, evidence: "strong" | "none" = "strong") => ({
+    i: { round: n, status: "completed", interviewer_name: "Rachel" },
+    feedback: recommendation && { author: `P${n}`, recommendation, notes: "Has no SQL", bias_check: null },
+    transcript: { analysis: { requirements: [{ requirement: "SQL.", evidence }, { requirement: "Nice to have: Go", evidence: "none" }] } },
+  }) as unknown as Round;
+  const none = { screening: null, research: null };
+
+  it("compares interviewers with each other and with the transcript", () => {
+    expect(plainDisagreements([round(1, "hire")], none)).toEqual([]);
+    expect(plainDisagreements([round(1, "hire"), round(2, "no_hire")], none)[0]).toContain("The interviewers disagree");
+    expect(plainDisagreements([round(1, "hire", "none")], none)).toEqual([expect.stringMatching(/no evidence for: SQL\.$/)]);
+    expect(plainDisagreements([{ ...round(1, "hire", "none"), transcript: { ...round(1, null, "none").transcript, is_mock: true } } as Round], none)).toEqual([]);
+    // Covered in another round is enough.
+    expect(plainDisagreements([round(1, "hire", "none"), round(2, "hire")], none)).toEqual([]);
+    expect(plainDisagreements([round(1, null)], none)[0]).toContain("no feedback");
+  });
+});
+
+it("claims a step for one run only, and does not repeat finished work", async () => {
+  const { i } = await current();
+  const work = vi.fn(async () => {});
+  expect((await Promise.all([1, 2, 3].map(() => runStep(db, i.id, "guide", work)))).filter(Boolean)).toHaveLength(1);
+  expect(work).toHaveBeenCalledTimes(1);
+  expect(byWords("Solid answers about SQL.")).toEqual([]);
+});

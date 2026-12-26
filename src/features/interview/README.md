@@ -1,0 +1,29 @@
+# Interview and feedback
+
+From a booked interview to a page that helps a hiring manager decide.
+
+| Step | Done by | A person decides |
+|---|---|---|
+| Interview guide: questions about resume gaps, differences found online and points left open earlier | Claude. Code drops personal questions and anything not tied to a listed point | Interviewer picks the questions |
+| Guide emailed 24 hours ahead, feedback requested after the interview, one reminder after 24 hours | Rule | - |
+| Fireflies joins the Google Meet call and records it | Rule, on a timer | Interviewer admits it, or not |
+| Transcript and summary saved with the interview | Fireflies webhook, or a search for the meeting when the webhook is lost | - |
+| Transcript compared with each job requirement | Claude. Code checks that every quote is in the candidate's own words | - |
+| Feedback checked for personal remarks, vague judgements and claims the transcript contradicts | Claude, backed by a word list | Interviewer edits or keeps each passage |
+| Decision summary, disagreements first | Rules find plain disagreements, Claude writes the rest and must cite sources | Hiring manager |
+
+## Choices
+
+- **Fireflies** was chosen because one API call sends it into a live meeting and a signed webhook reports the transcript. Its bot can only join a call that has started, and three requests are allowed per 20 minutes.
+- **The interviewer writes first.** What Claude found in the transcript appears only after their own opinion is saved.
+- **An interview counts as finished** only when the interviewer sends feedback or a recruiter says so. A no-show is reported on the same page.
+- **Without a Fireflies key** a sample transcript is shown and labelled. It is never used to judge feedback or in the summary. A recruiter can paste a real one.
+- **If Claude fails**, a step is tried three times. The feedback check falls back to the word list, and plain disagreements are still shown.
+
+## Setup
+
+1. Set `FIREFLIES_API_KEY` and `FIREFLIES_WEBHOOK_SECRET`.
+2. In Fireflies, add a V2 webhook to `<APP_URL>/api/webhooks/fireflies` with the same secret, for `meeting.transcribed` and `meeting.summarized`.
+3. Call `POST /api/cron/interviews` every minute with `Authorization: Bearer <CRON_SECRET>`.
+
+`npm run eval:interview` checks the four Claude steps against 22 invented cases. It costs a few cents.

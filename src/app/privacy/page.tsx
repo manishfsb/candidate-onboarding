@@ -24,7 +24,7 @@ const SECTIONS: { heading: string; text?: string; items?: string[] }[] = [
     heading: "How we use it",
     items: [
       "To review your application, arrange interviews and write to you about them.",
-      "An AI model, Claude, reads your resume and messages. It scores the resume against the job and helps to schedule interviews.",
+      "An AI model, Claude, reads your resume and messages. It scores the resume against the job, helps to schedule interviews and compares the interview transcript with the job.",
       "For shortlisted applications, Claude may look up public professional information, such as a GitHub profile.",
       "AI does not reject applicants or make offers. A person decides that.",
     ],
@@ -36,6 +36,7 @@ const SECTIONS: { heading: string; text?: string; items?: string[] }[] = [
       "Supabase stores applications and resumes.",
       "Anthropic provides Claude.",
       "Google sends our emails and calendar invites and hosts video calls.",
+      "Fireflies, a notetaker, may join an interview to write a transcript. You can ask us not to record.",
       "Vercel hosts this site.",
     ],
   },

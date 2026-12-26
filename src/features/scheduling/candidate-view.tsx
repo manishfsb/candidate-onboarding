@@ -1,6 +1,6 @@
 import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { Avatar } from "@/features/dashboard/icons";
-import { config } from "@/lib/config";
+import { config, isLive } from "@/lib/config";
 import { addDays, clock, startsIn, weekAfter } from "./clock";
 import { chooseTime, keepTime, requestTime } from "./actions";
 import { ChooseForm } from "./choose-form";
@@ -120,6 +120,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
               {asked && <ActionButton action={keepTime.bind(null, i.candidate_token)} label="Keep my current time" />}
             </div>
           ))}
+        {isLive.notetaker() && <p className={s.section}>An AI notetaker, Fireflies, joins the call to write a transcript. If you would rather not be recorded, tell us below or at the start of the call.</p>}
         <div className={s.divided}>
           {forRecruiter ? (
             <Sent text={forRecruiter.text} byRecruiter />
