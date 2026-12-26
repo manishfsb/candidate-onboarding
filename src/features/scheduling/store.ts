@@ -35,6 +35,8 @@ export interface TimeRequest {
   refused_at?: string;
   /** The candidate was emailed about the no. */
   told?: boolean;
+  /** The start time that a booked interview was moved away from. */
+  moved_from?: string;
   /** Start times the interviewer was asked about. Never suggested again for this request. */
   proposed: string[];
 }
@@ -130,7 +132,7 @@ export async function saveRequests(t: Db, interviewId: string, requests: TimeReq
 export async function flagQuestion(db: Db, interviewId: string, requestId: string, attention: string) {
   await db.tx(async (t) => {
     const i = await lockInterview(t, interviewId);
-    if (i.status !== "awaiting_interviewer" || i.attention || i.requests.find((r) => r.id === requestId)?.flagged) return;
+    if (!["awaiting_interviewer", "confirmed"].includes(i.status) || i.attention || i.requests.find((r) => r.id === requestId)?.flagged) return;
     await saveRequests(t, i.id, i.requests.map((r) => (r.id === requestId ? { ...r, flagged: true } : r)));
     await needPerson(t, i.id, attention);
   });

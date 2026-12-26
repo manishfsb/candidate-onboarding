@@ -55,12 +55,14 @@ export function offerEmail(i: Interview) {
   });
 }
 
-export function refusedEmail(i: Interview, time: string) {
+/** `booked` = the time that stays, when they had asked to move a booked interview. */
+export function refusedEmail(i: Interview, time: string, booked?: string) {
   return compose({
-    subject: `Please choose another time for your ${i.job_title} interview`,
+    subject: booked ? `Your ${i.job_title} interview stays at its current time` : `Please choose another time for your ${i.job_title} interview`,
     name: i.candidate_name,
-    before: [`${i.interviewer_name} cannot make ${time}. We are sorry about that.`, "The page shows the times that are free now."],
-    button: { label: "Choose another time", url: candidateLink(i) },
+    before: [`${i.interviewer_name} cannot make ${time}. We are sorry about that.`,
+      booked ? `Your interview stays booked for ${booked}. If you still need to change it, the page shows the times that are free now.` : "The page shows the times that are free now."],
+    button: { label: booked ? "See your interview" : "Choose another time", url: candidateLink(i) },
   });
 }
 

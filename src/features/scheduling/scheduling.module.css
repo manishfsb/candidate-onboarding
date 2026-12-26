@@ -67,6 +67,7 @@ select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .day .suggested { inset-inline: 2px; display: flex; align-items: flex-start; padding: 5px 7px; text-align: left; background: #dcd7fb; color: #2f2399; font-weight: 600; }
 .day .suggested:hover { background: #c5bdf7; }
 .day button:focus-visible { z-index: 1; outline: 2px solid #4b3bd1; outline-offset: 2px; }
+.current { position: absolute; inset-inline: 2px; border: 2px solid #4b3bd1; border-radius: 6px; padding: 4px 6px; background: #ffffffd9; color: #2f2399; font-size: 12px; font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; pointer-events: none; }
 .chosen { position: absolute; inset-inline: 2px; border-radius: 6px; padding: 5px 7px; background: #4b3bd1; color: white; font-size: 12px; font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; pointer-events: none; }
 @container (max-width: 80px) {
   .block, .chosen, .day .suggested { padding-inline: 5px; }
@@ -77,6 +78,7 @@ select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .key li::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 7px; border: 1px solid #cfccdd; border-radius: 3px; vertical-align: -1px; background: white; }
 .key .keySuggested::before { background: #dcd7fb; }
 .key .keyFree::before { border-color: #1c7a58; }
+.key .keyCurrent::before { border: 2px solid #4b3bd1; background: white; }
 .key .keyLater::before { border-color: #b07a10; }
 .calendar > .later { border-top: 1px solid #e9e7f1; padding: 16px 18px; }
 .calendar > .later label { display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; }
@@ -122,6 +124,9 @@ select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .primary:disabled, .secondary:disabled { opacity: .6; }
 .primary:focus-visible, .secondary:focus-visible, .message textarea:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .error { margin-top: 12px; border-radius: 9px; padding: 9px 12px; background: #ffeef0; color: #8c1c2c; font-size: 14px; }
+.bookedActions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.bookedActions a { display: inline-block; text-decoration: none; }
+.schedulerHead a { color: #4b3bd1; font-weight: 600; }
 .sent { min-width: 0; font-size: 14px; }
 .sent .quote { overflow-wrap: anywhere; white-space: pre-wrap; }
 .notice { margin-top: 20px; border-radius: 10px; padding: 13px 16px; background: #f4f2ff; }

@@ -13,7 +13,12 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
    - **With a chosen time**, the text is sent together with the booking. A recruiter always sees it, and it never changes the booking. The interviewer does not see it, because it can be about someone's health.
    - **When no time suits**, Claude reads the message, code finds matching free times, and the interviewer approves or declines by link. A declined reason limits the next search. If the message says only where they are, the page asks for hours and keeps their text in the box.
    - **Time differences:** the calendar only shows the interviewer's working hours. For a message from another time zone, 7 AM to 10 PM is searched too when nothing in working hours matches. The email tells the interviewer. Nights on the candidate's clock are never proposed unless they named that hour.
-7. A timed job sends the reminder, reads the answers from Google Calendar, and finishes anything that failed.
+7. A booked candidate can move the interview from the same link, up to 24 hours before it and at most 3 times.
+   - A time in the first two weeks replaces the booking at once. A later one waits for the interviewer's Yes, and the booking stays until then.
+   - No extra times are held while they look. The page reads the calendar again and leaves out times held or booked for others.
+   - The old time is given up in the same database transaction that books the new one, so a clash leaves the old booking as it was. It is then free for other candidates.
+   - The new invite goes out first. Then the old event is cancelled and Google tells both guests.
+8. A timed job sends the reminder, reads the answers from Google Calendar, and finishes anything that failed.
 
 ## Two candidates can never get the same time
 
@@ -32,6 +37,7 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
 | Ask about a later time, read the answer, tell the candidate | Rule | Interviewer answers the invite |
 | Read "Thursday after 3, I'm in London" | Claude. Code checks the quote, dates, hours and time zone | Interviewer approves the time |
 | Read why an interviewer declined | Claude, checked the same way | Interviewer |
+| Move a booked interview | Rule | Interviewer, for a time after the first two weeks |
 | Withdrawal, question, adjustment or unclear message | Claude sorts it | Recruiter replies |
 | Reminder after 48 hours, flag after 48 more | Rule | Recruiter |
 | Detect Yes, No or a deleted event | Rule | Recruiter, for No or deleted |
@@ -52,7 +58,7 @@ If Claude fails, the message goes to a recruiter and the first times stay availa
 - Holidays are US federal holidays for every interviewer.
 - A meeting added to the interviewer's calendar on top of a held time is not noticed when that candidate picks a time there.
 - Only the interviewer's calendar is checked. The app cannot see the candidate's.
-- After booking, a change request goes to the recruiter.
+- After booking, a change request written as a message goes to the recruiter. So does any change in the last 24 hours.
 - An interviewer who changes their own answer to No after the booking is not noticed.
 - Google may still ask a guest to answer when they were added as Yes. That depends on their calendar settings.
 - Links in emails use `APP_URL`, so they open for other people only when the app is deployed.

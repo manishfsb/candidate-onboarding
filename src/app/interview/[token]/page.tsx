@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CandidateView } from "@/features/scheduling/candidate-view";
+import { moveProblem } from "@/features/scheduling/move";
 import { openTimes } from "@/features/scheduling/open-times";
 import { findInterview, slotsOf } from "@/features/scheduling/store";
 import { getDb } from "@/lib/db";
@@ -11,12 +12,15 @@ export const maxDuration = 300;
 // The address is the key to this page, so keep it out of search results and other sites' logs.
 export const metadata: Metadata = { title: "Your Niural interview", robots: { index: false }, referrer: "no-referrer" };
 
-export default async function InterviewPage({ params }: PageProps<"/interview/[token]">) {
+export default async function InterviewPage({ params, searchParams }: PageProps<"/interview/[token]">) {
   const { token } = await params;
   const db = await getDb();
   const interview = await findInterview(db, "candidate_token", token);
   if (!interview) notFound();
-  const choosing =
+  const slots = await slotsOf(db, interview.id);
+  const booked = slots.find((slot) => slot.status === "confirmed");
+  const changing = (await searchParams).change === "1" && interview.status === "confirmed";
+  const choosing = changing ? booked && !moveProblem(interview, booked) :
     ["awaiting_candidate", "awaiting_interviewer"].includes(interview.status) && interview.offered_at && interview.requests.every((r) => r.done || r.with_booking);
   // Without Google, the suggested times still work: they are held in the database.
   const open = choosing
@@ -25,5 +29,5 @@ export default async function InterviewPage({ params }: PageProps<"/interview/[t
         return null;
       })
     : null;
-  return <CandidateView interview={interview} slots={await slotsOf(db, interview.id)} open={open} />;
+  return <CandidateView interview={interview} slots={slots} open={open} changing={changing} />;
 }

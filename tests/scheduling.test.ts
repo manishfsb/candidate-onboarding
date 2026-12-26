@@ -17,7 +17,7 @@ import { runSchedulingJobs } from "@/features/scheduling/jobs";
 import { openTimes } from "@/features/scheduling/open-times";
 import { SchedulingPanel } from "@/features/scheduling/panel";
 import { check } from "@/features/scheduling/reading";
-import { approveTime, askForTime, declineTimes, pickOpenTime, pickTime, ScheduleError } from "@/features/scheduling/respond";
+import { approveTime, askForTime, declineTimes, keepBooked, pickOpenTime, pickTime, ScheduleError } from "@/features/scheduling/respond";
 import { settle } from "@/features/scheduling/settle";
 import { findInterview, interviewsOf, needPerson, slotsOf, type Interview } from "@/features/scheduling/store";
 import { currentName, OTHER_US_ZONES, ROLE_ZONES, zoneLabel, zonePlace, zoneShort } from "@/features/scheduling/zones";
@@ -1631,5 +1631,249 @@ describe("the text box", () => {
       renderToStaticMarkup(createElement(CandidateView, { interview: (await current(3)), slots: await slotsOf(db, i.id), open }));
     expect(await html(free)).not.toContain("None of these times work?"); // The checkbox comes first.
     expect(await html({ soon: free.soon, later: [] })).toContain("None of these times work?");
+  });
+});
+
+describe("moving a booked interview", () => {
+  const blocks = async (i: Interview) => openTimes(db, (await findInterview(db, "id", i.id))!);
+  const has = (times: TimeRange[], at: Date) => times.some((b) => startsIn(b, 45).some((s) => s.getTime() === at.getTime()));
+  /** Booked at a suggested time that is far enough away to be moved. */
+  const booked = async (n = 3) => {
+    const i = await offered(n);
+    const slot = (await active(i)).findLast((s) => s.starts_at.getTime() > Date.now() + 48 * 3_600_000)!;
+    await pickTime(db, i.candidate_token, slot.id, NY);
+    await settle(i.id);
+    google.notified = [];
+    return { i, slot, event: (await current(n)).calendar_event_id! };
+  };
+  const move = async (i: Interview, at: Date, note = "") => {
+    await pickOpenTime(db, i.candidate_token, at.toISOString(), NY, note, true);
+    await settle(i.id);
+  };
+  /** A free start that does not touch the booked time. */
+  const elsewhere = async (i: Interview, from: TimeRange, part: "soon" | "later" = "soon") =>
+    (await blocks(i))[part].flatMap((b) => startsIn(b, 45)).find((s) => !overlaps({ start: s, end: new Date(s.getTime() + 45 * 60_000) }, from))!;
+  const rangeOfSlot = (s: { starts_at: Date; ends_at: Date }) => ({ start: s.starts_at, end: s.ends_at });
+  const page = async (changing: boolean, n = 3) => {
+    const i = await current(n);
+    return renderToStaticMarkup(createElement(CandidateView, { interview: i, slots: await slotsOf(db, i.id), open: changing ? await blocks(i) : null, changing }));
+  };
+
+  it("replaces the invite and frees the old time for other candidates", async () => {
+    const { i, slot, event } = await booked();
+    await db.query("update interviews set candidate_rsvp = 'accepted' where id = $1", [i.id]);
+    const at = await elsewhere(i, rangeOfSlot(slot));
+    await move(i, at, "I need captions");
+    const after = await current(3);
+    expect(after).toMatchObject({ status: "confirmed", candidate_rsvp: "needs_action", meet_link: expect.any(String) });
+    expect((await active(i, "confirmed")).map((s) => s.starts_at)).toEqual([at]);
+    expect([...google.events.values()]).toMatchObject([{ start: at, attendees: [i.candidate_email, i.interviewer_email], accepted: [i.interviewer_email] }]);
+    // Both guests hear that the old one is off.
+    expect(google.notified).toEqual([event]);
+    expect(after.requests.find((r) => r.moved_from)).toMatchObject({ moved_from: slot.starts_at.toISOString(), outcome: expect.stringMatching(/^Moved from .* to /) });
+    expect(after.requests.some((r) => r.with_booking && r.text === "I need captions")).toBe(true);
+    expect(await statusOf(3)).toBe("in_interview");
+    const other = await offered(4);
+    const free = (await blocks(other)).soon;
+    expect(has(free, slot.starts_at)).toBe(true);
+    expect(has(free, at)).toBe(false);
+  });
+
+  it("can move by half an hour, into part of its own time", async () => {
+    const { i, slot } = await booked();
+    const at = [30, -30, 15, -15].map((m) => new Date(slot.starts_at.getTime() + m * 60_000));
+    const free = (await blocks(i)).soon;
+    const near = at.find((time) => has(free, time))!;
+    expect(near).toBeDefined();
+    await move(i, near);
+    expect((await active(i, "confirmed")).map((s) => s.starts_at)).toEqual([near]);
+    expect(google.events.size).toBe(1);
+  });
+
+  it("never offers times that are held or booked for someone else", async () => {
+    const { i } = await booked();
+    const other = await offered(4);
+    const { soon } = await blocks(i);
+    const theirs = await active(other);
+    expect(theirs.length).toBeGreaterThanOrEqual(3);
+    for (const held of theirs) {
+      expect(soon.some((b) => overlaps(b, rangeOfSlot(held)))).toBe(false);
+      await expect(move(i, held.starts_at)).rejects.toThrow(/no longer available/);
+    }
+  });
+
+  it("keeps the old booking when someone else takes the new time first", async () => {
+    const { i, slot, event } = await booked();
+    const at = await elsewhere(i, rangeOfSlot(slot));
+    const other = await offered(4);
+    // Taken after the calendar was read and before the move is saved.
+    await db.query("update interview_slots set status = 'released' where interview_id = $1", [other.id]);
+    const results = await Promise.allSettled([
+      pickOpenTime(db, other.candidate_token, at.toISOString(), NY),
+      pickOpenTime(db, i.candidate_token, at.toISOString(), NY, "", true),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    await settle(i.id); await settle(other.id);
+    const mine = await active(i, "confirmed");
+    expect(mine).toHaveLength(1);
+    if (results[1].status === "rejected") {
+      expect(mine[0].id).toBe(slot.id);
+      expect((await current(3)).calendar_event_id).toBe(event);
+      expect(google.notified).toEqual([]);
+    }
+    const all = await db.query<{ n: number }>("select count(*)::int as n from interview_slots where starts_at = $1 and status = 'confirmed'", [at]);
+    expect(all[0].n).toBe(1);
+  });
+
+  it("undoes everything when the database refuses the new time", async () => {
+    const { i, slot, event } = await booked();
+    const at = await elsewhere(i, rangeOfSlot(slot));
+    const other = await offered(4);
+    await db.query("update interview_slots set status = 'released' where interview_id = $1", [other.id]);
+    google.fail = null;
+    // Reserved for someone else while Google is being asked.
+    const { calendar } = await import("@/lib/adapters/calendar");
+    const spy = vi.spyOn(calendar(), "busy").mockImplementationOnce(async () => {
+      await db.query("insert into interview_slots (interview_id, interviewer_id, starts_at, ends_at, status) values ($1, $2, $3::timestamptz, $3::timestamptz + interval '45 minutes', 'confirmed')", [other.id, other.interviewer_id, at]);
+      return [];
+    });
+    await expect(pickOpenTime(db, i.candidate_token, at.toISOString(), NY, "", true)).rejects.toThrow(/no longer available/);
+    spy.mockRestore();
+    expect((await active(i, "confirmed")).map((s) => s.id)).toEqual([slot.id]);
+    expect(await current(3)).toMatchObject({ calendar_event_id: event, meet_link: expect.any(String), requests: [] });
+  });
+
+  it.each(["fails", "answer is lost"])("finishes later when Google %s, and leaves one event", async (how) => {
+    const { i, slot, event } = await booked();
+    const at = await elsewhere(i, rangeOfSlot(slot));
+    if (how === "fails") google.fail = (call) => call === "interview";
+    else google.loseAnswer = "interview";
+    await move(i, at);
+    // The old invite stays until the new one is out, so nobody is left without one.
+    expect(google.events.has(event)).toBe(true);
+    expect((await active(i, "confirmed")).map((s) => s.starts_at)).toEqual([at]);
+    Object.assign(google, { fail: null, loseAnswer: null });
+    await runSchedulingJobs();
+    await runSchedulingJobs();
+    expect([...google.events.values()].map((e) => e.start)).toEqual([at]);
+    expect(await current(3)).toMatchObject({ attention: null, meet_link: expect.any(String) });
+  });
+
+  it("removes the old invite later when only that step fails", async () => {
+    const { i, slot, event } = await booked();
+    google.fail = (call) => call === "delete";
+    await move(i, await elsewhere(i, rangeOfSlot(slot)));
+    expect(google.events.size).toBe(2);
+    google.fail = null;
+    await runSchedulingJobs();
+    expect(google.events.has(event)).toBe(false);
+    expect(google.notified).toEqual([event]);
+  });
+
+  const askLater = async () => {
+    const start = await booked();
+    const at = await elsewhere(start.i, rangeOfSlot(start.slot), "later");
+    await move(start.i, at);
+    return { ...start, at };
+  };
+
+  it("keeps the booking while the interviewer decides on a later time, then moves it", async () => {
+    const { i, slot, event, at } = await askLater();
+    expect(await current(3)).toMatchObject({ status: "confirmed", calendar_event_id: event });
+    expect((await active(i, "confirmed")).map((s) => s.id)).toEqual([slot.id]);
+    expect(await page(false)).toMatch(/We asked Rachel Stone to confirm[\s\S]*Keep my current time/);
+    google.interviewer = "accepted";
+    await runSchedulingJobs();
+    await runSchedulingJobs();
+    expect((await active(i, "confirmed")).map((s) => s.starts_at)).toEqual([at]);
+    expect([...google.events.values()]).toMatchObject([{ start: at, attendees: [i.interviewer_email, i.candidate_email] }]);
+    expect(google.notified).toEqual([event]);
+    expect((await current(3)).requests.filter((r) => r.moved_from)).toHaveLength(1);
+  });
+
+  it("changes nothing when the interviewer says no, and tells the candidate once", async () => {
+    const { i, slot, event, at } = await askLater();
+    google.interviewer = "declined";
+    await runSchedulingJobs();
+    await runSchedulingJobs();
+    expect(await current(3)).toMatchObject({ status: "confirmed", calendar_event_id: event });
+    expect((await active(i, "confirmed")).map((s) => s.id)).toEqual([slot.id]);
+    expect([...google.events.keys()]).toEqual([event]);
+    const sent = await mails("refused:%");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ subject: expect.stringMatching(/stays at its current time/), body: expect.stringMatching(/stays booked for/) });
+    expect(has((await blocks(i)).later, at)).toBe(false);
+  });
+
+  it("lets the candidate keep the current time, or pick a nearer one, while the interviewer is asked", async () => {
+    const { i, slot, event } = await askLater();
+    await keepBooked(db, i.candidate_token);
+    await settle(i.id);
+    google.interviewer = "accepted"; // Too late.
+    await runSchedulingJobs();
+    expect((await active(i, "confirmed")).map((s) => s.id)).toEqual([slot.id]);
+    expect([...google.events.keys()]).toEqual([event]);
+    google.interviewer = "needs_action";
+    await move(i, await elsewhere(i, rangeOfSlot(slot), "later"));
+    const near = await elsewhere(i, rangeOfSlot(slot));
+    await move(i, near);
+    expect([...google.events.values()].map((e) => e.start)).toEqual([near]);
+    expect(await active(i, "awaiting_interviewer")).toEqual([]);
+  });
+
+  it("drops an unanswered move when the booked time comes, and does not move a started interview", async () => {
+    const { i, slot, event } = await askLater();
+    await db.query("update interview_slots set starts_at = now() - interval '5 minutes', ends_at = now() + interval '40 minutes' where id = $1", [slot.id]);
+    google.interviewer = "accepted";
+    await runSchedulingJobs();
+    expect((await active(i, "confirmed")).map((s) => s.id)).toEqual([slot.id]);
+    expect(await active(i, "awaiting_interviewer")).toEqual([]);
+    expect([...google.events.keys()]).toEqual([event]);
+    expect(await mails("refused:%")).toEqual([]);
+  });
+
+  it("removes both events when the candidate is rejected while a move is waiting", async () => {
+    await askLater();
+    await transition(db, { applicationId: app(3), to: "rejected", actor: human, reason: "Not a fit" });
+    await cancelInterviews(app(3));
+    await runSchedulingJobs();
+    expect(google.events.size).toBe(0);
+    expect((await current(3)).status).toBe("cancelled");
+  });
+
+  it("refuses an old tab, a move that is too close, and too many moves", async () => {
+    const { i, slot } = await booked();
+    const at = await elsewhere(i, rangeOfSlot(slot));
+    // The first page, still open from before the booking.
+    await expect(pickOpenTime(db, i.candidate_token, at.toISOString(), NY)).rejects.toThrow(/already confirmed/);
+    for (let n = 0; n < 3; n++) await move(i, await elsewhere(i, rangeOfSlot((await active(i, "confirmed"))[0])));
+    await expect(move(i, await elsewhere(i, rangeOfSlot((await active(i, "confirmed"))[0])))).rejects.toThrow(/already moved 3 times/);
+    const { i: soon, slot: near } = await booked(4);
+    const free = await elsewhere(soon, rangeOfSlot(near));
+    await db.query("update interview_slots set starts_at = now() + interval '23 hours', ends_at = now() + interval '23 hours 45 minutes' where id = $1", [near.id]);
+    await expect(pickOpenTime(db, soon.candidate_token, free.toISOString(), NY, "", true)).rejects.toThrow(/until 24 hours before/);
+    expect(await page(false, 4)).not.toContain("Change the time");
+  });
+
+  it("shows the booking first, and the calendar only after 'Change the time'", async () => {
+    const { i } = await booked();
+    const first = await page(false);
+    expect(first).toMatch(/Your interview is booked[\s\S]*Change the time/);
+    const change = await page(true);
+    expect(change).toMatch(/Change your interview time[\s\S]*stays booked until you have a new time/);
+    expect(change).toMatch(/Your current time[\s\S]*Move to this time/);
+    expect(change).toContain('name="move" value="1"');
+    expect(change).not.toContain("Suggested time");
+    expect(change).not.toContain(i.interviewer_token);
+  });
+
+  it("does not offer the time they already have", async () => {
+    const { i, slot } = await booked();
+    const own = rangeOfSlot(slot);
+    const html = (soon: TimeRange[], more: TimeRange[]) => current(3).then(async (now) =>
+      renderToStaticMarkup(createElement(CandidateView, { interview: now, slots: await slotsOf(db, i.id), open: { soon, later: more }, changing: true })));
+    const other = { start: new Date(own.start.getTime() + 24 * 3_600_000), end: new Date(own.end.getTime() + 24 * 3_600_000) };
+    expect((await html([own, other], [])).match(/, free /g)).toHaveLength(1);
+    expect(await html([own], [])).toMatch(/There are no other free times/);
   });
 });

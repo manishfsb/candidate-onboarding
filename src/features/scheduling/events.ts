@@ -11,7 +11,7 @@ const PENDING = /^pending:(\d+):/;
 const SETTLED_AFTER_MS = 10 * 60_000;
 
 /** The id that the calendar adapter gives an event with this key. A test checks that they match. */
-const idOf = (key: string) => sha256(key).slice(0, 40);
+export const idOf = (key: string) => sha256(key).slice(0, 40);
 export const pendingId = (key: string, now = Date.now()) => `pending:${now}:${idOf(key)}`;
 /** True when Google confirmed the event. */
 export const isPlaced = (id: string | null): id is string => id !== null && !PENDING.test(id);
@@ -24,6 +24,10 @@ export function canForget(id: string): boolean {
 
 /** The key of an invite that asks the interviewer to confirm a later time. */
 export const inviteKey = (slotId: string) => `confirm:${slotId}`;
+/** The key of the interview itself, when it was booked at once. */
+export const interviewKey = (slotId: string) => `interview:${slotId}`;
+/** True when this event is the interview, not a hold for it. */
+export const isInterview = (slotId: string, eventId: string) => eventId.endsWith(idOf(interviewKey(slotId)));
 export const isInvited = (i: Interview, slotId: string) => i.requests.some((r) => r.invite === slotId);
 
 /**

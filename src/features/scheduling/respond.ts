@@ -6,6 +6,7 @@ import { formatTime, isTimezone } from "./availability";
 import { isInvited } from "./events";
 import { holdTimes } from "./holds";
 import { canStart, openTimes } from "./open-times";
+import { leaveBooked, moveProblem } from "./move";
 import { MAX_MESSAGE } from "./reading";
 import { findInterview, lockInterview, needPerson, releaseSlots, saveRequests, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
 
@@ -40,8 +41,11 @@ export async function confirmFromInvite(db: Db, interviewId: string, slotId: str
 /**
  * Picks a free time that was not held. In the first two weeks it is booked at once. A later one
  * waits for the interviewer's Yes, and the suggested times stay held until then.
+ *
+ * `move` = they already have a booking and asked to change it. Without it, an old tab could move
+ * an interview by accident. The booked time is kept until the new one is certain.
  */
-export async function pickOpenTime(db: Db, token: string, start: string, timezone: string | null, text = ""): Promise<string> {
+export async function pickOpenTime(db: Db, token: string, start: string, timezone: string | null, text = "", move = false): Promise<string> {
   const note = clean(text);
   const found = await findInterview(db, "candidate_token", token);
   if (!found) throw new ScheduleError(CLOSED);
@@ -50,7 +54,7 @@ export async function pickOpenTime(db: Db, token: string, start: string, timezon
   // A second click on the same button.
   if (slots.some((s) => s.starts_at.getTime() === at.getTime() && (s.status === "confirmed" || (s.status === "awaiting_interviewer" && isInvited(found, s.id)))))
     return found.id;
-  requireOpen(found);
+  requireChange(found, slots, move);
 
   const { soon, later } = await openTimes(db, found).catch((error) => {
     console.error(`Could not check the calendar for interview ${found.id}:`, error instanceof Error ? error.message : error);
@@ -62,7 +66,7 @@ export async function pickOpenTime(db: Db, token: string, start: string, timezon
 
   return db.tx(async (t) => {
     const i = await lockInterview(t, found.id);
-    requireOpen(i);
+    const booked = requireChange(i, await slotsOf(t, i.id), move);
     const reserve = async () => {
       if (!(await holdTimes(t, i, [time], 1, "awaiting_interviewer")).length) throw new ScheduleError(GONE);
       const [slot] = await t.query<{ id: string }>(
@@ -71,9 +75,10 @@ export async function pickOpenTime(db: Db, token: string, start: string, timezon
       return slot.id;
     };
     if (now) {
-      // This start can overlap their own suggested times. If it fails, they stay held.
+      // This start can overlap their own suggested or booked time. If it fails, they keep those.
       await releaseSlots(t, i.id, ["held"]);
-      await book(t, i, await reserve(), timezone, note);
+      if (booked) await leaveBooked(t, i, booked);
+      await book(t, i, await reserve(), timezone, note, booked);
       return i.id;
     }
 
@@ -85,10 +90,36 @@ export async function pickOpenTime(db: Db, token: string, start: string, timezon
     await saveRequests(t, i.id, [...i.requests, ...noteFor(i, note), {
       id: randomUUID(), from: "candidate", text: "", at: new Date().toISOString(),
       done: true, reading: null, model: null, is_mock: false, proposed: [time.start.toISOString()], invite: slotId,
-      outcome: `We asked ${i.interviewer_name} to confirm ${formatTime(time.start, zone)}. You will get a calendar invite when they do.`,
+      outcome: `We asked ${i.interviewer_name} to confirm ${formatTime(time.start, zone)}. You will get a calendar invite when they do.${booked ? " Until then, your interview stays at the time below." : ""}`,
     }]);
-    await t.query("update interviews set status = 'awaiting_interviewer', candidate_timezone = $2 where id = $1", [i.id, zone]);
+    await t.query("update interviews set status = $3, candidate_timezone = $2 where id = $1", [i.id, zone, booked ? "confirmed" : "awaiting_interviewer"]);
     await needPerson(t, i.id, null);
+    return i.id;
+  });
+}
+
+/** The booked slot when this is a move that is allowed now, or nothing when they choose their first time. */
+function requireChange(i: Interview, slots: Slot[], move: boolean): Slot | undefined {
+  const booked = slots.find((s) => s.status === "confirmed");
+  if (!move || i.status !== "confirmed" || !booked || !inPipeline(i)) {
+    requireOpen(i);
+    return undefined;
+  }
+  const problem = moveProblem(i, booked);
+  if (problem) throw new ScheduleError(problem);
+  return booked;
+}
+
+/** They asked for a later time and changed their mind before the interviewer answered. */
+export async function keepBooked(db: Db, token: string): Promise<string> {
+  const found = await findInterview(db, "candidate_token", token);
+  if (!found) throw new ScheduleError(CLOSED);
+  return db.tx(async (t) => {
+    const i = await lockInterview(t, found.id);
+    const asked = (await slotsOf(t, i.id)).find((s) => s.status === "awaiting_interviewer");
+    if (i.status !== "confirmed" || !asked) return i.id;
+    await releaseSlots(t, i.id, ["awaiting_interviewer"]);
+    await saveRequests(t, i.id, i.requests.map((r) => (r.invite === asked.id ? { ...r, outcome: "You kept your interview at the time below." } : r)));
     return i.id;
   });
 }
@@ -99,7 +130,7 @@ function requireOpen(i: Interview) {
 }
 
 function limitMessages(i: Interview, from: "candidate" | "interviewer") {
-  if (i.requests.filter((r) => r.from === from && !r.with_booking).length >= MAX_MESSAGES)
+  if (i.requests.filter((r) => r.from === from && !r.with_booking && !r.moved_from).length >= MAX_MESSAGES)
     throw new ScheduleError("Please contact the recruiting team by email to arrange a time.");
 }
 
@@ -114,8 +145,8 @@ function noteFor(i: Interview, text: string): TimeRequest[] {
   return text && last?.text !== text ? [{ ...newMessage("candidate", text), with_booking: true }] : [];
 }
 
-/** Books this slot, frees the others and moves the candidate on. */
-async function book(t: Db, i: Interview, slotId: string, timezone: string | null, note = "") {
+/** Books this slot, frees the others and moves the candidate on. `before` = the time it replaces. */
+async function book(t: Db, i: Interview, slotId: string, timezone: string | null, note = "", before?: Slot) {
   await releaseSlots(t, i.id, ["held", "awaiting_interviewer"], slotId);
   await t.query("update interview_slots set status = 'confirmed' where id = $1", [slotId]);
   // A booked time settles notices about times. It does not settle a question, a withdrawal or
@@ -126,7 +157,15 @@ async function book(t: Db, i: Interview, slotId: string, timezone: string | null
        candidate_timezone = coalesce($2, candidate_timezone) where id = $1`,
     [i.id, timezone && isTimezone(timezone) ? timezone : null],
   );
-  const added = noteFor(i, note);
+  const zone = timezone && isTimezone(timezone) ? timezone : (i.candidate_timezone ?? i.interviewer_timezone);
+  const at = (await slotsOf(t, i.id)).find((s) => s.id === slotId)!.starts_at;
+  const added: TimeRequest[] = [
+    ...noteFor(i, note),
+    ...(before ? [{
+      ...newMessage("candidate", ""), done: true, moved_from: before.starts_at.toISOString(),
+      outcome: `Moved from ${formatTime(before.starts_at, zone)} to ${formatTime(at, zone)}.`,
+    }] : []),
+  ];
   if (added.length || i.requests.some((r) => !r.done))
     await saveRequests(t, i.id, [...i.requests.map((r) => (r.done ? r : { ...r, before_booking: true })), ...added]);
   // Later rounds are already in this status, and nothing changes.
@@ -155,10 +194,14 @@ async function confirmSlot(
     );
     // A second click on the same button.
     if (i.status === "confirmed" && slot?.status === "confirmed") return i.id;
-    requireOpen(i);
+    // The interviewer said Yes to a later time for someone who already has a booking.
+    const booked = key === "id" && i.status === "confirmed" && inPipeline(i) ? (await slotsOf(t, i.id)).find((s) => s.status === "confirmed") : undefined;
+    if (!booked) requireOpen(i);
+    else if (booked.starts_at <= new Date()) throw new ScheduleError("The interview has already started.");
     if (!slot || slot.status !== from || !slot.upcoming) throw new ScheduleError(GONE);
     if (key === "interviewer_token" && isInvited(i, slotId)) throw new ScheduleError(ANSWER_INVITE);
-    await book(t, i, slotId, timezone, note);
+    if (booked) await leaveBooked(t, i, booked);
+    await book(t, i, slotId, timezone, note, booked);
     return i.id;
   });
 }

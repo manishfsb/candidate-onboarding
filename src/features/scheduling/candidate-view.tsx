@@ -1,11 +1,12 @@
 import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { Avatar } from "@/features/dashboard/icons";
 import { config } from "@/lib/config";
-import { addDays, clock, weekAfter } from "./clock";
-import { chooseTime, requestTime } from "./actions";
+import { addDays, clock, startsIn, weekAfter } from "./clock";
+import { chooseTime, keepTime, requestTime } from "./actions";
 import { ChooseForm } from "./choose-form";
-import { MessageForm } from "./forms";
+import { ActionButton, MessageForm } from "./forms";
 import { When } from "./local-times";
+import { moveProblem } from "./move";
 import { MAX_MESSAGE } from "./reading";
 import { isPlaced } from "./events";
 import type { OpenTimes } from "./open-times";
@@ -31,10 +32,12 @@ function Sent({ text, byRecruiter }: { text: string; byRecruiter: boolean }) {
 }
 
 /** Only what the candidate may see. Never pass the interview itself to a client component. */
-export function CandidateView({ interview: i, slots, open: free }: {
+export function CandidateView({ interview: i, slots, open: free, changing = false }: {
   interview: Interview; slots: Slot[];
   /** Null when there is nothing to choose, or when Google did not answer. */
   open: OpenTimes | null;
+  /** They pressed "Change the time" on a booked interview. */
+  changing?: boolean;
 }) {
   const zone = i.candidate_timezone ?? i.interviewer_timezone;
   const intro = `${interviewType(i.round)}: a ${config.scheduling.slotMinutes}-minute video call with ${i.interviewer_name} for the ${i.job_title} role.`;
@@ -56,14 +59,50 @@ export function CandidateView({ interview: i, slots, open: free }: {
       </div>
     );
 
-  if (i.status === "confirmed" && booked)
+  const sent = i.offered_at ?? new Date();
+  const week = (at: Date) => weekAfter(sent, at, i.interviewer_timezone);
+  const blocks = (times: OpenTimes["soon"] = []) =>
+    times.map((time) => ({ start: time.start.toISOString(), end: time.end.toISOString(), week: week(time.start) }));
+  const [soon, later] = [blocks(free?.soon), blocks(free?.later)];
+  // The pictures are drawn here, so the ids behind them stay on the server. The dashboard shows the same ones.
+  const form = {
+    action: chooseTime.bind(null, i.candidate_token),
+    candidate: { name: i.candidate_name, picture: <Avatar id={i.application_id} /> },
+    interviewer: { name: i.interviewer_name, picture: <Avatar id={i.interviewer_id} /> },
+    title: `${interviewType(i.round)} - ${i.job_title}`, minutes: config.scheduling.slotMinutes, fallbackZone: zone, soon, later,
+    firstDay: addDays(clock(sent, i.interviewer_timezone).day, 1),
+  };
+  const box = { ...BOX, action: requestTime.bind(null, i.candidate_token), maxLength: MAX_MESSAGE, after: last?.id ?? "", draft: "" };
+
+  if (i.status === "confirmed" && booked) {
+    const time = <When start={booked.starts_at.toISOString()} end={booked.ends_at.toISOString()} fallback={zone} />;
+    const problem = moveProblem(i, booked);
+    const others = [...(free?.soon ?? []), ...(free?.later ?? [])].flatMap((block) => startsIn(block, config.scheduling.slotMinutes))
+      .some((start) => start.getTime() !== booked.starts_at.getTime());
+    if (changing && !problem && others)
+      return (
+        <ChooseForm {...form} suggested={[]} booked={{ start: booked.starts_at.toISOString(), week: week(booked.starts_at) }}
+          status={<p role="status" className={s.notice}>Your interview is booked for {time}. It stays booked until you have a new time. <a href="?">Keep this time</a></p>}
+          box={forRecruiter || unread ? null : box}>
+          {forRecruiter && <Sent text={forRecruiter.text} byRecruiter />}
+        </ChooseForm>
+      );
+    const asked = slots.some((slot) => slot.status === "awaiting_interviewer");
+    // Only while it is news: after a later message or move it is out of date.
+    const answer = last?.invite && (asked || last.refused_at) ? last.outcome : null;
     return (
       <div className={s.page}>
         {(!isPlaced(i.calendar_event_id) || unread) && !i.attention?.startsWith(RETRYING) && <AutoRefresh />}
         <h1>Your interview is booked</h1>
         <p className={s.intro}>{intro}</p>
+        {answer && <p role="status" className={s.notice}>{answer}</p>}
+        {changing && !problem && (
+          <p role="alert" className={s.notice}>
+            {free ? "There are no other free times right now. Please write to us below." : "We could not check the calendar just now. Please try again in a minute."}
+          </p>
+        )}
         <div className={s.booked}>
-          <strong><When start={booked.starts_at.toISOString()} end={booked.ends_at.toISOString()} fallback={zone} /></strong>
+          <strong>{time}</strong>
           {i.meet_link && <p>Join here: <a href={i.meet_link}>{i.meet_link}</a></p>}
           <p>
             {i.candidate_rsvp === "accepted"
@@ -73,20 +112,29 @@ export function CandidateView({ interview: i, slots, open: free }: {
                 : "Your calendar invite is on its way."}
           </p>
         </div>
+        {isPlaced(i.calendar_event_id) && (problem
+          ? <p className={s.section}>{problem}</p>
+          : (
+            <div className={s.bookedActions}>
+              <a href="?change=1" className={s.secondary}>{asked ? "Choose a different time" : "Change the time"}</a>
+              {asked && <ActionButton action={keepTime.bind(null, i.candidate_token)} label="Keep my current time" />}
+            </div>
+          ))}
         <div className={s.divided}>
           {forRecruiter ? (
             <Sent text={forRecruiter.text} byRecruiter />
           ) : unread ? (
             <p role="status">We are reading your message.</p>
           ) : (
-            <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Send to the recruiter" title="Something changed?"
+            <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Send to the recruiter" title="Something else?"
               hint="A recruiter will read this. Your interview stays booked until they reply."
-              placeholder="For example: I have a clash and need to move this to next week." required
+              placeholder="For example: I need live captions." required
               fallbackZone={zone} maxLength={MAX_MESSAGE} />
           )}
         </div>
       </div>
     );
+  }
 
   const held = slots.filter((slot) => slot.status === "held" && slot.starts_at > new Date());
   const waiting = i.status === "awaiting_interviewer" && !working;
@@ -97,11 +145,6 @@ export function CandidateView({ interview: i, slots, open: free }: {
       hint={BOX.hint} placeholder={BOX.placeholder} required
       fallbackZone={zone} maxLength={MAX_MESSAGE} />
   );
-  const sent = i.offered_at ?? new Date();
-  const week = (at: Date) => weekAfter(sent, at, i.interviewer_timezone);
-  const blocks = (times: OpenTimes["soon"] = []) =>
-    times.map((time) => ({ start: time.start.toISOString(), end: time.end.toISOString(), week: week(time.start) }));
-  const [soon, later] = [blocks(free?.soon), blocks(free?.later)];
   const choices = held.length + soon.length + later.length > 0;
   const status = working ? (
     <p role="status" className={s.notice}>We are looking for a time that matches your message. This takes a few seconds.</p>
@@ -129,13 +172,8 @@ export function CandidateView({ interview: i, slots, open: free }: {
   return (
     <>
       {working && <AutoRefresh />}
-      <ChooseForm action={chooseTime.bind(null, i.candidate_token)} 
-        // Drawn here, so the ids behind the pictures stay on the server. The dashboard shows the same ones.
-        candidate={{ name: i.candidate_name, picture: <Avatar id={i.application_id} /> }}
-        interviewer={{ name: i.interviewer_name, picture: <Avatar id={i.interviewer_id} /> }}
-        title={`${interviewType(i.round)} - ${i.job_title}`} minutes={config.scheduling.slotMinutes} fallbackZone={zone} soon={soon} later={later}
+      <ChooseForm {...form}
         suggested={held.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString(), week: week(slot.starts_at) }))}
-        firstDay={addDays(clock(sent, i.interviewer_timezone).day, 1)}
         status={
           <>
             {status}
@@ -143,7 +181,7 @@ export function CandidateView({ interview: i, slots, open: free }: {
           </>
         }
         box={canWrite ? {
-          ...BOX, action: requestTime.bind(null, i.candidate_token), maxLength: MAX_MESSAGE, after: last?.id ?? "",
+          ...box,
           // They said where they are and we asked for hours, so they can add to what they wrote.
           draft: last?.reading?.kind === "place" && !last.reading.problem ? last.text : "",
         } : null}>

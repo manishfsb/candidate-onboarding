@@ -67,7 +67,7 @@ function piecesOf({ start, end }: Range, zone: string) {
  * then a start inside it. It shows when the interviewer is free and nothing about their meetings.
  * Later weeks open only when someone asks for them.
  */
-export function ChooseForm({ suggested, soon, later, firstDay, action, candidate, interviewer, title, minutes, fallbackZone, status, box, children }: {
+export function ChooseForm({ suggested, soon, later, firstDay, action, candidate, interviewer, title, minutes, fallbackZone, status, box, booked = null, children }: {
   suggested: { id: string; start: string; week: number }[];
   soon: Free[];
   later: Free[];
@@ -82,6 +82,8 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
   status: React.ReactNode;
   /** Null while an earlier message is being answered. */
   box: Box | null;
+  /** Set when they are moving an interview that is already booked. */
+  booked?: { start: string; week: number } | null;
   children: React.ReactNode;
 }) {
   const [state, submit, pending] = useActionState(action, {});
@@ -90,7 +92,7 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
   /** True after a click on a suggested time. Only that slot is then selected, not the block around it. */
   const [slotOnly, setSlotOnly] = useState(false);
   const [showLater, setShowLater] = useState(false);
-  const [week, setWeek] = useState<number | null>(null);
+  const [week, setWeek] = useState<number | null>(booked?.week ?? null);
   const zone = useZone(fallbackZone);
   const device = useDeviceZone(fallbackZone);
   const starts = useRef<HTMLFieldSetElement>(null);
@@ -101,14 +103,16 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
   const [sent, send, sending] = useActionState(box?.action ?? (async (): Promise<FormState> => ({})), {});
 
   const interview = (at: string): Range => ({ start: at, end: new Date(Date.parse(at) + minutes * 60_000).toISOString() });
-  const startsOf = (block: Range) => startsIn({ start: new Date(block.start), end: new Date(block.end) }, minutes).map((at) => at.toISOString());
+  const startsOf = (block: Range) => startsIn({ start: new Date(block.start), end: new Date(block.end) }, minutes).map((at) => at.toISOString())
+    // Moving to the time they already have is not a choice.
+    .filter((at) => at !== booked?.start);
   const holder = (at: string, blocks: Block[]) => blocks.find((block) => startsOf(block).includes(at));
 
-  const near: Block[] = soon.map((block) => ({ ...block, kind: "soon" }));
+  const near = soon.map((block): Block => ({ ...block, kind: "soon" })).filter((block) => startsOf(block).length > 0);
   // A suggested time is held, so it stays available when the rest of the calendar could not be read.
   const alone = suggested.filter((time) => !holder(time.start, near)).map((time): Block => ({ ...interview(time.start), week: time.week, kind: "soon" }));
   const first = [...near, ...alone].sort((a, b) => a.start.localeCompare(b.start));
-  const extra = later.map((block): Block => ({ ...block, kind: "later" }));
+  const extra = later.map((block): Block => ({ ...block, kind: "later" })).filter((block) => startsOf(block).length > 0);
   const all = [...first, ...extra];
   const visible = showLater || !first.length ? all : first;
 
@@ -161,7 +165,7 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
     place(range).flatMap((piece, n) => (piece.day === day ? [{ n, style: { top: y(piece.from), height: (piece.to - piece.from) * PX } }] : []));
   /** A suggested time is drawn over the top of this block, so the block's own label would repeat it. */
   const covered = (day: string, top: number) =>
-    suggested.some((time) => on(day, interview(time.start)).some(({ style }) => style.top < top + LABEL && style.top + style.height > top));
+    [...suggested, ...(booked ? [booked] : [])].some((time) => on(day, interview(time.start)).some(({ style }) => style.top < top + LABEL && style.top + style.height > top));
 
   /** "12:30 - 3:00 PM", with AM or PM on both only when they differ. Narrow columns leave it out. */
   const label = (from: number, to: number) => {
@@ -174,7 +178,7 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
 
   return (
     <div className={s.scheduler}>
-      <header className={s.schedulerHead}><h1>Choose your interview time</h1>{status}</header>
+      <header className={s.schedulerHead}><h1>{booked ? "Change your interview time" : "Choose your interview time"}</h1>{status}</header>
       <div className={s.details}>
         <dl>
           <Detail icon="job" name="Interview"><div className={s.field}>{title}</div></Detail>
@@ -268,6 +272,11 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
                   {style.height >= 30 && <span aria-hidden="true" suppressHydrationWarning>{shortLabel(interview(time.start))}</span>}
                 </button>
               )))}
+              {booked && on(day, interview(booked.start)).map(({ n, style }) => (
+                <div key={n} className={s.current} style={style} suppressHydrationWarning>
+                  {n === 0 && <span><span className="sr-only">Your current time, </span>{shortLabel(interview(booked.start))}</span>}
+                </div>
+              ))}
               {chosen && on(day, chosen).map(({ n, style }) => (
                 <div key={n} className={s.chosen} style={style} aria-hidden="true" suppressHydrationWarning>
                   {n === 0 && <span>{shortLabel(chosen)}</span>}
@@ -277,8 +286,9 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
           ))}
         </div>
         <ul className={s.key}>
+          {booked && shown(interview(booked.start)) && <li className={s.keyCurrent}>Your current time</li>}
           {suggested.some((time) => shown(interview(time.start))) && <li className={s.keySuggested}>Suggested times</li>}
-          {first.some(shown) && <li className={s.keyFree}>Other available times</li>}
+          {first.some(shown) && <li className={s.keyFree}>{booked ? "Available times" : "Other available times"}</li>}
           {visible.some((block) => block.kind === "later" && shown(block)) && <li className={s.keyLater}>{interviewer.name} has to confirm</li>}
         </ul>
         {(hasMore || noneFits) && (
@@ -310,6 +320,7 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
       <form action={submit} className={s.foot}>
         <input type="hidden" name="timezone" value={zone} />
         <input type="hidden" name="message" value={message} />
+        {booked && <input type="hidden" name="move" value="1" />}
         {/* A suggested time has an id because it is held. The others are sent as their start. */}
         <input type="hidden" name="slot" value={chosen ? (suggested.find((time) => time.start === chosen.start)?.id ?? chosen.start) : ""} />
         {!slotOnly && possible.length > 1 && chosenBlock && (
@@ -340,7 +351,7 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
         </p>
         <button type="button" className={s.secondary} disabled={!chosenBlock || pending} onClick={() => setOpen(null)}>Clear</button>
         <button type="submit" className={s.primary} disabled={!chosen || pending}>
-          {pending ? "Saving..." : asks ? `Ask ${interviewer.name.split(" ")[0]} to confirm` : "Confirm this time"}
+          {pending ? "Saving..." : asks ? `Ask ${interviewer.name.split(" ")[0]} to confirm` : booked ? "Move to this time" : "Confirm this time"}
         </button>
       </form>
     </div>

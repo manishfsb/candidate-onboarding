@@ -38,6 +38,7 @@ export async function checkInterview(db: Db, id: string): Promise<boolean> {
     // The person was rejected, but the cleanup did not run.
     await closeInterview(db, id, { onlyIfLeft: true });
     await dropPastOptions(db, id);
+    await dropPastMove(db, id);
     let settled = await settle(id);
     if (await readConfirmation(db, id)) settled = await settle(id);
     await remind(db, id);
@@ -54,7 +55,7 @@ const MAX_REFUSED = 3;
 /** Reads the interviewer's answer to the invite for a later time. True when it changed something. */
 async function readConfirmation(db: Db, id: string): Promise<boolean> {
   const i = await findInterview(db, "id", id);
-  if (i?.status !== "awaiting_interviewer") return false;
+  if (!i || !["awaiting_interviewer", "confirmed"].includes(i.status)) return false;
   const slot = (await slotsOf(db, id)).find((s) => s.status === "awaiting_interviewer" && isInvited(i, s.id));
   if (!slot || !isPlaced(slot.hold_event_id) || slot.starts_at <= new Date()) return false;
   const answer = await calendar().rsvp(homeOf(i, slot.hold_event_id), slot.hold_event_id, i.interviewer_email);
@@ -67,15 +68,30 @@ async function readConfirmation(db: Db, id: string): Promise<boolean> {
   return db.tx(async (t) => {
     const now = await lockInterview(t, id);
     const [open] = await t.query("select 1 from interview_slots where id = $1 and status = 'awaiting_interviewer'", [slot.id]);
-    if (now.status !== "awaiting_interviewer" || !open) return false;
+    if (!["awaiting_interviewer", "confirmed"].includes(now.status) || !open) return false;
+    const booked = now.status === "confirmed";
     await releaseSlots(t, id, ["awaiting_interviewer"]);
     const requests = now.requests.map((r) =>
-      r.invite === slot.id ? { ...r, refused_at: new Date().toISOString(), outcome: `${i.interviewer_name} cannot make that time. Please choose another one.` } : r);
+      r.invite === slot.id ? { ...r, refused_at: new Date().toISOString(), outcome: `${i.interviewer_name} cannot make that time. ${booked ? "Your interview stays at the time below." : "Please choose another one."}` } : r);
     await saveRequests(t, id, requests);
-    await t.query("update interviews set status = 'awaiting_candidate' where id = $1", [id]);
+    if (!booked) await t.query("update interviews set status = 'awaiting_candidate' where id = $1", [id]);
     if (requests.filter((r) => r.refused_at).length >= MAX_REFUSED)
       await needPerson(t, id, `${i.interviewer_name} said no to ${MAX_REFUSED} times that ${i.candidate_name} chose. Suggested: agree a time with both.`);
     return true;
+  });
+}
+
+/** Drops a wish to move that nobody answered before one of the two times came. The booking stays. */
+async function dropPastMove(db: Db, id: string) {
+  await db.tx(async (t) => {
+    const i = await lockInterview(t, id);
+    if (i.status !== "confirmed") return;
+    const slots = await slotsOf(t, id);
+    const [asked, booked] = ["awaiting_interviewer", "confirmed"].map((status) => slots.find((s) => s.status === status));
+    if (!asked || !booked || (asked.starts_at > new Date() && booked.starts_at > new Date())) return;
+    await releaseSlots(t, id, ["awaiting_interviewer"]);
+    await saveRequests(t, id, i.requests.map((r) => (r.invite === asked.id
+      ? { ...r, refused_at: new Date().toISOString(), told: true, outcome: `${i.interviewer_name} did not answer in time. Your interview stays at the time below.` } : r)));
   });
 }
 
@@ -118,7 +134,8 @@ async function remind(db: Db, id: string) {
   if (!i) return;
   const { nudgeAfterHours, flagAfterNudgeHours } = config.scheduling;
 
-  if (i.status === "awaiting_interviewer") {
+  const wantsMove = i.status === "confirmed" && (await slotsOf(db, id)).some((s) => s.status === "awaiting_interviewer");
+  if (i.status === "awaiting_interviewer" || wantsMove) {
     const question = i.requests.findLast((r) => r.proposed.length);
     if (question && olderThan(question.at, nudgeAfterHours))
       await flagQuestion(db, id, question.id, `${i.interviewer_name} has not answered the time request for ${nudgeAfterHours} hours. Suggested: ask them directly.`);

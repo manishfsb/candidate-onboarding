@@ -38,6 +38,12 @@ export function PickForm({ options, action, label, fallbackZone }: {
   );
 }
 
+/** A single button that needs no other input. */
+export function ActionButton({ action, label }: { action: () => Promise<void>; label: string }) {
+  const [, submit, pending] = useActionState(action, undefined);
+  return <form action={submit}><button type="submit" disabled={pending} className={s.secondary}>{pending ? "Saving..." : label}</button></form>;
+}
+
 export function MessageForm({ action, label, title, hint, placeholder, required, fallbackZone, maxLength, seen }: {
   action: Action; label: string; title: string; hint: string; placeholder: string;
   required: boolean; fallbackZone: string; maxLength: number;

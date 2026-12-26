@@ -1,13 +1,14 @@
 "use server";
 
 import { refresh, revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { getDb, type Db } from "@/lib/db";
 import { closeInterview, resetOptions, resolveNotice } from "./cancel";
 import { checkInterview } from "./jobs";
 import { beginScheduling } from "./offer";
-import { approveTime, askForTime, declineTimes, pickOpenTime, pickTime, ScheduleError } from "./respond";
+import { approveTime, askForTime, declineTimes, keepBooked, pickOpenTime, pickTime, ScheduleError } from "./respond";
 import { settle } from "./settle";
 
 export interface FormState {
@@ -40,7 +41,16 @@ export async function chooseTime(token: string, _state: FormState, form: FormDat
   if (!field(form, "slot")) return { error: "Choose a time first." };
   const [slot, timezone] = [field(form, "slot"), field(form, "timezone") || null];
   // A suggested time has an id because it is held. Any other free time is sent as its start.
-  return respond(form, (db) => (UUID.test(slot) ? pickTime : pickOpenTime)(db, String(token), slot, timezone, field(form, "message")));
+  const [note, move] = [field(form, "message"), field(form, "move") === "1"];
+  const result = await respond(form, (db) =>
+    UUID.test(slot) ? pickTime(db, String(token), slot, timezone, note) : pickOpenTime(db, String(token), slot, timezone, note, move));
+  // Back from the calendar to the booking.
+  if (move && !result.error) redirect(`/interview/${encodeURIComponent(String(token))}`);
+  return result;
+}
+
+export async function keepTime(token: string) {
+  await respond(new FormData(), (db) => keepBooked(db, String(token)));
 }
 
 export async function requestTime(token: string, _state: FormState, form: FormData): Promise<FormState> {

@@ -125,7 +125,7 @@ function Message({ r, i }: { r: TimeRequest; i: Interview }) {
     <div className={s.request}>
       <p>
         <strong>{r.from === "candidate" ? i.candidate_name : i.interviewer_name}</strong>{" "}
-        {r.invite ? "chose a later time" : r.with_booking ? "added a note when choosing a time" : r.from === "candidate" ? "wrote" : r.text ? "declined" : "declined without a reason"}{" "}
+        {r.moved_from ? "moved the interview" : r.invite ? "chose a later time" : r.with_booking ? "added a note when choosing a time" : r.from === "candidate" ? "wrote" : r.text ? "declined" : "declined without a reason"}{" "}
         <span className={s.sub}><LocalTime at={new Date(r.at)} /></span>
       </p>
       {r.text && <blockquote className={s.quote}>{r.text}</blockquote>}

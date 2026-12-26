@@ -21,8 +21,9 @@ export const canStart = (blocks: TimeRange[], at: Date) =>
  * Reads the interviewer's calendar now. These times are not held, so they are read again when
  * someone picks one. Only free times leave this function, never what the interviewer is doing.
  *
- * In the first two weeks, the times held for this candidate count as free: without that, their
- * own suggestions would cut a free afternoon into pieces.
+ * In the first two weeks, the times held or booked for this candidate count as free: without that,
+ * their own suggestions would cut a free afternoon into pieces, and a booked interview could not
+ * move by half an hour. Times of other candidates never count as free.
  */
 export async function openTimes(db: Db, i: Interview): Promise<OpenTimes> {
   const timezone = i.interviewer_timezone;
