@@ -4,7 +4,7 @@ import { InterviewPanel } from "@/features/interview/panel";
 import { OfferPanel } from "@/features/offer/panel";
 import { OnboardingPanel } from "@/features/onboarding/panel";
 import { SchedulingPanel } from "@/features/scheduling/panel";
-import { ScreeningPanel } from "@/features/screening/panel";
+import { ResearchPanel, ScreeningPanel } from "@/features/screening/panel";
 import { getDb } from "@/lib/db";
 
 /** Shared by all phases. Edit your phase's panel, not this file. */
@@ -24,8 +24,11 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
     <>
       <h1 className="text-2xl font-semibold">{candidate.full_name}</h1>
       <p className="mb-6 text-stone-600">{candidate.title}</p>
-      <ProfilePanel applicationId={id} />
-      <ScreeningPanel applicationId={id} />
+      <ProfilePanel
+        applicationId={id}
+        screening={<ScreeningPanel applicationId={id} />}
+        research={<ResearchPanel applicationId={id} />}
+      />
       <SchedulingPanel applicationId={id} />
       <InterviewPanel applicationId={id} />
       <OfferPanel applicationId={id} />

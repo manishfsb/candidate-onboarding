@@ -1,12 +1,14 @@
-import { MockLabel, Panel } from "@/components/panel";
+import { MockLabel } from "@/components/panel";
+import { LocalTime } from "@/features/dashboard/local-time";
 import { getDb } from "@/lib/db";
 import { researchNow, screenNow } from "./actions";
 import { AutoRefresh } from "./auto-refresh";
 import { experienceWarning } from "./experience";
 import { STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
 import { RunButton } from "./run-button";
-import type { Level } from "./rubric";
+import { isOptional, type Level } from "./rubric";
 import type { StoredScreening } from "./score";
+import s from "./screening.module.css";
 
 interface Application {
   screening_state: "pending" | "running" | "done" | "failed";
@@ -38,10 +40,11 @@ const LEVEL_LABELS: Record<Level, string> = {
 const CONFIDENCE = {
   high: "High confidence",
   medium: "Medium confidence",
-  low: "Low confidence, not confirmed",
+  low: "Not confirmed",
   no_match: "No match",
 };
 
+/** The first card on the candidate profile. The facts taken from the resume are in Background. */
 export async function ScreeningPanel({ applicationId }: { applicationId: string }) {
   const db = await getDb();
   const [application] = await db.query<Application>(
@@ -55,21 +58,16 @@ export async function ScreeningPanel({ applicationId }: { applicationId: string 
      where application_id = $1 order by id desc limit 1`,
     [applicationId],
   );
-  const [research] = await db.query<ResearchRow>(
-    `select result, is_mock, created_at, created_at < now() - make_interval(mins => $2) as stuck
-     from research_profiles where application_id = $1 order by id desc limit 1`,
-    [applicationId, STUCK_AFTER_MINUTES],
-  );
   if (!application) return null;
   return (
-    <Panel title="AI screening and research">
+    <section className={s.card}>
+      <h2>AI screening {screening?.is_mock && <MockLabel />}</h2>
       {screening ? (
         <Screening row={screening} />
       ) : (
         <NotScreened application={application} action={screenNow.bind(null, applicationId)} />
       )}
-      <Research row={research} screened={!!screening} action={researchNow.bind(null, applicationId)} />
-    </Panel>
+    </section>
   );
 }
 
@@ -81,7 +79,7 @@ function NotScreened({ application, action }: { application: Application; action
       {state === "failed" ? (
         <Problem title="Screening failed." detail={error} />
       ) : (
-        <p>
+        <p className={s.text}>
           {running && "Screening is running. The score will appear here."}
           {state === "running" && stuck && "Screening stopped before it finished."}
           {state !== "running" && "Not screened yet."}
@@ -103,14 +101,20 @@ function Screening({ row }: { row: ScreeningRow }) {
   // The separate ratings disagree about whether this candidate passes.
   const borderline = low < threshold && high >= threshold;
   const experience = result.experience && experienceWarning(result.experience);
-  const claimOnly = result.experience?.calculated === null;
+  const passed = score >= threshold;
   return (
     <>
-      <p>
-        <strong className="text-lg">{score}</strong> / 100. Shortlist threshold: {threshold}.{" "}
-        {row.is_mock && <MockLabel />} <When date={row.created_at} />
-      </p>
-      <p>{result.rationale}</p>
+      <div className={s.score}>
+        <strong>{score}</strong>
+        <div>
+          <b>{passed ? "Meets" : "Below"}</b> the shortlist threshold of {threshold}
+          <div className={s.track} data-passed={passed} aria-hidden="true">
+            <i style={{ width: `${score}%` }} />
+            <u style={{ left: `${threshold}%` }} />
+          </div>
+        </div>
+      </div>
+      <p className={s.text}>{result.rationale}</p>
       {borderline && (
         <Warning>
           Borderline: separate ratings gave {low} to {high}, on both sides of the threshold. Read the resume yourself.
@@ -125,53 +129,85 @@ function Screening({ row }: { row: ScreeningRow }) {
       {result.addressed_to_ai && (
         <Warning>This resume contains text aimed at an AI screener. It was ignored. Read the resume yourself.</Warning>
       )}
-      <div className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
-        <List title="Strengths" items={result.strengths} />
-        <List title="Gaps" items={result.gaps} />
-        <List title="Achievements" items={result.achievements} />
-        <List title="Past employers" items={result.employers} />
-        <List title="Education" items={result.education} />
+      <div className={s.columns}>
         <div>
-          <h3 className="font-medium">Skills and experience</h3>
-          <p>{claimOnly ? "Years not confirmed" : `${result.years_experience} years`}. {result.skills.join(", ")}</p>
+          <h3>Strengths</h3>
+          <Bullets items={result.strengths} kind="strengths" />
+        </div>
+        <div>
+          <h3>Gaps</h3>
+          <Bullets items={result.gaps} kind="gaps" />
         </div>
       </div>
-      {result.requirements && (
-        <div>
-          <h3 className="font-medium">How the score was reached</h3>
-          <ul className="list-disc pl-5">
-            {result.requirements.map((r, i) => (
-              <li key={i}>
-                {r.requirement}: <strong>{LEVEL_LABELS[r.level]}</strong>. {r.reason}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <p className="text-stone-600">AI advice only. A person makes every rejection and offer decision.</p>
+      {result.requirements && <Reasons requirements={result.requirements} />}
+      <p className={s.note}>
+        Scored <LocalTime at={row.created_at} />. AI advice only. A person makes every rejection and offer decision.
+      </p>
     </>
   );
 }
 
-function Research(props: { row?: ResearchRow; screened: boolean; action: () => Promise<void> }) {
-  const { row, screened, action } = props;
+function Reasons({ requirements }: { requirements: NonNullable<StoredScreening["requirements"]> }) {
+  const groups = [
+    { title: "Required", items: requirements.filter((r) => !isOptional(r.requirement)) },
+    { title: "Nice to have", items: requirements.filter((r) => isOptional(r.requirement)) },
+  ];
+  return (
+    <details className={s.reasons}>
+      <summary>How the score was reached</summary>
+      {groups.map(({ title, items }) => items.length > 0 && (
+        <div key={title}>
+          <h3>{title}</h3>
+          <ul>
+            {items.map((r, i) => (
+              <li key={i}>
+                <span>{r.requirement.replace(/^nice to have:\s*/i, "").replace(/\.$/, "")}</span>
+                <span className={s.level} data-level={r.level}>{LEVEL_LABELS[r.level]}</span>
+                <p>{r.reason}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </details>
+  );
+}
+
+/** What Claude found online. Shown under the links that the applicant gave. */
+export async function ResearchPanel({ applicationId }: { applicationId: string }) {
+  const db = await getDb();
+  const [application] = await db.query<{ screened: boolean; shortlisted: boolean }>(
+    `select status = 'shortlisted' as shortlisted,
+            exists (select 1 from screenings where application_id = a.id) as screened
+     from applications a where id = $1`,
+    [applicationId],
+  );
+  const [row] = await db.query<ResearchRow>(
+    `select result, is_mock, created_at, created_at < now() - make_interval(mins => $2) as stuck
+     from research_profiles where application_id = $1 order by id desc limit 1`,
+    [applicationId, STUCK_AFTER_MINUTES],
+  );
+  if (!row && !application?.screened) return null;
   const state = row?.result.state;
   const running = state === "running" && !row?.stuck;
-  if (!row && !screened) return null;
   return (
-    <div className="space-y-2 pt-4">
-      <h3 className="font-semibold">Online research</h3>
-      {!row && <p>Not researched yet. This starts by itself when the candidate is shortlisted.</p>}
+    <div className={`${s.card} ${s.findings}`}>
+      <h3>Online research {row?.is_mock && <MockLabel />}</h3>
+      {!row && (
+        <p className={s.text}>
+          Not researched yet.{!application?.shortlisted && " This starts by itself when the candidate is shortlisted."}
+        </p>
+      )}
       {running && (
-        <p role="status">
+        <p role="status" className={s.text}>
           Checking LinkedIn, X, GitHub and portfolio pages. This can take a few minutes. <AutoRefresh />
         </p>
       )}
-      {state === "running" && !running && <p>Research stopped before it finished.</p>}
+      {state === "running" && !running && <p className={s.text}>Research stopped before it finished.</p>}
       {state === "failed" && <Problem title="Research failed. The screening is not affected." detail={row?.result.error} />}
       {row && !state && <Findings row={row} />}
-      {screened && !running && (!row || state) && (
-        <form action={action}>
+      {application?.screened && !running && (!row || state) && (
+        <form action={researchNow.bind(null, applicationId)}>
           <RunButton label={row ? "Try again" : "Research now"} busy="Researching..." />
         </form>
       )}
@@ -181,66 +217,59 @@ function Research(props: { row?: ResearchRow; screened: boolean; action: () => P
 
 function Findings({ row }: { row: ResearchRow }) {
   const { brief, profiles, discrepancies } = row.result;
+  const confirmed = profiles.some((p) => p.confidence === "high" || p.confidence === "medium");
   return (
     <>
-      <p>
-        {brief} {row.is_mock && <MockLabel />} <When date={row.created_at} />
-      </p>
-      <ul className="space-y-2">
+      <p className={s.text}>{brief}</p>
+      <ul className={s.profiles}>
         {profiles.map((profile, i) => (
           <li key={i}>
-            <strong>{PLATFORMS[profile.platform]}</strong>: {CONFIDENCE[profile.confidence]}.{" "}
-            <Source url={profile.url} label="Open profile" /> {profile.match_reason}
-            <Bullets items={profile.findings} />
+            <header>
+              {PLATFORMS[profile.platform]}
+              <span className={s.level} data-level={profile.confidence}>{CONFIDENCE[profile.confidence]}</span>
+              <Source url={profile.url} label="Open profile" />
+            </header>
+            <p>{profile.match_reason}</p>
+            {profile.findings.length > 0 && <Bullets items={profile.findings} />}
           </li>
         ))}
       </ul>
-      <h4 className="font-medium">Differences between the resume and online profiles</h4>
-      {discrepancies.length ? (
-        <ul className="space-y-1">
+      {(confirmed || discrepancies.length > 0) && <h3>Differences from the resume</h3>}
+      {confirmed && !discrepancies.length && <p className={s.text}>None found.</p>}
+      {discrepancies.length > 0 && (
+        <ul className={s.conflicts}>
           {discrepancies.map((d, i) => (
-            <li key={i}>
+            <li key={i} data-severity={d.severity}>
               <strong>{d.severity === "major" ? "Major" : "Minor"}</strong>: the resume says “{d.resume_says}”, online says
               “{d.online_says}”. <Source url={d.source_url} label="Source" />
             </li>
           ))}
         </ul>
-      ) : (
-        <p>
-          {profiles.some((p) => p.confidence === "high" || p.confidence === "medium")
-            ? "None found."
-            : "Not checked, because no profile was confirmed."}
-        </p>
       )}
+      <p className={s.note}>
+        Researched <LocalTime at={row.created_at} />
+        {!confirmed && ". No profile was confirmed, so nothing could be compared with the resume"}.
+      </p>
     </>
   );
 }
 
 function Warning({ children }: { children: React.ReactNode }) {
-  return <p className="rounded bg-amber-50 p-2 text-amber-900">{children}</p>;
+  return <p className={s.warning}>{children}</p>;
 }
 
 function Problem({ title, detail }: { title: string; detail?: string | null }) {
   return (
-    <p className="rounded bg-red-50 p-2 text-red-900">
+    <p className={s.problem}>
       <strong>{title}</strong> {detail}
     </p>
   );
 }
 
-function List({ title, items }: { title: string; items: string[] }) {
+function Bullets({ items, kind }: { items: string[]; kind?: "strengths" | "gaps" }) {
+  if (!items.length) return <p className={s.note}>None found.</p>;
   return (
-    <div>
-      <h3 className="font-medium">{title}</h3>
-      {items.length ? <Bullets items={items} /> : <p>None found.</p>}
-    </div>
-  );
-}
-
-function Bullets({ items }: { items: string[] }) {
-  if (!items.length) return null;
-  return (
-    <ul className="list-disc pl-5">
+    <ul className={s.list} data-kind={kind}>
       {items.map((item, i) => (
         <li key={i}>{item}</li>
       ))}
@@ -252,12 +281,8 @@ function Source({ url, label }: { url: string | null; label: string }) {
   const href = webUrl(url);
   if (!href) return null;
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer nofollow" className="underline">
+    <a href={href} target="_blank" rel="noopener noreferrer nofollow">
       {label}
     </a>
   );
-}
-
-function When({ date }: { date: Date }) {
-  return <span className="text-stone-600">{date.toISOString().slice(0, 16).replace("T", " ")} UTC</span>;
 }

@@ -8,9 +8,10 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
     "select status from offers where application_id = $1 and status <> 'withdrawn'",
     [applicationId],
   );
+  if (!offer) return null;
   return (
     <Panel title="Offer">
-      <p>{offer ? `Offer ${offer.status}.` : "No offer yet."}</p>
+      <p>Offer {offer.status}.</p>
     </Panel>
   );
 }

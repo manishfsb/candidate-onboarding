@@ -8,7 +8,9 @@
 2. **Extract.** Claude lists facts only: skills, education, jobs with dates, achievements, and any total years the candidate claims. Code adds up the years from the job dates (`experience.ts`), counting overlaps once.
 3. **Remove.** Code removes the name, contact details, graduation years and job dates. Each job keeps its length, such as "2.3 years".
 4. **Score.** Claude rates each job requirement three separate times and must name the facts behind each rating. Code takes the middle rating of each and calculates the score, so the same ratings always give the same score. A requirement about years cannot be rated higher than the job dates allow, and a claim without dates counts as weak. The points are in `rubric.ts`. An identical resume for an identical job reuses its earlier score.
-5. **Save.** The score and the status change are saved in one transaction. A score at or above the job's `shortlist_threshold` moves the candidate to Shortlisted. A lower score stays in Screened. AI never rejects anyone.
+5. **Save.** The score and the status change are saved in one transaction. A score at or above the job's `shortlist_threshold` moves the candidate to Shortlisted. A lower score stays in Screened. AI never rejects anyone. The default threshold is 60.
+
+After the points or a job's threshold change, run `npm run scores:recalculate`. It uses the saved ratings, so it makes no AI calls. It can shortlist someone who now passes, but never moves anyone back or changes a person's decision.
 
 `npm run eval:screening` checks the scoring against the real model. It needs `ANTHROPIC_API_KEY` and costs money.
 
@@ -16,7 +18,7 @@ The panel warns the recruiter when the claimed years are at least one year above
 
 ## Research
 
-`researchApplication(applicationId)` runs only for shortlisted candidates.
+Research starts by itself when a candidate is shortlisted, by AI or by a person. "Research now" on the profile starts it for any other screened candidate. Finished research is kept and not repeated.
 
 1. **Collect links.** Links come from the application and the resume. GitHub's API gives the owner's name, employer, website and X account.
 2. **Search.** Claude uses web search and page reading to look for LinkedIn, X, and GitHub or portfolio pages, and compares them with the resume.
@@ -38,7 +40,7 @@ The panel warns the recruiter when the claimed years are at least one year above
 
 ## Model
 
-Every request uses `claudeModel` in `src/lib/config.ts`, now Claude Haiku 5.5 because of its low price. It passed all 10 checks in `npm run eval:screening` on 2026-12-25, for about 3 cents. Online research is not covered by those checks, and no larger model has been compared. To compare, change that line and run `npm run eval:screening` again. Haiku cannot pass a declined request to another model, so a declined resume goes to a person.
+Every request uses `claudeModel` in `src/lib/config.ts`, now Claude Haiku 5.5 because of its low price. It passed all 10 checks in `npm run eval:screening` on 2026-12-25, for about 3 cents. Online research is not covered by those checks. It ran on three invented candidates and correctly confirmed no profile, for about 5 cents each. No larger model has been compared. To compare, change that line and run `npm run eval:screening` again. Haiku cannot pass a declined request to another model, so a declined resume goes to a person.
 
 ## Mocks
 

@@ -12,9 +12,9 @@ export async function SchedulingPanel({ applicationId }: { applicationId: string
      where i.application_id = $1 order by s.starts_at`,
     [applicationId],
   );
+  if (!slots.length) return null;
   return (
     <Panel title="Scheduling">
-      {slots.length === 0 && <p>No interview times yet.</p>}
       <ul>
         {slots.map((s) => (
           <li key={s.id}>

@@ -8,9 +8,10 @@ export async function OnboardingPanel({ applicationId }: { applicationId: string
     "select joined_at from onboarding where application_id = $1",
     [applicationId],
   );
+  if (!row) return null;
   return (
     <Panel title="Slack onboarding">
-      <p>{row?.joined_at ? "Joined Slack." : row ? "Invited, has not joined yet." : "Not invited yet."}</p>
+      <p>{row.joined_at ? "Joined Slack." : "Invited, has not joined yet."}</p>
     </Panel>
   );
 }

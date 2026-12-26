@@ -47,12 +47,14 @@ function Navigation({ profile }: { profile: Profile }) {
 function Background({ profile }: { profile: Profile }) {
   const result = profile.screening_state === "done" ? ScreeningResult.safeParse(profile.result).data : undefined;
   const pending = profile.screening_state === "pending" || profile.screening_state === "running";
+  // The number is the candidate's own claim when no job has usable dates.
+  const confirmed = (profile.result as { experience?: { calculated: number | null } } | null)?.experience?.calculated !== null;
   return <section className={s.background}>
     <h2>Background {result && profile.is_mock && <MockLabel/>}</h2>
     {result ? <dl>
       <div>
         <dt><Icon name="job" size={16}/>Experience</dt>
-        <dd>{result.years_experience} {result.years_experience === 1 ? "year" : "years"}
+        <dd>{confirmed ? `${result.years_experience} ${result.years_experience === 1 ? "year" : "years"}` : "Years not confirmed"}
           {result.employers.length > 0 && <span> · {result.employers.join(", ")}</span>}
         </dd>
       </div>
@@ -82,7 +84,7 @@ function webLink(value: string | null) {
   return url;
 }
 
-function OnlineProfiles({ profile }: { profile: Profile }) {
+function OnlineProfiles({ profile, children }: { profile: Profile; children: React.ReactNode }) {
   const linkedin = webLink(profile.linkedin_url);
   const portfolio = webLink(profile.portfolio_url);
   const github = portfolio && /(^|\.)github\.com$/i.test(portfolio.hostname);
@@ -104,11 +106,20 @@ function OnlineProfiles({ profile }: { profile: Profile }) {
           : <div key={name}>{label}</div>;
       })}
     </div>
-    <p>Links supplied by the applicant. Research findings will appear here.</p>
+    <p className={s.supplied}>Links supplied by the applicant.</p>
+    {children}
   </section>;
 }
 
-export async function ProfilePanel({ applicationId }: { applicationId: string }) {
+interface Slots {
+  applicationId: string;
+  /** Phase 2B's card. The score is what a recruiter looks for first. */
+  screening?: React.ReactNode;
+  /** Phase 2C's findings, shown with the links they are about. */
+  research?: React.ReactNode;
+}
+
+export async function ProfilePanel({ applicationId, screening, research }: Slots) {
   const db = await getDb();
   const [profile] = await db.query<Profile>(
     `with peers as (
@@ -152,8 +163,9 @@ export async function ProfilePanel({ applicationId }: { applicationId: string })
     </div>
     <div className={s.dashboard}>
       <div className={s.overview}>
+        {screening}
         <Background profile={profile}/>
-        <OnlineProfiles profile={profile}/>
+        <OnlineProfiles profile={profile}>{research}</OnlineProfiles>
         <details className={s.history}>
           <summary>
             Activity <span>{history.length}</span>

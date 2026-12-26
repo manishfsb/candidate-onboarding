@@ -124,7 +124,7 @@
 .sources a:nth-child(2) .mark { background: #e6f3f7; color: #127284; }
 .sources a:last-child .mark { background: var(--ink); color: white; }
 .sources small { display: block; color: var(--sub); font-size: 11.5px; font-weight: 400; }
-.research p { margin-top: 13px; color: var(--sub); font-size: 12px; }
+.research .supplied { margin-top: 13px; color: var(--sub); font-size: 12px; }
 .review {
   scroll-margin-top: 64px;
   background: #1c2b47;

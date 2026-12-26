@@ -19,14 +19,15 @@ export interface Criterion {
 /** How the main-work criterion is saved, because its full text lists every responsibility. */
 export const MAIN_WORK = "Direct experience with the main work";
 
+export const isOptional = (text: string) =>
+  /\b(is|are|would be) a (big )?plus\b|nice to have|\bpreferred\b|\bbonus\b/i.test(text);
+
 /** The job's own requirements, plus one check of direct experience with the work itself. */
 export function criteriaFor(job: { requirements: string[]; responsibilities: string[] }): Criterion[] {
   return [
     ...job.requirements.map((text) => ({
       text,
-      kind: /\b(is|are|would be) a (big )?plus\b|nice to have|\bpreferred\b|\bbonus\b/i.test(text)
-        ? ("bonus" as const)
-        : ("required" as const),
+      kind: isOptional(text) ? ("bonus" as const) : ("required" as const),
     })),
     { text: `Direct experience with the main work: ${job.responsibilities.join("; ")}`, kind: "responsibilities" },
   ];

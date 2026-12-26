@@ -6,7 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { beginResearch, researchApplication, screenApplication } from "@/features/screening";
-import { ScreeningPanel } from "@/features/screening/panel";
+import { ResearchPanel, ScreeningPanel } from "@/features/screening/panel";
 import { recalculate } from "@/features/screening/recalculate";
 import { asksForYears, experienceWarning, highestLevelForYears, measureExperience } from "@/features/screening/experience";
 import { checkResearch, webUrl } from "@/features/screening/research";
@@ -157,7 +157,9 @@ async function shortlisted() {
   return id;
 }
 
-const panel = async (id: string) => renderToStaticMarkup((await ScreeningPanel({ applicationId: id }))!);
+const panel = async (id: string) =>
+  renderToStaticMarkup(await ScreeningPanel({ applicationId: id })) +
+  renderToStaticMarkup(await ResearchPanel({ applicationId: id }));
 
 describe("reading resumes", () => {
   it("reads the text of a DOCX file", async () => {
@@ -415,7 +417,6 @@ describe("years of experience", () => {
     answers(facts({ stated_years: 3, roles: [job(null, null, null)] }), assessment(60));
     await startScreening(id);
     const html = await panel(id);
-    expect(html).toContain("Years not confirmed");
     expect(html).toContain("no job has usable dates to support it");
     expect(html).not.toContain("3 years. ");
   });
@@ -952,7 +953,7 @@ describe("panel", () => {
     const url = "https://www.linkedin.com/in/sam-rivera-example";
     generateText.mockResolvedValueOnce({ data: "notes", model: "claude-test", isMock: false, sources: [url] });
     answers(
-      facts({ addressed_to_ai: true, achievements: ["<script>alert(1)</script>"] }),
+      facts({ addressed_to_ai: true, name_on_resume: "<script>alert(1)</script>" }),
       assessment(90),
       report({
         profiles: [{ platform: "linkedin", url, confidence: "high", match_reason: "Same employer.", findings: ["Leads operations"] }],
