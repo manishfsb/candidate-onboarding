@@ -87,7 +87,11 @@ const LEVELS_FOR: Record<number, string> = {
 const ratings = (levels: string, evidence = ["R1"]) => ({
   ratings: levels.split(" ").map((level, i) => ({ criterion: i + 1, evidence, reason: `Reason ${i + 1}.`, level })),
 });
-const summary = { strengths: ["Strong SQL"], gaps: ["No payroll experience"], rationale: "The candidate fits." };
+const summary = {
+  strengths: [{ requirement: 1, text: "Strong SQL" }],
+  gaps: [{ requirement: 5, text: "No payroll experience" }],
+  rationale: "The candidate fits.",
+};
 /** One answer for each of the three rating runs, then the explanation. */
 const assess = (levels: string, evidence?: string[]) => [
   ...Array.from({ length: RATING_RUNS }, () => ratings(levels, evidence)), summary,
@@ -479,6 +483,16 @@ describe("score arithmetic", () => {
     expect(await stateOf(second)).toMatchObject({ status: "screened", screenings: [{ score: 60 }] });
   });
 
+  it("keeps a finished score when the written explanation fails", async () => {
+    const id = await newApplication();
+    answers(facts(), assess("strong strong strong strong none").slice(0, -1), new Error("overloaded"));
+    expect(await startScreening(id)).toBe("done");
+    const { status, screenings } = await stateOf(id);
+    expect(screenings).toMatchObject([{ score: 80, result: { strengths: ["Reason 1.", "Reason 2.", "Reason 3.", "Reason 4."], gaps: ["Reason 5."] } }]);
+    expect(status).toBe("shortlisted");
+    expect(await panel(id)).toContain("The written summary could not be created.");
+  });
+
   it("does not reuse a score when the same text hides different links", async () => {
     const [job] = await db.query<Parameters<typeof scoreResume>[0]["job"]>("select * from jobs where id = $1", [JOB_ID]);
     const print = (link: string) =>
@@ -500,6 +514,12 @@ describe("score arithmetic", () => {
     ]);
     expect(kinds("SQL, Python or Java preferred").map(([kind]) => kind)).toEqual(["bonus"]);
     expect(kinds("Payroll certification (preferred).").map(([kind]) => kind)).toEqual(["bonus"]);
+    expect(kinds("Must have a broker license, multiple states preferred").map(([kind]) => kind)).toEqual(["required", "bonus"]);
+    expect(kinds("U.S. payroll experience preferred").map(([kind]) => kind)).toEqual(["bonus"]);
+    expect(kinds("A Ph.D. or M.S. is preferred.").map(([kind]) => kind)).toEqual(["bonus"]);
+    expect(kinds("SQL preferred; must have a payroll license")).toEqual([
+      ["required", "must have a payroll license"], ["bonus", "SQL preferred;"],
+    ]);
     expect(kinds("Payroll experience is a strong plus").map(([kind]) => kind)).toEqual(["bonus"]);
   });
 
@@ -514,6 +534,7 @@ describe("score arithmetic", () => {
     const { prompt } = generateObject.mock.calls.find(([input]) => input.system === SUMMARY_SYSTEM)![0];
     expect(prompt.match(/"level": "weak"/g)).toHaveLength(4);
     expect(prompt).not.toContain('"level": "strong"');
+    expect(html).not.toContain("Strong SQL"); // Claude still praised it, and the rating does not support that
     expect(html).toContain("No evidence for a required item, so the score cannot go above 70");
   });
 });
@@ -926,10 +947,16 @@ describe("identity checks", () => {
     });
 
     it("lowers a GitHub account that shows no tie to the candidate", () => {
-      const result = check([profile("github", github)], { given: [github], unproven: [github] } as never);
+      const result = check([profile("github", github)], { given: [github], github: [{ url: github, shows: "nothing" }] } as never);
       expect(result.profiles[2]).toMatchObject({ confidence: "low", findings: [], match_reason: expect.stringMatching(/Nothing on the account/) });
       // Appearing in a search does not make it theirs.
-      expect(check([profile("github", github)], { found: [github], unproven: [github] } as never).profiles[2].confidence).toBe("low");
+      expect(check([profile("github", github)], { found: [github], github: [{ url: github, shows: "nothing" }] } as never).profiles[2].confidence).toBe("low");
+    });
+
+    it("never calls an account certain because of a name alone", () => {
+      const shows = (what: string) =>
+        check([profile("github", github)], { given: [github], found: [github], github: [{ url: github, shows: what }] } as never).profiles[2].confidence;
+      expect([shows("employer"), shows("name")]).toEqual(["high", "medium"]);
     });
 
     it("does not confirm a website that nobody opened", () => {
@@ -964,13 +991,15 @@ describe("identity checks", () => {
       const { system, prompt } = generateObject.mock.calls.at(-1)![0];
       expect(system).toBe(BRIEF_SYSTEM);
       expect(prompt).not.toMatch(/Works at Fernhill Labs|nightowl42|2022/);
-      expect(prompt).toMatch(/"profiles": \[\]/);
     });
 
     it("accepts a repository of a confirmed account as a source, but not of an unknown one", () => {
       const all = [discrepancy(`${github}/ledger`), discrepancy("https://github.com/stranger/ledger")];
       const result = check([profile("github", github)], { given: [github], found: [github, `${github}/ledger`] }, all);
       expect(result.discrepancies.map((d) => d.source_url)).toEqual([`${github}/ledger`]);
+      // A repository that only the candidate named was never seen.
+      const unseen = check([profile("github", github)], { given: [github, `${github}/ledger`], found: [github] }, all);
+      expect(unseen.discrepancies).toEqual([]);
     });
 
     it("does not confirm a given account that GitHub could not be asked about, even if a search shows it", async () => {
@@ -985,7 +1014,9 @@ describe("identity checks", () => {
       } finally {
         vi.unstubAllGlobals();
       }
-      expect((await stateOf(id)).research[0].result.profiles[2]).toMatchObject({ confidence: "low", findings: [] });
+      expect((await stateOf(id)).research[0].result.profiles[2]).toMatchObject({
+        confidence: "low", findings: [], match_reason: expect.stringMatching(/GitHub could not be asked/),
+      });
     });
 
     it("looks up a handle from the resume on GitHub, and follows the X account named there", async () => {
@@ -1031,12 +1062,14 @@ describe("identity checks", () => {
     });
   });
 
-  it("never lets the brief claim more than was confirmed", () => {
-    const sentences = ["Sam leads operations.", "LinkedIn confirms the job at Fernhill Labs.", "Ask about SQL."];
-    expect(joinBrief(sentences, [])).toBe("Sam leads operations. Nothing on the resume was confirmed online. Ask about SQL.");
-    expect(joinBrief(["Sam leads operations.", "Ask about SQL."], [{ platform: "linkedin" }, { platform: "github" }])).toBe(
-      "Sam leads operations. Confirmed online as the same person: LinkedIn and GitHub. Ask about SQL.",
+  it("states what was confirmed in code, and always gives 3 to 5 sentences", () => {
+    const github = "https://github.com/sam-example";
+    const checked = check([profile("linkedin", LINKEDIN), profile("github", github)], { found: [LINKEDIN, github] }, [discrepancy(LINKEDIN)]);
+    const sentences = ["Sam leads operations.", "Ask about SQL."];
+    expect(joinBrief(sentences, checked)).toBe(
+      "Sam leads operations. Confirmed online as the same person: LinkedIn and GitHub, with 1 difference from the resume to ask about. Ask about SQL.",
     );
+    expect(joinBrief(sentences, check([], {}))).toBe("Sam leads operations. Nothing on the resume was confirmed online. Ask about SQL.");
   });
 
   it("accepts only web links", () => {

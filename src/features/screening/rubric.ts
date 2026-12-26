@@ -23,15 +23,27 @@ export const MAIN_WORK = "Direct experience with the main work";
 export const isOptional = (text: string) =>
   /\b(is|are|would be) a (\w+ )?plus\b|nice to have|\bpreferred\b|\bbonus\b/i.test(text.replace(/\([^)]*\)(?=.*\w)/g, ""));
 
+const isMandatory = (text: string) => /\b(?:must|(?<!not )required)\b/i.test(text);
+
 /** "A license in one state; more states preferred" is a requirement followed by an optional extra. */
 function splitRequirement(text: string): Criterion[] {
-  // A comma often separates a list, so it counts only after a part that says it is required.
-  const parts = text.split(/(?<=[;.])\s+|(?<=^[^,]*\b(?<!not )(?:required|must)\b[^,]*,)\s+/);
+  // A full stop counts only at the end of a sentence, so "U.S. payroll" stays whole. A comma often
+  // separates a list, so it counts only after a part that says it is required.
+  const parts = text
+    .split(/(?<=;|[a-z)]{3}\.(?=\s+[A-Z]))\s+/)
+    .flatMap((part) => {
+      const [first, ...rest] = part.split(/,\s+/);
+      return rest.length && isMandatory(first) && isOptional(rest.join(", ")) ? [first, rest.join(", ")] : [part];
+    });
   const extra = parts.findIndex(isOptional);
-  if (extra <= 0) return [{ text, kind: extra === 0 ? "bonus" : "required" }];
+  if (extra < 0) return [{ text, kind: "required" }];
+  // What follows an optional part usually explains it, unless it says that it is required.
+  const required = parts.filter((part, i) => i < extra || (!isOptional(part) && isMandatory(part)));
+  const bonus = parts.filter((part) => !required.includes(part));
+  if (!required.length) return [{ text, kind: "bonus" }];
   return [
-    { text: parts.slice(0, extra).join(" ").replace(/[;,]$/, ""), kind: "required" },
-    { text: parts.slice(extra).join(" "), kind: "bonus" },
+    { text: required.join(" ").replace(/[;,]$/, ""), kind: "required" },
+    { text: bonus.join(" "), kind: "bonus" },
   ];
 }
 
