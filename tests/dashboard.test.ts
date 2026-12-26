@@ -1,0 +1,564 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import AdminLayout from "@/app/admin/layout";
+import OutboxPage from "@/app/admin/outbox/page";
+import AdminPage from "@/app/admin/candidates/page";
+import Home from "@/app/admin/page";
+import Insights from "@/app/admin/insights/page";
+import { upcomingEvents } from "@/features/dashboard/activity";
+import { stageKeys, stages } from "@/features/dashboard/stages";
+import { GET } from "@/app/api/admin/resumes/[id]/route";
+import { changeStatus, publishJob } from "@/features/dashboard/actions";
+import { listCandidates, listRoles, type SearchParams } from "@/features/dashboard/candidates";
+import { AdminNavigation } from "@/features/dashboard/navigation";
+import { boardMoves } from "@/features/dashboard/overrides";
+import { ProfilePanel } from "@/features/dashboard/panel";
+import { readStoredFile } from "@/lib/adapters/storage";
+import { migrate, openLocal, type Db } from "@/lib/db";
+import postings from "@/lib/db/fixtures/niural-jobs.json";
+import { seed } from "@/lib/db/seed";
+import { STATUSES } from "@/lib/status";
+import { seedDemo } from "./helpers/demo";
+
+const path = vi.hoisted(() => vi.fn(() => "/admin"));
+vi.mock("next/navigation", () => ({
+  usePathname: path, useSearchParams: () => new URLSearchParams(),
+  redirect: (url: string) => { throw new Error("redirect " + url); },
+}));
+const auth = vi.hoisted(() => new Headers());
+vi.mock("next/headers", () => ({ headers: async () => auth }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/adapters/storage", () => ({
+  saveFile: vi.fn(), prepareStorage: vi.fn(), readStoredFile: vi.fn(),
+}));
+
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const admin = `Basic ${Buffer.from("admin:test-password").toString("base64")}`;
+let db: Db;
+
+beforeAll(async () => {
+  vi.stubEnv("ADMIN_PASSWORD", "test-password");
+  db = await openLocal();
+  await migrate(db);
+  vi.stubGlobal("__db", Promise.resolve(db));
+});
+
+beforeEach(async () => {
+  auth.set("authorization", admin);
+  await db.query("truncate interviewers, candidates cascade");
+  await seedDemo(db);
+  vi.clearAllMocks();
+});
+
+const page = async (params: SearchParams = {}) =>
+  renderToStaticMarkup(await AdminPage({ searchParams: Promise.resolve(params) }));
+const profile = async (n: number) => renderToStaticMarkup(await ProfilePanel({ applicationId: id(n) }));
+const ids = async (params: SearchParams) => (await listCandidates(params)).rows.map((row) => row.id);
+
+describe("dashboard navigation", () => {
+  it("places Show more after the fourth role only when more jobs are available", async () => {
+    const roles = await listRoles();
+    const nav = (count: number) => renderToStaticMarkup(createElement(AdminNavigation, { roles: roles.slice(0, count) }));
+    const [jobs, afterJobs] = nav(5).split('id="your-jobs"')[1].split("</nav>");
+    expect(jobs.match(/href="\/admin\/candidates\?role=/g)).toHaveLength(4);
+    expect(afterJobs).toMatch(/^<button[^>]*aria-controls="your-jobs"[^>]*><span>Show more<\/span>/);
+    expect(nav(4)).not.toContain("Show more");
+    expect(nav(0)).toContain("No jobs yet");
+  });
+
+  it("keeps the New York AI Product Operator first in Your jobs after a newer application elsewhere", async () => {
+    const pinned = postings.jobs.find(job => job.slug === "ai-product-operator-new-york-city")!;
+    const other = postings.jobs.find(job => job.id !== pinned.id)!;
+    const jobOrder = async () => {
+      const nav = renderToStaticMarkup(await AdminLayout({ children: null }));
+      const jobs = nav.split('<nav aria-label="Your jobs"')[1].split("</nav>")[0];
+      return Array.from(jobs.matchAll(/href="\/admin\/candidates\?role=([^"]+)"/g), match => match[1]);
+    };
+    const before = (await listRoles()).map(job => job.id);
+    expect(before[0]).toBe(pinned.id);
+    expect(await jobOrder()).toEqual(before.slice(0, 4));
+
+    await db.query(
+      `insert into applications (candidate_id, job_id, linkedin_url, resume_path, resume_filename, resume_mime)
+       select candidate_id, $1, linkedin_url, resume_path, resume_filename, resume_mime
+       from applications where id = $2`,
+      [other.id, id(201)],
+    );
+    const expected = [pinned.id, other.id, ...before.slice(1).filter(role => role !== other.id)];
+    expect((await listRoles()).map(job => job.id)).toEqual(expected);
+    expect(await jobOrder()).toEqual(expected.slice(0, 4));
+  });
+
+  it("shows published jobs and an empty pipeline on a fresh installation", async () => {
+    await db.query("truncate interviewers, candidates cascade");
+    await seed(db);
+    const home = renderToStaticMarkup(await Home());
+    expect(home).toContain(`${postings.jobs.length} open jobs · 0 applications`);
+    expect(home).toContain("No upcoming interviews.");
+    expect(home).toContain("No applications yet.");
+    expect(await page()).toContain("No candidates yet");
+  });
+
+  it("shows the home summary, job shortcuts and confirmed interviews", async () => {
+    const home = renderToStaticMarkup(await Home());
+    const nav = renderToStaticMarkup(await AdminLayout({children: null}));
+    for (const label of ["Home", "Create job", "Your jobs", "Insights", "Settings", "Notifications", "admin"]) {
+      expect(nav).toContain(label);
+    }
+    expect(nav).not.toMatch(/View careers|Running as mocks/);
+    expect(home).toContain("Hi, admin");
+    expect(home).toContain("Recent applications");
+    expect(home).toContain("Grace Kim");
+    expect(await upcomingEvents()).toMatchObject([{ id: id(205) }]);
+    await db.query("update interviews set status = 'cancelled' where application_id = $1", [id(205)]);
+    expect(await upcomingEvents()).toHaveLength(0);
+    const insights = renderToStaticMarkup(await Insights());
+    expect(insights).toContain("Page views are unavailable");
+    expect(insights.indexOf(id(11))).toBeLessThan(insights.indexOf(id(12)));
+  });
+
+  it("preserves existing filtered dashboard bookmarks", async () => {
+    await expect(Home({ searchParams: Promise.resolve({ role: id(11), from: "2024-05-01" }) }))
+      .rejects.toThrow("redirect /admin/candidates?role=" + id(11) + "&from=2024-05-01");
+  });
+
+  it("keeps search and list view when filtering shortlisted candidates with scores", async () => {
+    const html = await page({ q: "Priya", stage: "shortlisted", view: "list" });
+    expect(html).toContain("<table");
+    expect(html).toContain("Priya Nair");
+    expect(html).not.toContain("Daniel Reyes");
+    expect(html).toContain("AI score");
+    expect(html).toContain("<strong>88</strong>");
+    expect(html).toContain('name="q" value="Priya"');
+    expect(html).toContain('name="view" value="list"');
+  });
+
+  it("serves the posting and a read-only application preview for the selected role", async () => {
+    expect(await page({ role: id(11), tab: "post" })).toContain("Train non-technical teams");
+    const preview = await page({ role: id(11), tab: "apply" });
+    expect(preview).toContain("Application preview");
+    expect(preview).toContain("LinkedIn profile URL");
+    expect(preview).toContain("<fieldset disabled");
+    expect(preview).not.toContain("Submit application");
+  });
+
+  it("keeps mock labels and machine-readable message timestamps in the outbox", async () => {
+    await db.query(
+      `insert into messages (dedupe_key, channel, recipient, body, is_mock, created_at)
+       values ('test-outbox', 'email', 'dummy@example.com', 'Test', true, '2024-01-01 08:00Z')`,
+    );
+    const html = renderToStaticMarkup(await OutboxPage());
+    expect(html).toContain("Mocked");
+    expect(html).toContain('dateTime="2024-01-01T08:00:00.000Z"');
+  });
+});
+
+describe("candidate list", () => {
+  it("includes closed roles, distinguishes identical titles and filters by job ID", async () => {
+    const { roles, rows } = await listCandidates({ role: id(11) });
+    expect(rows).toHaveLength(5);
+    expect(rows.every((row) => row.job_id === id(11))).toBe(true);
+    const operator = roles.filter((role) => role.title === "AI Product Operator");
+    expect(operator.length).toBeGreaterThan(1);
+    const html = await page({ role: id(11) });
+    const nav = renderToStaticMarkup(await AdminLayout({children: null}));
+    for (const job of operator) expect(nav).toContain(job.location);
+    expect(html).toContain(`value="${id(11)}"`);
+    expect(html).toContain("Remote (US)");
+    expect(html).not.toContain("Omar Haddad");
+    expect(await ids({ role: operator.find((job) => job.id !== id(11))!.id })).toEqual([]);
+  });
+
+  it("keeps a paused role with applicants in the filter", async () => {
+    await db.query("update jobs set status = 'paused' where id = $1", [id(11)]);
+    const { filters, rows } = await listCandidates({ role: id(11) });
+    expect(filters.role).toBe(id(11));
+    expect(rows).toHaveLength(5);
+  });
+
+  it("offers and filters every pipeline status", async () => {
+    const html = await page();
+    for (const key of stageKeys) expect(html).toContain(`value="${key}">${stages[key]}</option>`);
+    expect(stageKeys.slice(0, 4)).toEqual(["applied", "screened", "shortlisted", "first"]);
+    for (const status of STATUSES) {
+      const { rows } = await listCandidates({ status });
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((row) => row.status === status)).toBe(true);
+    }
+  });
+
+  it("uses inclusive dates, independent bounds, newest first and combined filters with a UTC fallback", async () => {
+    await db.query("update applications set submitted_at = '2024-02-28 12:00Z'");
+    for (const [n, time] of [
+      [203, "2024-02-29 00:00:00Z"], [204, "2024-03-01 00:00:00Z"],
+      [206, "2024-02-29 23:59:59.999999Z"], [205, "2024-02-29 08:00:00Z"],
+    ] as const) {
+      await db.query("update applications set submitted_at = $1 where id = $2", [time, id(n)]);
+    }
+    const from = "2024-02-29";
+    const to = from;
+    expect(await ids({ from })).toEqual([204, 206, 205, 203].map(id));
+    expect(await ids({ to })).toHaveLength(9);
+    expect(await ids({ from, to })).toEqual([206, 205, 203].map(id));
+    const query = { from, to, role: id(11), status: "in_interview" };
+    expect(await ids(query)).toEqual([id(205)]);
+    const html = await page(query);
+    for (const text of ["Submitted", "First Interview", "UTC", "in stage", "Grace Kim"]) {
+      expect(html).toContain(text);
+    }
+    expect(html).toContain('href="/admin/candidates?role=');
+  });
+
+  it.each([
+    ["America/New_York", "2024-03-10", "2024-03-10 05:00Z", "2024-03-11 04:00Z", "Mar 10, 2024"],
+    ["America/New_York", "2024-11-03", "2024-11-03 04:00Z", "2024-11-04 05:00Z", "Nov 3, 2024"],
+    ["Asia/Kathmandu", "2024-02-29", "2024-02-28 18:15Z", "2024-02-29 18:15Z", "Feb 29, 2024"],
+  ])("uses local midnights for dates and filtering in %s on %s", async (tz, day, start, end, label) => {
+    await db.query("update applications set submitted_at = '2024-01-01 00:00Z'");
+    for (const [n, time, shift] of [
+      [201, start, -1], [202, start, 0], [203, end, -1], [204, end, 0],
+    ] as const) {
+      await db.query(
+        "update applications set submitted_at = $1::timestamptz + $2 * interval '1 microsecond' where id = $3",
+        [time, shift, id(n)],
+      );
+    }
+    const query = { tz, from: day, to: day };
+    expect(await ids(query)).toEqual([id(203), id(202)]);
+    const html = await page(query);
+    const listing = await page({ ...query, view: "list" });
+    expect(listing.split(label)).toHaveLength(3);
+    expect(html).toContain("in stage");
+    expect(html).toContain(tz === "America/New_York" ? "Dates in Eastern Time" : "Dates in Nepal Time");
+  });
+
+  it("uses UTC when the time zone is invalid or repeated", async () => {
+    for (const tz of ["Mars/Olympus", "+03:00", ["UTC", "America/New_York"]]) {
+      const { filters } = await listCandidates({ tz, from: "2024-02-29" });
+      expect(filters.zone).toBe("UTC");
+    }
+  });
+
+  it("ignores impossible dates, reversed ranges, unknown IDs, repeated and invalid values", async () => {
+    const all = await ids({});
+    for (const params of [
+      { role: "bad", status: "all", from: "0000-01-01", to: "2025-02-29" },
+      { role: id(999), status: ["applied", "offer"], from: "2024-05-01", to: "2024-04-01" },
+      { role: [id(11)], status: "constructor", from: "2025-01-01T12:00Z", to: ["2000-01-01"] },
+    ]) expect(await ids(params)).toEqual(all);
+    expect(await ids({ role: "unknown", status: "applied" })).toEqual([id(201)]);
+  });
+
+  it("explains reversed dates and keeps the other filters", async () => {
+    const html = await page({ from: "2024-05-01", to: "2024-04-01", status: "applied" });
+    expect(html).toContain("Results include all dates");
+    expect(html).toContain("Maya Torres");
+    expect(html).not.toContain("Daniel Reyes");
+    expect(await page({ from: "2024-04-01", to: "2024-05-01" })).not.toContain("Results include all dates");
+  });
+
+  it("distinguishes an empty search from an empty pipeline", async () => {
+    expect(await page({ to: "2000-01-01" })).toContain("Nothing matches these filters");
+    await db.query("delete from applications");
+    expect(await page({ status: "applied" })).toContain("No candidates yet");
+  });
+
+  it("shows only the latest score, including a genuine zero", async () => {
+    await db.query(
+      `insert into screenings (application_id, score, threshold, result, model)
+       values ($1, 0, 75, '{}', 'mock')`, [id(202)],
+    );
+    const html = await page({ stage: "screened" });
+    expect(html).toContain("<strong>0</strong>");
+    expect(html).not.toContain(">52<");
+  });
+
+  it("labels unfinished, failed and missing scores without inventing a zero", async () => {
+    for (const [state, label] of Object.entries({
+      pending: "Pending", running: "Running", failed: "Failed", done: "Not scored",
+    })) {
+      await db.query("update applications set screening_state = $1 where id = $2", [state, id(201)]);
+      const html = await page({ status: "applied" });
+      expect(html).toContain(label);
+      expect(html).not.toContain(">0<");
+    }
+    await db.query("update applications set screening_state = 'failed' where id = $1", [id(202)]);
+    expect(await page({ status: "screened" })).toContain("Previous score 52");
+  });
+});
+
+describe("board stages", () => {
+  it("shows scores in separate Screened and Shortlisted columns and hides them in later stages", async () => {
+    const screened = await page({ stage: "screened" });
+    expect(screened).toContain("Daniel Reyes");
+    expect(screened).toContain("<strong>52</strong>");
+    expect(screened).not.toContain("Priya Nair");
+    const shortlisted = await page({ stage: "shortlisted" });
+    expect(shortlisted).toContain("Priya Nair");
+    expect(shortlisted).toContain("<strong>88</strong>");
+    expect(shortlisted).toContain("<strong>81</strong>");
+    expect(shortlisted).not.toContain("Daniel Reyes");
+    for (const stage of ["first", "offer", "offer_signed", "onboarded", "rejected"]) {
+      expect(await page({ stage })).not.toContain("AI score");
+    }
+  });
+
+  it("only offers dashboard decisions that change the visible column", async () => {
+    const { rows } = await listCandidates();
+    for (const row of rows) {
+      const destinations = boardMoves(row.status, row.stage).map(move => move.stage);
+      const expected = {
+        applied: ["rejected"], screened: ["shortlisted", "rejected"], shortlisted: ["screened", "rejected"],
+        in_interview: ["rejected"], offer: [], offer_signed: [], onboarded: [], rejected: ["screened"],
+      }[row.status];
+      expect(destinations, row.status).toEqual(expected);
+    }
+    expect(boardMoves("in_interview", "second").map(move => move.stage)).toEqual(["rejected"]);
+    expect(await page()).toContain('aria-label="Move Maya Torres"');
+    expect(await page({ stage: "offer" })).not.toContain('draggable="true"');
+    expect(await page({ view: "list" })).not.toContain('aria-label="Move Maya Torres"');
+  });
+
+  it("moves a card across filtered stages and resets its time after a confirmed decision", async () => {
+    const role = id(11);
+    const card = async (stage: string) => (await listCandidates({ role, stage })).rows.find(row => row.id === id(201));
+    const applied = (await card("applied"))!;
+    const [reject] = boardMoves(applied.status, applied.stage);
+    expect(await submit(201, applied.status, reject.to, " ")).toHaveProperty("error");
+    expect(await card("applied")).toBeDefined();
+    expect(await submit(201, applied.status, reject.to, "Reviewed application")).toHaveProperty("message");
+    expect(await card("applied")).toBeUndefined();
+    const rejected = (await card("rejected"))!;
+    expect(rejected.days).toBe(0);
+    const [reopen] = boardMoves(rejected.status, rejected.stage);
+    expect(await submit(201, rejected.status, reopen.to, "Updated information")).toHaveProperty("message");
+    expect(await card("screened")).toMatchObject({ status: "screened", days: 0 });
+    expect(await decisions()).toHaveLength(2);
+  });
+
+  it("resets the stage clock after each shortlist decision while keeping the AI score", async () => {
+    await db.query("update status_history set created_at = now() - interval '5 days' where application_id = $1 and to_status = 'screened'", [id(202)]);
+    expect((await listCandidates({ stage: "screened" })).rows).toMatchObject([{ id: id(202), days: 5 }]);
+    await submit(202, "screened", "shortlisted");
+    expect(await ids({ stage: "screened" })).toEqual([]);
+    const { rows } = await listCandidates({ stage: "shortlisted" });
+    expect(rows.find(r => r.id === id(202))).toMatchObject({ days: 0, score: 52 });
+    expect(await profile(202)).toContain('data-status="shortlisted"');
+    await submit(202, "shortlisted", "screened");
+    expect((await listCandidates({ stage: "screened" })).rows).toMatchObject([{ id: id(202), days: 0, score: 52 }]);
+  });
+
+  it("uses the active interview round and its start time", async () => {
+    await db.query("update status_history set created_at = now() - interval '6 days' where application_id = $1 and to_status = 'in_interview'", [id(205)]);
+    expect(await ids({stage: "first"})).toContain(id(205));
+    await db.query(`insert into interviews (application_id, interviewer_id, round, candidate_token, interviewer_token, created_at)
+      values ($1, $2, 2, 'round-two-candidate', 'round-two-interviewer', now() - interval '2 days')`, [id(205),id(1)]);
+    expect((await listCandidates({stage: "second"})).rows).toMatchObject([{id:id(205),days:2}]);
+    await db.query("update interviews set status = 'cancelled' where round = 2");
+    expect(await ids({stage: "second"})).toEqual([]);
+    expect(await ids({stage: "first"})).toContain(id(205));
+  });
+});
+
+describe("job creation", () => {
+  it("requires admin access, validates fields, and publishes at most once per submission", async () => {
+    const form = new FormData();
+    auth.delete("authorization");
+    await expect(publishJob(null, form)).rejects.toThrow("Not allowed");
+    auth.set("authorization", admin);
+    expect(await publishJob(null, form)).toHaveProperty("error");
+    for (const [key, value] of Object.entries({
+      requestId: id(800), title: "Test job", team: "Engineering", location: "Remote", summary: "Build tools",
+      experience_level: "Senior", responsibilities: "Design\nBuild", requirements: "SQL", interviewer_id: id(1), interview_rounds: "2",
+    })) form.set(key,value);
+    for (let i=0;i<2;i++) await expect(publishJob(null,form)).rejects.toThrow("redirect /admin/candidates");
+    expect(await db.query("select title, responsibilities, interview_rounds from jobs where id = $1",[id(800)]))
+      .toEqual([{ title:"Test job", responsibilities:["Design","Build"], interview_rounds:2 }]);
+  });
+});
+
+describe("profile", () => {
+  it("renders the same initial timestamps when browsers format dates differently", async () => {
+    const server = await profile(201);
+    const locale = vi.spyOn(Date.prototype, "toLocaleString").mockReturnValue("Dec 23, 2026 at 9:20 PM UTC");
+    try {
+      expect(await profile(201)).toBe(server);
+      expect(server).toMatch(/<time dateTime="(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})[^"]*">\1 \2 UTC<\/time>/);
+    } finally {
+      locale.mockRestore();
+    }
+  });
+
+  it("shows structured background, supplied profiles and history without a resume control", async () => {
+    const html = await profile(203);
+    for (const text of [
+      "priya.nair@example.com", "Submitted", "UTC", "LinkedIn", "Website", "GitHub",
+      "Cobalt Payments", "Juniper Health", "7 years", "TypeScript", "BA, Example State University",
+      "Automated invoice review", "Mocked", "Application review", "Activity",
+      "Screened → Shortlisted", "Claude", "Score 88 meets the threshold", "Undo shortlist",
+    ]) expect(html).toContain(text);
+    expect(html).not.toMatch(/Download resume|api\/admin\/resumes|<iframe|<object/i);
+    expect(html).toContain('href="https://github.com/priya-nair-example"');
+    expect(html.match(/target="_blank" rel="noopener noreferrer"/g)).toHaveLength(2);
+    expect(await profile(207)).not.toMatch(/<button/);
+  });
+
+  it("keeps incomplete and malformed screenings out of the structured background", async () => {
+    expect(await profile(201)).toContain("will appear after screening");
+    await db.query("update applications set screening_state = 'running' where id = $1", [id(203)]);
+    expect(await profile(203)).not.toContain("Cobalt Payments");
+    await db.query("update applications set screening_state = 'done' where id = $1", [id(203)]);
+    await db.query(
+      "insert into screenings (application_id, score, threshold, result, model) values ($1, 10, 75, '{}', 'mock')",
+      [id(203)],
+    );
+    const invalid = await profile(203);
+    expect(invalid).toContain("Background details are unavailable");
+    expect(invalid).not.toContain("Cobalt Payments");
+    expect(invalid).toContain("Undo shortlist");
+  });
+
+  it("routes applicants in submission order within a job", async () => {
+    const { rows } = await listCandidates({ role: id(11) });
+    for (const [i, row] of rows.entries()) {
+      const html = renderToStaticMarkup(await ProfilePanel({applicationId: row.id}));
+      expect(html).toContain(`${i + 1} of ${rows.length}`);
+      expect(html.includes('aria-label="Previous candidate"')).toBe(i > 0);
+      expect(html.includes('aria-label="Next candidate"')).toBe(i < rows.length - 1);
+      for (const next of [rows[i-1], rows[i+1]]) {
+        if (next) expect(html).toContain(`href="/admin/candidates/${next.id}"`);
+      }
+    }
+  });
+
+  it("distinguishes personal sites from GitHub and leaves missing profiles as placeholders", async () => {
+    const website = await profile(205);
+    expect(website).toContain("grace-kim.example.com");
+    expect(website).toMatch(/GitHub<small>Not provided/);
+    const github = await profile(203);
+    expect(github).toMatch(/Website<small>Not provided/);
+    expect(github).toMatch(/GitHub<small>github.com/);
+  });
+
+  it("never links to unsafe or invalid candidate URLs", async () => {
+    await db.query("update applications set linkedin_url = 'javascript:alert(1)', portfolio_url = 'bad' where id = $1", [id(203)]);
+    const html = await profile(203);
+    expect(html.match(/Not provided/g)).toHaveLength(3);
+    expect(html).not.toMatch(/alert\(1\)|target="_blank"/);
+    await db.query("update applications set linkedin_url = 'https://notlinkedin.com/in/a', portfolio_url = 'https://example.com@github.com/user' where id = $1", [id(203)]);
+    expect(await profile(203)).not.toContain('target="_blank"');
+    await db.query("update applications set portfolio_url = 'http://example.com/me' where id = $1", [id(203)]);
+    expect(await profile(203)).toContain('href="http://example.com/me"');
+  });
+});
+
+function submit(n: number, from: string, to: string, note: string | null = "  Reviewed resume  ") {
+  const form = new FormData();
+  form.set("applicationId", id(n));
+  form.set("from", from);
+  form.set("to", to);
+  if (note !== null) form.set("note", note);
+  return changeStatus(form);
+}
+
+const decisions = () => db.query(
+  "select from_status, to_status, actor_type, reason from status_history where actor_name = 'Hiring admin'",
+);
+
+describe("status changes", () => {
+  it.each([
+    [202, "screened", "shortlisted"], [203, "shortlisted", "screened"],
+    [201, "applied", "rejected"], [202, "screened", "rejected"], [203, "shortlisted", "rejected"],
+    [205, "in_interview", "rejected"], [210, "rejected", "screened"],
+  ] as const)("records application %i from %s to %s once", async (n, from, to) => {
+    expect(await submit(n, from, to)).toHaveProperty("message");
+    expect(await decisions()).toEqual([{ from_status: from, to_status: to, actor_type: "human", reason: "Reviewed resume" }]);
+    expect(await ids({ status: to })).toContain(id(n));
+    expect(await db.query("select 1 from messages")).toEqual([]);
+  });
+
+  it("refuses invalid input and actions reserved for other phases", async () => {
+    for (const [n, from, to] of [
+      [201, "applied", "shortlisted"], [203, "shortlisted", "in_interview"], [206, "in_interview", "offer"],
+      [205, "in_interview", "shortlisted"], [207, "offer", "in_interview"], [207, "offer", "rejected"],
+      [208, "offer_signed", "rejected"], [209, "onboarded", "rejected"], [202, "invalid", "shortlisted"],
+      [202, "screened", "constructor"], [999, "screened", "rejected"],
+    ] as const) expect(await submit(n, from, to)).toHaveProperty("error");
+    for (const note of [null, "  ", ""]) {
+      expect(await submit(202, "screened", "shortlisted", note)).toMatchObject({ error: expect.stringMatching(/note/) });
+    }
+    expect(await decisions()).toEqual([]);
+  });
+
+  it("refuses a malformed application ID before querying Postgres", async () => {
+    const form = new FormData();
+    form.set("applicationId", "invalid");
+    form.set("from", "screened");
+    form.set("to", "shortlisted");
+    form.set("note", "Reviewed resume");
+    expect(await changeStatus(form)).toHaveProperty("error");
+    expect(await decisions()).toEqual([]);
+  });
+
+  it("checks admin access even before validating a change", async () => {
+    auth.delete("authorization");
+    await expect(changeStatus(new FormData())).rejects.toThrow("Not allowed");
+    await expect(submit(202, "screened", "shortlisted")).rejects.toThrow("Not allowed");
+    expect(await decisions()).toEqual([]);
+  });
+
+  it("reports a stale status even when the change would still be allowed", async () => {
+    expect(await submit(203, "screened", "rejected")).toMatchObject({ error: expect.stringContaining("Shortlisted") });
+    expect(await decisions()).toEqual([]);
+    expect(await ids({ status: "shortlisted" })).toContain(id(203));
+  });
+
+  it("records a double click only once", async () => {
+    const click = () => submit(202, "screened", "shortlisted");
+    const results = await Promise.all([click(), click()]);
+    expect(results.filter((result) => "message" in result)).toHaveLength(1);
+    expect(await decisions()).toHaveLength(1);
+  });
+});
+
+function download(applicationId = id(201)) {
+  const request = new Request("http://localhost/api/admin/resumes/" + applicationId + "?path=other.pdf", { headers: auth });
+  return GET(request, { params: Promise.resolve({ id: applicationId }) });
+}
+
+describe("private resumes", () => {
+  it("checks credentials inside the route before accessing storage", async () => {
+    auth.delete("authorization");
+    expect((await download()).status).toBe(401);
+    expect(readStoredFile).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["application/pdf", "pdf"],
+    ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"],
+  ])("uses the stored path, safe download name and %s type", async (mime, extension) => {
+    const path = id(201) + "/resume." + extension;
+    await db.query("update applications set resume_path = $1, resume_mime = $2, resume_filename = $3 where id = $4",
+      [path, mime, 'evil"\r\nHeader: bad', id(201)]);
+    vi.mocked(readStoredFile).mockResolvedValueOnce(Buffer.from("test file"));
+    const response = await download();
+    expect(readStoredFile).toHaveBeenCalledWith(path);
+    expect(response.headers.get("content-type")).toBe(mime);
+    expect(response.headers.get("content-disposition")).toBe(`attachment; filename="resume-${id(201)}.${extension}"`);
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(await response.text()).toBe("test file");
+  });
+
+  it("handles invalid IDs, missing applications and absent files without leaking paths", async () => {
+    for (const value of ["bad", id(999)]) expect((await download(value)).status).toBe(404);
+    expect(readStoredFile).not.toHaveBeenCalled();
+    vi.mocked(readStoredFile).mockRejectedValueOnce(new Error("private/path.pdf"));
+    const response = await download();
+    expect(response.status).toBe(404);
+    const text = await response.text();
+    expect(text).toMatch(/resume is missing/);
+    expect(text).not.toContain("private/path.pdf");
+  });
+});
