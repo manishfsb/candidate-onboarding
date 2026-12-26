@@ -51,6 +51,7 @@
 .day b { font-weight: inherit; white-space: nowrap; }
 .day small { font-size: inherit; }
 .block { inset-inline: 2px; display: flex; align-items: flex-start; padding: 5px 7px; text-align: left; background: white; }
+.block.beside { padding-right: 46px; }
 .soon { border: 1px solid #9fd3ba; color: #17654a; }
 .block.later { border: 1px solid #e2c27a; color: #7a4f00; }
 .block:hover { box-shadow: 0 0 0 2px #a79ff0; }
@@ -61,6 +62,7 @@
 .chosen { position: absolute; inset-inline: 2px; border-radius: 6px; padding: 5px 7px; background: #4b3bd1; color: white; font-size: 12px; font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; pointer-events: none; }
 @container (max-width: 100px) {
   .block { padding-inline: 5px; }
+  .block.beside { padding-right: 13px; }
   .block small, .chosen small { display: none; }
   .day .suggested { right: 3px; width: 9px; }
   .suggested span { display: none; }

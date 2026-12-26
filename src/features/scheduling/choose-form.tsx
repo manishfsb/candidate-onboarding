@@ -106,6 +106,9 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
   /** The parts of a period that fall on this day, with their place in the column. */
   const on = (day: string, range: Range) =>
     place(range).flatMap((piece, n) => (piece.day === day ? [{ n, style: { top: y(piece.from), height: (piece.to - piece.from) * PX } }] : []));
+  /** A suggested time near the top of a block is drawn next to its label. */
+  const besideMark = (block: Block) =>
+    suggested.some((time) => holder(time.start, first) === block && Date.parse(time.start) - Date.parse(block.start) < 45 * 60_000);
   /** "12:30 - 3:00 PM", with AM or PM on both only when they differ. Narrow columns leave it out. */
   const shortLabel = (range: Range) => {
     const [from, to] = [range.start, range.end].map((iso) => formatHour(iso, zone).split(" "));
@@ -160,7 +163,7 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
             <div key={day} className={s.day} style={{ height, backgroundSize: `100% ${60 * PX}px` }}>
               {jumps.map((hour) => <i key={hour} className={s.jump} style={{ top: y(hour * 60) }} />)}
               {visible.flatMap((block) => on(day, block).map(({ n, style }) => (
-                <button key={`${block.start}-${n}`} type="button" className={`${s.block} ${s[block.kind]}`} style={style}
+                <button key={`${block.start}-${n}`} type="button" className={`${s.block} ${s[block.kind]} ${besideMark(block) ? s.beside : ""}`} style={style}
                   aria-pressed={open === block.start} onClick={() => choose(block)} suppressHydrationWarning
                   // The part after midnight belongs to the same block, so it is announced once.
                   {...(n > 0 ? { "aria-hidden": true, tabIndex: -1 } : { "aria-label": `${formatDay(block.start, zone)}, free ${text(block, true)}` })}>
