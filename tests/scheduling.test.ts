@@ -1439,7 +1439,7 @@ describe("free times beyond the suggested ones", () => {
     expect(renderToStaticMarkup(createElement(InterviewerView, { interview: await current(3), slots: await slotsOf(db, i.id) }))).toMatch(/answer the calendar invite/);
   });
 
-  it("prints a suggested time once, and strikes through what is taken", async () => {
+  it("prints a suggested time once, and no times for what is taken", async () => {
     const i = await offered();
     const [slot] = await active(i);
     const at = (h: number) => atClock(clock(slot.starts_at, NY).day, h * 60, NY)!;
@@ -1450,9 +1450,8 @@ describe("free times beyond the suggested ones", () => {
     const text = html.replace(/<[^>]+>/g, "");
     expect(text).toContain("9:00 - 9:45 AM");
     expect(text).not.toContain("9:00 - 10:00 AM"); // The free block around it.
-    const struck = [...html.matchAll(/<s [^>]*>(.*?)<\/s>/g)].map((m) => m[1].replace(/<[^>]+>/g, ""));
-    expect(struck).toContain("10:00 AM - 12:00 PM");
-    expect(struck).not.toContain("9:00 - 9:45 AM");
+    expect(text).toContain("12:00 - 5:00 PM");
+    expect(text).not.toMatch(/10:00 AM|12:00 PM/); // The meeting.
   });
 
   it("limits how many invites one link can cause", async () => {

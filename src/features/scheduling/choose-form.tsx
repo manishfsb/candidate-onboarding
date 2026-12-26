@@ -69,6 +69,8 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
   const [state, submit, pending] = useActionState(action, {});
   const [open, setOpen] = useState<string | null>(null);
   const [start, setStart] = useState<string | null>(null);
+  /** True after a click on a suggested time. Only that slot is then selected, not the block around it. */
+  const [slotOnly, setSlotOnly] = useState(false);
   const [showLater, setShowLater] = useState(false);
   const [week, setWeek] = useState<string | null>(null);
   const zone = useZone(fallbackZone);
@@ -97,12 +99,13 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
   const choose = (block: Block, at?: string) => {
     const only = startsOf(block);
     setOpen(block.start);
+    setSlotOnly(at !== undefined);
     setStart(at ?? (only.length === 1 ? only[0] : null));
   };
   // The start times appear below the calendar, so take keyboard and screen reader users there.
   useEffect(() => {
-    if (open) starts.current?.focus({ preventScroll: true });
-  }, [open]);
+    if (open && !slotOnly) starts.current?.focus({ preventScroll: true });
+  }, [open, slotOnly]);
 
   /** Names like EST and EDT depend on the date, so they follow the first time shown. */
   const now = new Date(all[0].start);
@@ -127,17 +130,6 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
   /** The parts of a period that fall on this day, with their place in the column. */
   const on = (day: string, range: Range) =>
     place(range).flatMap((piece, n) => (piece.day === day ? [{ n, style: { top: y(piece.from), height: (piece.to - piece.from) * PX } }] : []));
-  /** Stretches of the drawn hours, as minutes after midnight. */
-  const runs = hours.filter((hour) => !hours.includes(hour - 1)).map((hour) => {
-    let last = hour;
-    while (hours.includes(last + 1)) last += 1;
-    return { from: hour * 60, to: (last + 1) * 60 };
-  });
-  /** What is left of a day when the free blocks are taken out. */
-  const unavailable = (day: string) =>
-    visible.flatMap(place).filter((piece) => piece.day === day).reduce((left, cut) =>
-      left.flatMap((gap) => (cut.from < gap.to && cut.to > gap.from
-        ? [{ from: gap.from, to: cut.from }, { from: cut.to, to: gap.to }].filter((part) => part.from < part.to) : [gap])), runs);
   /** A suggested time is drawn over the top of this block, so the block's own label would repeat it. */
   const covered = (day: string, top: number) =>
     suggested.some((time) => on(day, interview(time.start)).some(({ style }) => style.top < top + LABEL && style.top + style.height > top));
@@ -214,13 +206,9 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
           {days.map((day) => (
             <div key={day} className={s.day} style={{ height, backgroundSize: `100% ${60 * PX}px` }}>
               {jumps.map((hour) => <i key={hour} className={s.jump} style={{ top: y(hour * 60) }} />)}
-              {/* Only the free blocks are announced, so a screen reader is not read a list of what is taken. */}
-              {unavailable(day).filter((gap) => gap.to - gap.from >= 30).map((gap) => (
-                <s key={gap.from} className={s.taken} style={{ top: y(gap.from) }} aria-hidden="true" suppressHydrationWarning>{label(gap.from, gap.to)}</s>
-              ))}
               {visible.flatMap((block) => on(day, block).map(({ n, style }) => (
                 <button key={`${block.start}-${n}`} type="button" className={`${s.block} ${s[block.kind]}`} style={style}
-                  aria-pressed={open === block.start} onClick={() => choose(block)} suppressHydrationWarning
+                  aria-pressed={open === block.start && !slotOnly} onClick={() => choose(block)} suppressHydrationWarning
                   // The part after midnight belongs to the same block, so it is announced once.
                   {...(n > 0 ? { "aria-hidden": true, tabIndex: -1 } : { "aria-label": `${formatDay(block.start, zone)}, free ${text(block, true)}` })}>
                   {style.height >= 30 && !covered(day, style.top) && <span aria-hidden="true" suppressHydrationWarning>{shortLabel(block)}</span>}
@@ -228,6 +216,7 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
               )))}
               {suggested.flatMap((time) => on(day, interview(time.start)).map(({ n, style }) => (
                 <button key={`${time.id}-${n}`} type="button" className={s.suggested} style={style} suppressHydrationWarning
+                  aria-pressed={slotOnly && chosen?.start === time.start}
                   onClick={() => choose(holder(time.start, first)!, time.start)}
                   {...(n > 0 ? { "aria-hidden": true, tabIndex: -1 } : { "aria-label": `Suggested time, ${formatDay(time.start, zone)}, ${text(interview(time.start), true)}` })}>
                   {style.height >= 30 && <span aria-hidden="true" suppressHydrationWarning>{shortLabel(interview(time.start))}</span>}
@@ -267,12 +256,10 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
         <input type="hidden" name="timezone" value={zone} />
         {/* A suggested time has an id because it is held. The others are sent as their start. */}
         <input type="hidden" name="slot" value={chosen ? (suggested.find((time) => time.start === chosen.start)?.id ?? chosen.start) : ""} />
-        {chosenBlock && (
+        {!slotOnly && possible.length > 1 && chosenBlock && (
           <fieldset ref={starts} tabIndex={-1} className={s.starts} suppressHydrationWarning>
             <legend>
-              <strong>{formatDay(chosenBlock.start, zone)}</strong>, free {text(chosenBlock)}. {possible.length === 1
-                ? `Just enough for one ${minutes}-minute interview.`
-                : `Choose when your ${minutes}-minute interview starts:`}
+              <strong>{formatDay(chosenBlock.start, zone)}</strong>. Choose when your {minutes}-minute interview starts:
             </legend>
             <div>
               {possible.map((at) => (
@@ -287,7 +274,12 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
         )}
         <p aria-live="polite">
           {state.error && !pending ? <span role="alert" className={s.footError}>{state.error}</span>
-            : chosen ? <strong>{formatDay(chosen.start, zone)}, {text(chosen, true)}</strong>
+            : chosen ? (
+              <span className={s.summary} suppressHydrationWarning>
+                <Icon name="calendar" size={22} />
+                <span>{formatDay(chosen.start, zone)} <strong>{text(chosen, true)}</strong></span>
+              </span>
+            )
             : chosenBlock ? "No start time chosen yet" : "Choose a free block in the calendar, then a start time."}
         </p>
         <button type="button" className={s.secondary} disabled={!chosenBlock || pending} onClick={() => setOpen(null)}>Clear</button>
