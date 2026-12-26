@@ -55,6 +55,21 @@ function Detail({ icon, name, children }: { icon: Parameters<typeof Icon>[0]["na
   );
 }
 
+/** For someone who does not want to choose now. Nothing is sent or cancelled, and a page opened from an email cannot close its own tab. */
+export function Closed({ status, unsent, onReturn }: { status: React.ReactNode; unsent: boolean; onReturn: () => void }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => title.current?.focus(), []);
+  return (
+    <div className={s.page}>
+      <h1 ref={title} tabIndex={-1}>No time booked yet</h1>
+      {status}
+      <p className={s.intro}>You can close this tab. To choose a time later, use the link in your email again. Free times can change, so sooner is better.</p>
+      {unsent && <p className={s.notice}>The message you wrote has not been sent. It is kept until you close this tab.</p>}
+      <button type="button" className={s.primary} onClick={onReturn}>Choose a time</button>
+    </div>
+  );
+}
+
 /** Where a period goes in the calendar. One that runs past midnight for this visitor is drawn on both days. */
 function piecesOf({ start, end }: Range, zone: string) {
   const [from, to] = [clock(new Date(start), zone), clock(new Date(end), zone)];
@@ -92,6 +107,7 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
   /** True after a click on a suggested time. Only that slot is then selected, not the block around it. */
   const [slotOnly, setSlotOnly] = useState(false);
   const [showLater, setShowLater] = useState(false);
+  const [closed, setClosed] = useState(false);
   const [week, setWeek] = useState<number | null>(booked?.week ?? null);
   const zone = useZone(fallbackZone);
   const device = useDeviceZone(fallbackZone);
@@ -133,6 +149,10 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
   useEffect(() => {
     if (open && !slotOnly) starts.current?.focus({ preventScroll: true });
   }, [open, slotOnly]);
+
+  // Everything they chose or typed stays in this component, so it is there when they come back.
+  if (closed)
+    return <Closed status={status} unsent={Boolean(box && typed?.after === box.after && typed.text.trim())} onReturn={() => setClosed(false)} />;
 
   const hasMore = first.length > 0 && extra.length > 0;
   /** They have seen every week there is. */
@@ -178,7 +198,13 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
 
   return (
     <div className={s.scheduler}>
-      <header className={s.schedulerHead}><h1>{booked ? "Change your interview time" : "Choose your interview time"}</h1>{status}</header>
+      <header className={s.schedulerHead}>
+        <h1>{booked ? "Change your interview time" : "Choose your interview time"}</h1>
+        {booked
+          ? <a href="?" className={s.close} aria-label="Close and keep your current time"><Icon name="x" size={20} /></a>
+          : <button type="button" className={s.close} aria-label="Close" disabled={pending || sending} onClick={() => setClosed(true)}><Icon name="x" size={20} /></button>}
+        {status}
+      </header>
       <div className={s.details}>
         <dl>
           <Detail icon="job" name="Interview"><div className={s.field}>{title}</div></Detail>

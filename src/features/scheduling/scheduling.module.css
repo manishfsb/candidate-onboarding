@@ -1,6 +1,7 @@
 /* These pages stand alone. The career site's top bar is not for them. */
 :global(body):has(.page, .scheduler) > header { display: none; }
 .page { max-width: 600px; margin: 0 auto; color: #171631; font-size: 15px; line-height: 1.55; }
+.page h1:focus { outline: none; }
 .page h1 { font-size: 26px; font-weight: 650; letter-spacing: -.02em; line-height: 1.25; }
 .page h2 { font-size: 17px; font-weight: 650; }
 .intro { margin-top: 8px; color: #55536b; }
@@ -21,8 +22,13 @@
 .options span { flex: 1; min-width: 170px; }
 .options strong { font-weight: 600; font-variant-numeric: tabular-nums; }
 .scheduler { display: grid; grid-template-columns: 330px minmax(0, 1fr); border: 1px solid #e1deec; border-radius: 16px; overflow: clip; color: #171631; font-size: 14px; line-height: 1.5; background: white; box-shadow: 0 12px 34px rgb(23 22 49 / 7%); }
-.schedulerHead { grid-column: 1 / -1; border-bottom: 1px solid #e9e7f1; padding: 16px 24px; }
-.schedulerHead h1 { font-size: 18px; font-weight: 650; }
+.schedulerHead { position: relative; grid-column: 1 / -1; border-bottom: 1px solid #e9e7f1; padding: 16px 24px; }
+.schedulerHead h1 { padding-right: 44px; font-size: 18px; font-weight: 650; }
+.close { position: absolute; top: 9px; right: 14px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px; }
+.close:focus-visible { outline: 2px solid #4b3bd1; }
+.close:disabled { opacity: .5; }
+.schedulerHead .close { color: #c9283e; }
+.schedulerHead .close:hover:not(:disabled) { color: #8c1c2c; }
 .details { padding: 22px 24px; }
 .detail { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 14px; margin-bottom: 14px; }
 .detail dt, .detail > svg { margin-top: 10px; color: #48455f; }
