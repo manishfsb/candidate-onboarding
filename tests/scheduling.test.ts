@@ -6,7 +6,7 @@ import type { Calendar, Rsvp, TimeRange } from "@/lib/adapters/calendar";
 import { POST } from "@/app/api/cron/scheduling/route";
 import { cancelInterview, markHandled, sendNewTimes, startNow } from "@/features/scheduling/actions";
 import {
-  allowed, atClock, businessDays, clock, freeTimes, isHoliday, overlaps, spread, type Window,
+  allowed, atClock, businessDays, clock, freeBlocks, freeTimes, isHoliday, overlaps, spread, startsIn, type Window,
 } from "@/features/scheduling/availability";
 import { CandidateView } from "@/features/scheduling/candidate-view";
 import { beginScheduling, cancelInterviews } from "@/features/scheduling";
@@ -185,6 +185,33 @@ describe("free times", () => {
     expect(starts[0]).toBe(9 * 60);
     expect(starts).toContain(11 * 60); // Right after the meeting is fine.
     expect(Math.max(...starts)).toBe(16 * 60); // 16:30 would end after 17:00.
+  });
+
+  /** Free blocks on Tuesday 2027-01-05 around these meetings, e.g. "12:00-13:00: 12:00 12:15". */
+  const around = (...meetings: string[]) => {
+    const at = (text: string) => atClock("2027-01-05", Number(text.split(":")[0]) * 60 + Number(text.split(":")[1]), NY)!;
+    const busy = meetings.map((m) => ({ start: at(m.split("-")[0]), end: at(m.split("-")[1]) }));
+    const show = (d: Date) => d.toLocaleTimeString("en-GB", { timeZone: NY, hour: "2-digit", minute: "2-digit" });
+    return freeBlocks({ days: ["2027-01-05"], timezone: NY, busy }).map((b) => {
+      const starts = startsIn(b, 45);
+      return `${show(b.start)}-${show(b.end)}: ${starts.length > 2 ? `${show(starts[0])}..${show(starts.at(-1)!)}` : starts.map(show).join(" ")}`;
+    });
+  };
+
+  it("joins free time into whole blocks, and the last start still ends by 5 PM", () => {
+    expect(around()).toEqual(["09:00-17:00: 09:00..16:15"]);
+    expect(around("10:00-11:00", "13:45-15:30")).toEqual(["09:00-10:00: 09:00 09:15", "11:00-13:45: 11:00..13:00", "15:30-17:00: 15:30..16:15"]);
+  });
+
+  it("handles a scattered day, and leaves out gaps that are too short", () => {
+    expect(around("9:00-12:00", "13:00-14:30", "16:00-17:00")).toEqual(["12:00-13:00: 12:00 12:15", "14:30-16:00: 14:30..15:15"]);
+    // Gaps of 30, 30, 45, 40 and 20 minutes. Only the third is long enough.
+    expect(around("9:30-10:45", "11:15-12:15", "13:00-13:40", "14:20-15:10", "15:30-17:00")).toEqual(["12:15-13:00: 12:15"]);
+    // Meetings that end at odd minutes, overlap, or touch each other.
+    expect(around("9:00-10:10", "10:50-11:35", "11:20-12:20", "13:35-14:00", "14:00-16:20")).toEqual(["12:30-13:30: 12:30 12:45"]);
+    // 45 free minutes that no quarter hour fits into, and a full day.
+    expect(around("9:00-10:05", "10:50-17:00")).toEqual([]);
+    expect(around("8:00-18:00")).toEqual([]);
   });
 
   it("reads limits in the writer's time zone", () => {
@@ -697,7 +724,7 @@ describe("pages", () => {
   it("shows each step to the right person", async () => {
     expect(await panel(3)).toContain("Send interview times");
     const i = await offered();
-    expect((await candidatePage(i)).match(/type="radio"/g)!.length).toBeGreaterThan(10);
+    expect((await candidatePage(i)).match(/aria-label="[^"]*, free /g)!.length).toBeGreaterThan(3);
     expect(await interviewerPage(i)).toContain("Nothing is waiting");
     claudeSays({ quote: "<b>10 to 12</b>", ok: [w({ from: day(8), to: day(8), start: "10:00", end: "12:00" })] });
     await asks(i, "<b>10 to 12</b> please");
@@ -1109,7 +1136,14 @@ describe("review findings", () => {
 });
 
 describe("free times beyond the suggested ones", () => {
-  const list = async (i: Interview) => openTimes(db, (await findInterview(db, "id", i.id))!);
+  const blocks = async (i: Interview) => openTimes(db, (await findInterview(db, "id", i.id))!);
+  /** Every start inside the free blocks, on the half hour to keep the lists short. */
+  const list = async (i: Interview) => {
+    const expand = (free: TimeRange[]) => free.flatMap((block) => startsIn(block, 45))
+      .filter((start) => start.getUTCMinutes() % 30 === 0).map((start) => ({ start, end: new Date(start.getTime() + 45 * 60_000) }));
+    const { soon, later } = await blocks(i);
+    return { soon: expand(soon), later: expand(later) };
+  };
   const daysAfter = (i: Interview, at: Date) =>
     (Date.parse(clock(at, NY).day) - Date.parse(clock(i.offered_at!, NY).day)) / 86_400_000;
   const pick = async (i: Interview, start: Date, zone: string | null = null) => {
@@ -1134,7 +1168,7 @@ describe("free times beyond the suggested ones", () => {
     expect(mail.body).not.toMatch(/\d:\d\d|^- /m);
   });
 
-  it("lists two weeks and then two more, without busy, held or other candidates' times", async () => {
+  it("lists two weeks and then two more, without busy or other candidates' times", async () => {
     google.meetings = [{ start: atClock(day(1), 9 * 60, NY)!, end: atClock(day(1), 12 * 60, NY)! }];
     const [i, other] = [await offered(3), await offered(4)];
     const { soon, later } = await list(i);
@@ -1145,11 +1179,54 @@ describe("free times beyond the suggested ones", () => {
       expect(daysAfter(i, t.start)).toBeGreaterThan(14);
       expect(daysAfter(i, t.start)).toBeLessThanOrEqual(28);
     }
-    const taken = [...google.meetings, ...[...(await active(i)), ...(await active(other))].map((x) => ({ start: x.starts_at, end: x.ends_at }))];
+    const taken = [...google.meetings, ...(await active(other)).map((x) => ({ start: x.starts_at, end: x.ends_at }))];
     for (const t of [...soon, ...later]) expect(taken.some((b) => overlaps(t, b))).toBe(false);
     // Also in the moment before the holds reach Google.
     google.events.clear();
     for (const t of (await list(i)).soon) expect(taken.some((b) => overlaps(t, b))).toBe(false);
+  });
+
+  it("does not let a candidate's own suggestions cut a free day into pieces", async () => {
+    const i = await offered();
+    const held = await active(i);
+    const { soon } = await blocks(i);
+    for (const s of held) {
+      const block = soon.find((b) => b.start <= s.starts_at && b.end >= s.ends_at)!;
+      expect([clock(block.start, NY).minutes, clock(block.end, NY).minutes]).toEqual([9 * 60, 17 * 60]);
+    }
+  });
+
+  it("books a start that overlaps their own suggested time, and keeps the suggestions if that fails", async () => {
+    const i = await offered();
+    const [first] = await active(i);
+    const start = new Date(first.starts_at.getTime() + 15 * 60_000);
+    const held = (await active(i)).length;
+    google.meetings = [{ start: first.ends_at, end: new Date(first.ends_at.getTime() + 60 * 60_000) }];
+    await expect(pickOpenTime(db, i.candidate_token, start.toISOString(), null)).rejects.toThrow(/no longer available/);
+    expect(await active(i)).toHaveLength(held);
+    google.meetings = [];
+    const after = await pick(i, start);
+    expect(after.status).toBe("confirmed");
+    expect(await active(i)).toEqual([]);
+    expect([...google.events.values()].map((e) => e.start)).toEqual([start]);
+  });
+
+  it("offers nothing shorter than the interview on a scattered calendar, and refuses a start that runs into a meeting", async () => {
+    const i = await offered();
+    const at = (h: number, m = 0) => atClock(day(6), h * 60 + m, NY)!;
+    google.meetings = [{ start: at(9), end: at(12) }, { start: at(13), end: at(14, 30) }, { start: at(15), end: at(15, 30) }, { start: at(16), end: at(17) }];
+    const that = (await blocks(i)).soon.filter((b) => clock(b.start, NY).day === day(6));
+    expect(that).toEqual([{ start: at(12), end: at(13) }]);
+    for (const start of [at(12, 30), at(14, 30), at(15, 30), at(16, 30)])
+      await expect(pickOpenTime(db, i.candidate_token, start.toISOString(), null)).rejects.toThrow(/no longer available/);
+    expect((await pick(i, at(12, 15))).status).toBe("confirmed");
+  });
+
+  it("books the last start of the day", async () => {
+    const i = await offered();
+    const at = (h: number, m: number) => atClock(day(6), h * 60 + m, NY)!;
+    await expect(pickOpenTime(db, i.candidate_token, at(16, 30).toISOString(), null)).rejects.toThrow(/no longer available/);
+    expect((await pick(i, at(16, 15))).status).toBe("confirmed");
   });
 
   it("counts the two weeks from the email and leaves out days that have passed", async () => {
@@ -1339,15 +1416,19 @@ describe("free times beyond the suggested ones", () => {
 
   it("shows later weeks only behind the checkbox, and still works without Google", async () => {
     const i = await offered();
-    const html = (open: Awaited<ReturnType<typeof list>> | null, slots: Awaited<ReturnType<typeof slotsOf>>) =>
+    const html = (open: Awaited<ReturnType<typeof blocks>> | null, slots: Awaited<ReturnType<typeof slotsOf>>) =>
       renderToStaticMarkup(createElement(CandidateView, { interview: i, slots, open }));
-    const free = await list(i);
+    const free = await blocks(i);
     const page = html(free, await slotsOf(db, i.id));
-    expect(page).toContain("Suggested");
-    expect(page).toContain(free.soon[0].start.toISOString());
+    expect(page).toContain("Suggested time, ");
+    expect(page).toMatch(/, free 9:00 AM to 5:00 PM E[SD]T/);
     expect(page).toMatch(/find a time that works for you\?/);
-    expect(page).not.toContain(free.later[0].start.toISOString());
-    expect(html(null, await slotsOf(db, i.id))).toMatch(/only show the suggested times/);
+    expect(page).not.toContain("has to confirm</li>");
+    // With nothing left in the first two weeks, the later ones are shown at once.
+    expect(html({ soon: [], later: free.later }, [])).toMatch(/, free 9:00 AM/);
+    const alone = html(null, await slotsOf(db, i.id));
+    expect(alone).toMatch(/only show the suggested times/);
+    expect(alone).toMatch(/, free \d+:\d\d [AP]M/);
     expect(await renderToStaticMarkup(await SchedulingPanel({ applicationId: app(3) }))).toContain("Waiting for");
   });
 });

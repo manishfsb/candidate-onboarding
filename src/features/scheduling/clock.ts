@@ -25,3 +25,15 @@ export function clock(at: Date, timezone: string): { day: string; minutes: numbe
 export const addDays = (day: string, n: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 export const weekdayOf = (day: string): Weekday => WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()];
+
+/** Interviews start on the quarter hour. */
+export const START_STEP = 15;
+/**
+ * Every start in a free block that leaves enough time for the whole interview. The page and the
+ * booking check both use this, so nobody is shown a start that cannot be booked.
+ */
+export function startsIn(block: { start: Date; end: Date }, minutes: number): Date[] {
+  const starts: Date[] = [];
+  for (let at = block.start.getTime(); at + minutes * 60_000 <= block.end.getTime(); at += START_STEP * 60_000) starts.push(new Date(at));
+  return starts;
+}

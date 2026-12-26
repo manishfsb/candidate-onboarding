@@ -1,11 +1,11 @@
 import { calendar, type TimeRange } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
 import type { Db } from "@/lib/db";
-import { addDays, businessDays, clock, freeTimes, HOURS, rangeOf } from "./availability";
+import { addDays, businessDays, clock, freeBlocks, HOURS, rangeOf, startsIn, subtract } from "./availability";
 import { takenTimes } from "./holds";
 import type { Interview } from "./store";
 
-/** What the candidate can pick besides the suggested times. */
+/** Stretches of free time. The candidate can start anywhere in one, if the whole interview fits. */
 export interface OpenTimes {
   /** The first two weeks after the email. Booked at once. */
   soon: TimeRange[];
@@ -13,9 +13,16 @@ export interface OpenTimes {
   later: TimeRange[];
 }
 
+/** True when an interview that starts now fits one of these blocks. */
+export const canStart = (blocks: TimeRange[], at: Date) =>
+  blocks.some((block) => startsIn(block, config.scheduling.slotMinutes).some((start) => start.getTime() === at.getTime()));
+
 /**
  * Reads the interviewer's calendar now. These times are not held, so they are read again when
  * someone picks one. Only free times leave this function, never what the interviewer is doing.
+ *
+ * In the first two weeks, the times held for this candidate count as free: without that, their
+ * own suggestions would cut a free afternoon into pieces.
  */
 export async function openTimes(db: Db, i: Interview): Promise<OpenTimes> {
   const timezone = i.interviewer_timezone;
@@ -34,9 +41,10 @@ export async function openTimes(db: Db, i: Interview): Promise<OpenTimes> {
     .filter((r, n) => r.refused_at || i.requests[n + 1]?.from === "interviewer")
     .flatMap((r) => r.proposed)
     .map((iso) => ({ start: new Date(iso), end: new Date(Date.parse(iso) + config.scheduling.slotMinutes * 60_000) }));
-  const busy = [...meetings, ...ours, ...refused];
+  const mine = ours.filter((time) => time.mine);
+  const others = ours.filter((time) => !time.mine);
   return {
-    soon: freeTimes({ days: days.filter((d) => d <= lastSoon), timezone, busy }),
-    later: freeTimes({ days: days.filter((d) => d > lastSoon), timezone, busy }),
+    soon: freeBlocks({ days: days.filter((d) => d <= lastSoon), timezone, busy: [...subtract(meetings, mine), ...others, ...refused] }),
+    later: freeBlocks({ days: days.filter((d) => d > lastSoon), timezone, busy: [...meetings, ...ours, ...refused] }),
   };
 }

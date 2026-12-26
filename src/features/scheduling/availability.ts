@@ -1,8 +1,8 @@
 import type { TimeRange } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
-import { addDays, clock, weekdayOf, type Weekday } from "./clock";
+import { addDays, clock, START_STEP, startsIn, weekdayOf, type Weekday } from "./clock";
 
-export { addDays, clock, weekdayOf, WEEKDAYS, type Weekday } from "./clock";
+export { addDays, clock, startsIn, weekdayOf, WEEKDAYS, type Weekday } from "./clock";
 
 /** Finding free times. Rules only: no Claude, no database, no Google. */
 
@@ -10,9 +10,9 @@ export const HOURS = {
   /** Working hours in the interviewer's time zone, in minutes after midnight. */
   start: 9 * 60,
   end: 17 * 60,
-  /** Options start on the half hour. A time someone asks for may start on the quarter hour. */
+  /** Suggested times start on the half hour. A time someone picks or asks for may start on the quarter hour. */
   step: 30,
-  requestStep: 15,
+  requestStep: START_STEP,
   /** A candidate may ask for a later date than the first options cover. */
   requestDays: 15,
   /** Days in each part of the candidate's page: free times first, then later ones the interviewer confirms. */
@@ -107,6 +107,33 @@ export function freeTimes(input: {
       if (!busy.some((b) => overlaps(time, b)) && limits.every((l) => allowed(time, l))) free.push(time);
     }
   return free;
+}
+
+/** What is left of these periods when the cuts are taken out. */
+export function subtract(periods: TimeRange[], cuts: TimeRange[]): TimeRange[] {
+  let left = periods;
+  for (const cut of cuts)
+    left = left.flatMap((p) =>
+      overlaps(p, cut) ? [{ start: p.start, end: cut.start }, { start: cut.end, end: p.end }].filter((part) => part.start < part.end) : [p]);
+  return left;
+}
+
+/**
+ * Whole stretches of free time inside working hours, from quarter hour to quarter hour. One that
+ * is too short for the interview is left out.
+ */
+export function freeBlocks({ days, timezone, busy }: { days: string[]; timezone: string; busy: TimeRange[] }): TimeRange[] {
+  const step = START_STEP * 60_000;
+  return days.flatMap((day) => {
+    const [start, end] = [atClock(day, HOURS.start, timezone), atClock(day, HOURS.end, timezone)];
+    if (!start || !end) return [];
+    return subtract([{ start, end }], busy)
+      .map((part) => ({
+        start: new Date(Math.ceil(part.start.getTime() / step) * step),
+        end: new Date(Math.floor(part.end.getTime() / step) * step),
+      }))
+      .filter((block) => startsIn(block, config.scheduling.slotMinutes).length > 0);
+  });
 }
 
 export function allowed(time: TimeRange, { timezone, ok, avoid }: Limits): boolean {

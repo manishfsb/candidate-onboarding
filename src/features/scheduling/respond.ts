@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "@/lib/db";
 import { transition } from "@/lib/status";
-import type { TimeRange } from "@/lib/adapters/calendar";
+import { config } from "@/lib/config";
 import { formatTime, isTimezone } from "./availability";
 import { isInvited } from "./events";
 import { holdTimes } from "./holds";
-import { openTimes } from "./open-times";
+import { canStart, openTimes } from "./open-times";
 import { MAX_MESSAGE } from "./reading";
 import { findInterview, lockInterview, needPerson, releaseSlots, saveRequests, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
 
@@ -44,10 +44,10 @@ export async function confirmFromInvite(db: Db, interviewId: string, slotId: str
 export async function pickOpenTime(db: Db, token: string, start: string, timezone: string | null): Promise<string> {
   const found = await findInterview(db, "candidate_token", token);
   if (!found) throw new ScheduleError(CLOSED);
-  const at = new Date(start).getTime();
+  const at = new Date(start);
   const slots = await slotsOf(db, found.id);
   // A second click on the same button.
-  if (slots.some((s) => s.starts_at.getTime() === at && (s.status === "confirmed" || (s.status === "awaiting_interviewer" && isInvited(found, s.id)))))
+  if (slots.some((s) => s.starts_at.getTime() === at.getTime() && (s.status === "confirmed" || (s.status === "awaiting_interviewer" && isInvited(found, s.id)))))
     return found.id;
   requireOpen(found);
 
@@ -55,10 +55,9 @@ export async function pickOpenTime(db: Db, token: string, start: string, timezon
     console.error(`Could not check the calendar for interview ${found.id}:`, error instanceof Error ? error.message : error);
     throw new ScheduleError("We could not check the calendar just now. Please try again in a minute, or choose a suggested time.");
   });
-  const same = (time: TimeRange) => time.start.getTime() === at;
-  const now = soon.find(same);
-  const time = now ?? later.find(same);
-  if (!time) throw new ScheduleError(GONE);
+  const now = canStart(soon, at);
+  if (!now && !canStart(later, at)) throw new ScheduleError(GONE);
+  const time = { start: at, end: new Date(at.getTime() + config.scheduling.slotMinutes * 60_000) };
 
   return db.tx(async (t) => {
     const i = await lockInterview(t, found.id);
@@ -71,6 +70,8 @@ export async function pickOpenTime(db: Db, token: string, start: string, timezon
       return slot.id;
     };
     if (now) {
+      // This start can overlap their own suggested times. If it fails, they stay held.
+      await releaseSlots(t, i.id, ["held"]);
       await book(t, i, await reserve(), timezone);
       return i.id;
     }

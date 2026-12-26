@@ -6,7 +6,7 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
 
 1. A shortlist, by Claude or a person, calls `beginScheduling()`.
 2. Code finds free 45-minute times on the interviewer's Google Calendar in the next 5 business days and holds 3 to 5 of them.
-3. The candidate gets an email with a "Choose a time" button. The page is a week calendar with the held times as suggestions and every other free time in the two weeks after the email. It never shows what the interviewer is doing.
+3. The candidate gets an email with a "Choose a time" button. The page is a week calendar of the interviewer's free blocks in the two weeks after the email, with the held times marked as suggestions. The candidate picks a block, then any quarter-hour start that leaves 45 free minutes. A gap that is too short is not shown. The page never shows what the interviewer is doing.
 4. A picked time is booked at once. It becomes a Google Calendar event with a Meet link, the interviewer is down as Yes, and Google emails the candidate an invite. The holds are removed.
 5. If nothing fits, a checkbox opens two more weeks. A time there sends the interviewer a calendar invite. Their Yes books it and adds the candidate to the same event. After a No, the candidate gets an email to choose again, and that time is not offered to them again.
 6. For anything else there is a text box. Claude reads the message, code finds matching free times, and the interviewer approves or declines by link. A declined reason limits the next search.
@@ -47,7 +47,8 @@ If Claude fails, the message goes to a recruiter and the first times stay availa
 
 - The invite answer is read on a timer. Google can also notify an app at once, but that needs a public web address.
 - Holidays are US federal holidays for every interviewer.
-- A meeting added to the interviewer's calendar on top of a held time is not noticed when the candidate picks it.
+- A meeting added to the interviewer's calendar on top of a held time is not noticed when that candidate picks a time there.
+- Only the interviewer's calendar is checked. The app cannot see the candidate's.
 - After booking, a change request goes to the recruiter.
 - An interviewer who changes their own answer to No after the booking is not noticed.
 - Google may still ask a guest to answer when they were added as Yes. That depends on their calendar settings.

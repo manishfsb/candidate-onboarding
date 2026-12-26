@@ -73,8 +73,8 @@ export function CandidateView({ interview: i, slots, open: free }: {
       placeholder="For example: Thursday after 3 PM, or any morning next week. I'm in London." required
       fallbackZone={zone} maxLength={MAX_MESSAGE} />
   );
-  const starts = (times: OpenTimes["soon"] = []) => times.map((time) => time.start.toISOString());
-  const [soon, later] = [starts(free?.soon), starts(free?.later)];
+  const blocks = (times: OpenTimes["soon"] = []) => times.map((time) => ({ start: time.start.toISOString(), end: time.end.toISOString() }));
+  const [soon, later] = [blocks(free?.soon), blocks(free?.later)];
   const choices = held.length + soon.length + later.length > 0;
   const status = working ? (
     <p role="status" className={s.notice}>We are looking for a time that matches your message. This takes a few seconds.</p>

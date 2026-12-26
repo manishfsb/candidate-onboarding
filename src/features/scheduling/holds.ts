@@ -21,14 +21,14 @@ const calendarOf = (i: Interview) => {
   return [standard, (i.calendar_id || standard).toLowerCase()];
 };
 
-/** Times that are held or booked on this calendar, for any candidate. */
-export async function takenTimes(db: Db, i: Interview): Promise<TimeRange[]> {
-  const rows = await db.query<{ starts_at: Date; ends_at: Date }>(
-    `select s.starts_at, s.ends_at from interview_slots s join interviewers v on v.id = s.interviewer_id
+/** Times that are held or booked on this calendar, for any candidate. `mine` = held for this interview. */
+export async function takenTimes(db: Db, i: Interview): Promise<(TimeRange & { mine: boolean })[]> {
+  const rows = await db.query<{ starts_at: Date; ends_at: Date; mine: boolean }>(
+    `select s.starts_at, s.ends_at, s.interview_id = $3 and s.status = 'held' as mine from interview_slots s join interviewers v on v.id = s.interviewer_id
      where ${CALENDAR} = $2 and s.status <> 'released' and s.ends_at > now()`,
-    calendarOf(i),
+    [...calendarOf(i), i.id],
   );
-  return rows.map((s) => ({ start: s.starts_at, end: s.ends_at }));
+  return rows.map((s) => ({ start: s.starts_at, end: s.ends_at, mine: s.mine }));
 }
 
 /**
