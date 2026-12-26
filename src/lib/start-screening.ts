@@ -1,4 +1,5 @@
 import { getDb } from "./db";
+import { beginScheduling } from "@/features/scheduling";
 import { screenApplication } from "@/features/screening";
 
 /**
@@ -19,7 +20,6 @@ export async function startScreening(applicationId: string): Promise<"done" | "f
   try {
     await screenApplication(db, applicationId);
     await db.query("update applications set screening_state = 'done' where id = $1", [applicationId]);
-    return "done";
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`Screening failed for ${applicationId}: ${message}`);
@@ -29,4 +29,7 @@ export async function startScreening(applicationId: string): Promise<"done" | "f
     ]);
     return "failed";
   }
+  // Only acts on someone who is now shortlisted. It never throws.
+  await beginScheduling(applicationId);
+  return "done";
 }

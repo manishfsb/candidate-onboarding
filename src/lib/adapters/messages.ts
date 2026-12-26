@@ -1,5 +1,6 @@
 import { isLive } from "../config";
 import { getDb } from "../db";
+import { deliverTo } from "../demo-inbox";
 import { googleHeaders } from "./google-auth";
 import { requestJson } from "./http";
 
@@ -118,9 +119,10 @@ export function buildEmail(to: string, subject: string, text: string, html?: str
 }
 
 export async function sendEmail(message: Message & { subject: string; html?: string; inlinePngs?: InlinePngs }): Promise<SendResult> {
-  const { to, subject, text, html, inlinePngs } = message;
+  const { subject, text, html, inlinePngs } = message;
+  const to = deliverTo(message.to);
   const raw = Buffer.from(buildEmail(to, subject, text, html, inlinePngs)).toString("base64url");
-  return sendOnce("email", message, isLive.google(), async () =>
+  return sendOnce("email", { ...message, to }, isLive.google(), async () =>
     requestJson("Gmail", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
       method: "POST",
       headers: await googleHeaders(),

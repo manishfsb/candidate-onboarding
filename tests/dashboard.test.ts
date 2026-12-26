@@ -31,6 +31,8 @@ vi.mock("next/headers", () => ({ headers: async () => auth }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 const after = vi.hoisted(() => vi.fn());
 vi.mock("next/server", async (original) => ({ ...(await original<object>()), after }));
+const scheduling = vi.hoisted(() => ({ beginScheduling: vi.fn(), cancelInterviews: vi.fn() }));
+vi.mock("@/features/scheduling", () => scheduling);
 vi.mock("@/lib/adapters/storage", () => ({
   saveFile: vi.fn(), prepareStorage: vi.fn(), readStoredFile: vi.fn(),
 }));
@@ -524,13 +526,24 @@ describe("status changes", () => {
     await submit(202, "shortlisted", "screened");
     await submit(202, "screened", "shortlisted");
     expect(await research()).toHaveLength(1);
-    expect(after).toHaveBeenCalledTimes(1);
   });
 
   it("does not start research for a move that was refused", async () => {
     await submit(202, "applied", "shortlisted");
-    await submit(203, "shortlisted", "screened");
     expect(after).not.toHaveBeenCalled();
+  });
+
+  it("starts scheduling on a shortlist and cancels interviews when someone leaves the stage", async () => {
+    const run = async (...move: Parameters<typeof submit>) => {
+      vi.clearAllMocks();
+      await submit(...move);
+      for (const [task] of after.mock.calls) await task();
+      return [scheduling.beginScheduling.mock.calls, scheduling.cancelInterviews.mock.calls];
+    };
+    expect(await run(202, "screened", "shortlisted")).toEqual([[[id(202)]], []]);
+    expect(await run(202, "shortlisted", "screened")).toEqual([[], [[id(202)]]]);
+    expect(await run(205, "in_interview", "rejected")).toEqual([[], [[id(205)]]]);
+    expect(await run(205, "in_interview", "rejected")).toEqual([[], []]); // refused: already rejected
   });
 
   it("refuses invalid input and actions reserved for other phases", async () => {

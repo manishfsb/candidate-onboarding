@@ -3,6 +3,7 @@ import { buildEmail, sendEmail } from "@/lib/adapters/messages";
 import { hmacSha256 } from "@/lib/crypto";
 import { isDuplicate, isOverlap, migrate, openLocal, splitSql, type Db } from "@/lib/db";
 import { seed } from "@/lib/db/seed";
+import { deliverTo, sameInbox } from "@/lib/demo-inbox";
 import { startScreening } from "@/lib/start-screening";
 import { STATUSES, transition, type Status } from "@/lib/status";
 import { handleOnce, verifyFireflies, verifySlack } from "@/lib/webhooks";
@@ -273,5 +274,22 @@ describe("start screening", () => {
       [app(1)],
     );
     expect(row.screening_error).toMatch(/could not be opened/);
+  });
+});
+
+describe("demo inbox", () => {
+  it("sends mail for made-up addresses to one real inbox and leaves real addresses alone", () => {
+    vi.stubEnv("DEMO_INBOX", "me@gmail.com");
+    expect(deliverTo("amy.lee@example.com")).toBe("me+amy.lee@gmail.com");
+    expect(deliverTo("amy+x@jobs.example.org")).toBe("me+amy-x@gmail.com");
+    for (const real of ["amy@gmail.com", "amy@notexample.com", "amy@example.company"]) expect(deliverTo(real)).toBe(real);
+    vi.stubEnv("DEMO_INBOX", "");
+    expect(deliverTo("amy.lee@example.com")).toBe("amy.lee@example.com");
+  });
+
+  it("treats Gmail addresses with and without a tag as one inbox", () => {
+    expect(sameInbox("Me+amy@gmail.com", "me@gmail.com")).toBe(true);
+    expect(sameInbox("me+amy@work.com", "me@work.com")).toBe(false);
+    expect(sameInbox("you@gmail.com", "me@gmail.com")).toBe(false);
   });
 });

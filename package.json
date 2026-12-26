@@ -11,6 +11,7 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
     "eval:screening": "tsx --env-file-if-exists=.env.local scripts/eval-screening.ts",
+    "eval:scheduling": "tsx --env-file-if-exists=.env.local scripts/eval-scheduling.ts",
     "eval:research": "tsx --env-file-if-exists=.env.local scripts/eval-research.ts",
     "scores:recalculate": "tsx --env-file-if-exists=.env.local scripts/recalculate-scores.ts",
     "db:setup": "tsx --env-file-if-exists=.env.local scripts/db-setup.ts",

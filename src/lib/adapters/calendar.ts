@@ -1,5 +1,6 @@
 import { isLive } from "../config";
 import { sha256 } from "../crypto";
+import { deliverTo, sameInbox } from "../demo-inbox";
 import { googleHeaders } from "./google-auth";
 import { HttpError, requestJson } from "./http";
 
@@ -20,7 +21,8 @@ export interface Calendar {
   ): Promise<{ eventId: string; meetLink: string | null }>;
   /** `notify` emails attendees that the event was cancelled. */
   deleteEvent(calendarId: string | null, eventId: string, notify?: boolean): Promise<void>;
-  rsvp(calendarId: string | null, eventId: string, email: string): Promise<Rsvp>;
+  /** The guest's answer. "cancelled" means someone deleted the event in Google Calendar. */
+  rsvp(calendarId: string | null, eventId: string, email: string): Promise<Rsvp | "cancelled">;
 }
 
 interface GoogleEvent {
@@ -93,7 +95,7 @@ const google: Calendar = {
       description,
       start: { dateTime: start.toISOString() },
       end: { dateTime: end.toISOString() },
-      attendees: attendees.map((email) => ({ email })),
+      attendees: attendees.map((email) => ({ email: deliverTo(email) })),
       conferenceData: {
         createRequest: { requestId: eventId(key), conferenceSolutionKey: { type: "hangoutsMeet" } },
       },
@@ -127,7 +129,15 @@ const google: Calendar = {
       `${eventsUrl(calendarId)}/${encodeURIComponent(id)}`,
       { headers: await googleHeaders() },
     );
-    const status = event.attendees?.find((a) => a.email.toLowerCase() === email.toLowerCase())?.responseStatus;
+    if (event.status === "cancelled") return "cancelled";
+    const address = deliverTo(email).toLowerCase();
+    const guests = event.attendees ?? [];
+    // An answer from the same inbox under a slightly different address counts too.
+    const answers = [
+      ...guests.filter((a) => a.email.toLowerCase() === address),
+      ...guests.filter((a) => sameInbox(a.email, address)),
+    ].map((a) => a.responseStatus);
+    const status = answers.find((answer) => answer !== "needsAction");
     return status === "accepted" || status === "declined" || status === "tentative" ? status : "needs_action";
   },
 };

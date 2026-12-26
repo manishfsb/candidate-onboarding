@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
+import { beginScheduling, cancelInterviews } from "@/features/scheduling";
 import { beginResearch } from "@/features/screening";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -49,7 +50,10 @@ export async function changeStatus(form: FormData) {
     // Skipped if this person was already researched. A failure is saved and shown on the profile.
     const research = await beginResearch(applicationId);
     if (research) after(research);
+    after(() => beginScheduling(applicationId));
   }
+  // Frees the interviewer's held times when someone leaves the interview stage.
+  if ("message" in result && (to === "rejected" || to === "screened")) after(() => cancelInterviews(applicationId));
 
   revalidatePath(`/admin/candidates/${applicationId}`);
   revalidatePath("/admin", "layout");
