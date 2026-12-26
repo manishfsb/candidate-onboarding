@@ -1,4 +1,5 @@
 import { AutoRefresh } from "@/features/screening/auto-refresh";
+import { Avatar } from "@/features/dashboard/icons";
 import { config } from "@/lib/config";
 import { chooseTime, requestTime } from "./actions";
 import { ChooseForm } from "./choose-form";
@@ -8,7 +9,7 @@ import { MAX_MESSAGE } from "./reading";
 import { isPlaced } from "./events";
 import type { OpenTimes } from "./open-times";
 import { PERSON_WILL_ANSWER } from "./requests";
-import { RETRYING, type Interview, type Slot } from "./store";
+import { interviewType, RETRYING, type Interview, type Slot } from "./store";
 import s from "./scheduling.module.css";
 
 /** Only what the candidate may see. Never pass the interview itself to a client component. */
@@ -18,7 +19,7 @@ export function CandidateView({ interview: i, slots, open: free }: {
   open: OpenTimes | null;
 }) {
   const zone = i.candidate_timezone ?? i.interviewer_timezone;
-  const intro = `${config.scheduling.slotMinutes}-minute video interview with ${i.interviewer_name} for the ${i.job_title} role.`;
+  const intro = `${interviewType(i.round)}: a ${config.scheduling.slotMinutes}-minute video call with ${i.interviewer_name} for the ${i.job_title} role.`;
   const booked = slots.find((slot) => slot.status === "confirmed");
   const last = i.requests.findLast((r) => r.from === "candidate");
   const working = i.requests.some((r) => !r.done);
@@ -102,8 +103,11 @@ export function CandidateView({ interview: i, slots, open: free }: {
   return (
     <>
       {working && <AutoRefresh />}
-      <ChooseForm action={chooseTime.bind(null, i.candidate_token)} candidate={i.candidate_name} interviewer={i.interviewer_name}
-        job={i.job_title} minutes={config.scheduling.slotMinutes} fallbackZone={zone} soon={soon} later={later}
+      <ChooseForm action={chooseTime.bind(null, i.candidate_token)} 
+        // Drawn here, so the ids behind the pictures stay on the server. The dashboard shows the same ones.
+        candidate={{ name: i.candidate_name, picture: <Avatar id={i.application_id} /> }}
+        interviewer={{ name: i.interviewer_name, picture: <Avatar id={i.interviewer_id} /> }}
+        title={`${interviewType(i.round)} - ${i.job_title}`} minutes={config.scheduling.slotMinutes} fallbackZone={zone} soon={soon} later={later}
         suggested={held.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString() }))}
         status={
           <>

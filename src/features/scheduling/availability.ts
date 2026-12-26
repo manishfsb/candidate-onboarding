@@ -1,8 +1,10 @@
 import type { TimeRange } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
+import { zoneShort } from "./zones";
 import { addDays, clock, START_STEP, startsIn, weekdayOf, type Weekday } from "./clock";
 
 export { addDays, clock, startsIn, weekdayOf, WEEKDAYS, type Weekday } from "./clock";
+export { isTimezone } from "./zones";
 
 /** Finding free times. Rules only: no Claude, no database, no Google. */
 
@@ -47,15 +49,6 @@ export function atClock(day: string, minutes: number, timezone: string): Date | 
   const shown = clock(new Date(guess), timezone);
   return shown.day === day && shown.minutes === minutes ? new Date(guess) : null;
 }
-
-export const isTimezone = (name: string) => {
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: name });
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 const FIXED = ["01-01", "06-19", "07-04", "11-11", "12-25"];
 /** US federal holidays, including the Friday or Monday when one falls on a weekend. */
@@ -206,8 +199,8 @@ function pickVaried(free: TimeRange[], count: number, timezone: string): TimeRan
 
 /** For emails and server-made text, e.g. "Tuesday, December 29, 9:30 AM EST". */
 export function formatTime(at: Date, timezone: string): string {
-  return at.toLocaleString("en-US", {
-    timeZone: timezone, weekday: "long", month: "long", day: "numeric",
-    hour: "numeric", minute: "2-digit", timeZoneName: "short",
+  const time = at.toLocaleString("en-US", {
+    timeZone: timezone, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
   });
+  return `${time} ${zoneShort(timezone, at)}`;
 }

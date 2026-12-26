@@ -7,7 +7,7 @@ import type { Status } from "@/lib/status";
 import { cancelInterview, checkNow, markHandled, sendNewTimes, startNow } from "./actions";
 import type { Limits, Window } from "./availability";
 import { isPlaced } from "./events";
-import { interviewsOf, openNotices, slotsOf, type Interview, type TimeRequest } from "./store";
+import { interviewsOf, interviewType, openNotices, slotsOf, type Interview, type TimeRequest } from "./store";
 import s from "./scheduling.module.css";
 
 const RSVP = {
@@ -63,7 +63,7 @@ function InterviewCard({ i, slots }: { i: Interview; slots: Awaited<ReturnType<t
   const shown = slots.filter((slot) => slot.status !== "released");
   return (
     <article>
-      <h3>Round {i.round} with {i.interviewer_name}: {headline(i)}</h3>
+      <h3>{interviewType(i.round)} with {i.interviewer_name}: {headline(i)}</h3>
       {active && notices.map((notice) => (
         <div key={notice} role="alert" className={s.attention}>
           <strong>Needs you.</strong> {notice}

@@ -1,10 +1,12 @@
 "use client";
 
+import { Icon } from "@/features/dashboard/icons";
 import { useActionState, useEffect, useRef, useState } from "react";
 import type { FormState } from "./actions";
 import { addDays, clock, startsIn, weekdayOf, WEEKDAYS } from "./clock";
-import { formatDay, formatHour, useZone } from "./local-times";
+import { formatDay, formatHour, setZone, useDeviceZone, useZone } from "./local-times";
 import s from "./scheduling.module.css";
+import { OTHER_US_ZONES, ROLE_ZONES, zoneLabel, zonePlace, zoneShort } from "./zones";
 
 /** Height of one minute in the calendar, in pixels. The shortest block, 45 minutes, stays easy to tap. */
 const PX = 1;
@@ -15,6 +17,10 @@ interface Range {
   start: string;
   end: string;
 }
+interface Person {
+  name: string;
+  picture: React.ReactNode;
+}
 interface Block extends Range {
   kind: "soon" | "later";
 }
@@ -22,6 +28,16 @@ interface Block extends Range {
 const monday = (day: string) => addDays(day, -((WEEKDAYS.indexOf(weekdayOf(day)) + 6) % 7));
 const dayLabel = (day: string, options: Intl.DateTimeFormatOptions) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", ...options });
+
+/** One detail with an icon in place of its name. The name is still there for screen readers and on hover. */
+function Detail({ icon, name, children }: { icon: Parameters<typeof Icon>[0]["name"]; name: string; children: React.ReactNode }) {
+  return (
+    <div className={s.detail}>
+      <dt title={name}><Icon name={icon} size={20} /><span className="sr-only">{name}</span></dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
 
 /** Where a period goes in the calendar. One that runs past midnight for this visitor is drawn on both days. */
 function piecesOf({ start, end }: Range, zone: string) {
@@ -35,14 +51,14 @@ function piecesOf({ start, end }: Range, zone: string) {
  * then a start inside it. It shows when the interviewer is free and nothing about their meetings.
  * Later weeks open only when someone asks for them.
  */
-export function ChooseForm({ suggested, soon, later, action, candidate, interviewer, job, minutes, fallbackZone, status, children }: {
+export function ChooseForm({ suggested, soon, later, action, candidate, interviewer, title, minutes, fallbackZone, status, children }: {
   suggested: { id: string; start: string }[];
   soon: Range[];
   later: Range[];
   action: (state: FormState, form: FormData) => Promise<FormState>;
-  candidate: string;
-  interviewer: string;
-  job: string;
+  candidate: Person;
+  interviewer: Person;
+  title: string;
   minutes: number;
   fallbackZone: string;
   status: React.ReactNode;
@@ -54,6 +70,7 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
   const [showLater, setShowLater] = useState(false);
   const [week, setWeek] = useState<string | null>(null);
   const zone = useZone(fallbackZone);
+  const device = useDeviceZone(fallbackZone);
   const starts = useRef<HTMLFieldSetElement>(null);
 
   const interview = (at: string): Range => ({ start: at, end: new Date(Date.parse(at) + minutes * 60_000).toISOString() });
@@ -85,6 +102,8 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
     if (open) starts.current?.focus({ preventScroll: true });
   }, [open]);
 
+  /** Names like EST and EDT depend on the date, so they follow the first time shown. */
+  const now = new Date(all[0].start);
   const place = (range: Range) => piecesOf(range, zone);
   const allPieces = all.flatMap(place);
   const weeks = [...new Set(visible.flatMap(place).map((piece) => monday(piece.day)))].sort();
@@ -120,33 +139,49 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
       <header className={s.schedulerHead}><h1>Choose your interview time</h1>{status}</header>
       <div className={s.details}>
         <dl>
-          <dt>Interview</dt>
-          <dd>{job}</dd>
-          <dt>Length</dt>
-          <dd>{minutes} minutes</dd>
-          <dt>Time zone</dt>
-          <dd suppressHydrationWarning>{zone.replaceAll("_", " ")}</dd>
-          <dt>Where</dt>
-          <dd>Google Meet <span>The link is added when you book.</span></dd>
-          <dt>People</dt>
-          <dd className={s.people}>
-            <span>{candidate} <small>You</small></span>
-            <span>{interviewer} <small>Interviewer</small></span>
-          </dd>
+          <Detail icon="job" name="Interview"><div className={s.field}>{title}</div></Detail>
+          <Detail icon="clock" name="Length"><div className={s.field}>{minutes} minutes</div></Detail>
+          <Detail icon="globe" name="Time zone">
+            <select className={s.field} aria-label="Time zone" value={zone} onChange={(event) => setZone(event.target.value)} suppressHydrationWarning>
+              {![device, zone].every((name) => name in ROLE_ZONES || name in OTHER_US_ZONES) && (
+                <optgroup label="Your time zone">
+                  {[...new Set([device, zone])].filter((name) => !(name in ROLE_ZONES || name in OTHER_US_ZONES))
+                    .map((name) => <option key={name} value={name}>{zoneLabel(name, now)}</option>)}
+                </optgroup>
+              )}
+              <optgroup label="Where our roles are">
+                {Object.keys(ROLE_ZONES).map((name) => <option key={name} value={name}>{zoneLabel(name, now)}</option>)}
+              </optgroup>
+              <optgroup label="Other US time zones">
+                {Object.keys(OTHER_US_ZONES).map((name) => <option key={name} value={name}>{zoneLabel(name, now)}</option>)}
+              </optgroup>
+            </select>
+          </Detail>
+          <Detail icon="video" name="Where">
+            <div className={s.field}>Google Meet</div>
+            <p>The link is added when you book.</p>
+          </Detail>
+          <Detail icon="users" name="People">
+            <ul className={s.people}>
+              {[{ ...candidate, role: "You" }, { ...interviewer, role: "Interviewer" }].map(({ name, picture, role }) => (
+                <li key={role}>{picture}<strong>{name}</strong><span>{role}</span></li>
+              ))}
+            </ul>
+          </Detail>
         </dl>
-        {children}
+        {children && <div className={s.detail}><Icon name="chat" size={20} />{children}</div>}
       </div>
 
       <div className={s.calendar}>
         <div className={s.weekBar}>
           <h2 aria-live="polite" suppressHydrationWarning>
-            <small>{zone.replaceAll("_", " ")} time</small>
+            <small>{zonePlace(zone)} time ({zoneShort(zone, now)})</small>
             {dayLabel(days[0], { month: "short", day: "numeric" })} - {dayLabel(days[days.length - 1], { month: "short", day: "numeric", year: "numeric" })}
           </h2>
           <button type="button" onClick={() => setWeek(weeks[index - 1])} disabled={index === 0} aria-label="Previous week">←</button>
           <button type="button" onClick={() => setWeek(weeks[index + 1])} disabled={index === weeks.length - 1} aria-label="Next week">→</button>
         </div>
-        <div className={s.week} role="group" aria-label={`Free times, ${zone.replaceAll("_", " ")} time`}
+        <div className={s.week} role="group" aria-label={`Free times, ${zoneLabel(zone, now)}`} suppressHydrationWarning
           style={{ gridTemplateColumns: `var(--gutter) repeat(${days.length}, minmax(0, 1fr))` }}>
           <div />
           {days.map((day) => (
@@ -189,7 +224,7 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
           {suggested.length > 0 && <li className={s.keySuggested}>Suggested, held for you</li>}
           <li className={s.keyFree}>Free for {minutes} minutes or more</li>
           <li className={s.keyBusy}>Not available</li>
-          {showLater && <li className={s.keyLater}>{interviewer} has to confirm</li>}
+          {showLater && <li className={s.keyLater}>{interviewer.name} has to confirm</li>}
         </ul>
         {first.length > 0 && extra.length > 0 && (
           <div className={s.later}>
@@ -202,8 +237,8 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
               Couldn’t find a time that works for you?
             </label>
             <p>{showLater
-              ? `Two more weeks are now open. ${interviewer} has to confirm a time there before it is booked.`
-              : `Tick this to see two more weeks. ${interviewer} has to confirm those times.`}</p>
+              ? `Two more weeks are now open. ${interviewer.name} has to confirm a time there before it is booked.`
+              : `Tick this to see two more weeks. ${interviewer.name} has to confirm those times.`}</p>
           </div>
         )}
       </div>
@@ -237,7 +272,7 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
         </p>
         <button type="button" className={s.secondary} disabled={!chosenBlock || pending} onClick={() => setOpen(null)}>Clear</button>
         <button type="submit" className={s.primary} disabled={!chosen || pending}>
-          {pending ? "Saving..." : asks ? `Ask ${interviewer.split(" ")[0]} to confirm` : "Confirm this time"}
+          {pending ? "Saving..." : asks ? `Ask ${interviewer.name.split(" ")[0]} to confirm` : "Confirm this time"}
         </button>
       </form>
     </div>

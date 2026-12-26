@@ -1,3 +1,5 @@
+/* These pages stand alone. The career site's top bar is not for them. */
+:global(body):has(.page, .scheduler) > header { display: none; }
 .page { max-width: 600px; margin: 0 auto; color: #171631; font-size: 15px; line-height: 1.55; }
 .page h1 { font-size: 26px; font-weight: 650; letter-spacing: -.02em; line-height: 1.25; }
 .page h2 { font-size: 17px; font-weight: 650; }
@@ -22,14 +24,20 @@
 .schedulerHead { grid-column: 1 / -1; border-bottom: 1px solid #e9e7f1; padding: 16px 24px; }
 .schedulerHead h1 { font-size: 18px; font-weight: 650; }
 .details { padding: 22px 24px; }
-.details dt { color: #64627a; font-size: 12px; }
-.details dd { margin: 4px 0 14px; border-radius: 9px; padding: 9px 12px; background: #f4f3f7; overflow-wrap: anywhere; }
-.details dd > span { display: block; color: #64627a; font-size: 13px; }
-.details .people { display: grid; gap: 8px; padding: 0; background: none; }
-.details .people > span { border: 1px solid #dcd9ea; border-bottom: 2px solid #4b3bd1; border-radius: 9px; padding: 8px 12px; color: #171631; }
-.details .people > span + span { border-bottom-color: #1c7a58; background: #ecf8f2; }
+.detail { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 14px; margin-bottom: 14px; }
+.detail dt, .detail > svg { margin-top: 10px; color: #48455f; }
+.detail > svg { margin-top: 2px; }
+.detail dd > p { margin-top: 6px; color: #64627a; font-size: 13px; }
+.field { display: block; width: 100%; min-height: 40px; border-radius: 9px; padding: 9px 12px; background-color: #f4f3f7; overflow-wrap: anywhere; }
+select.field { appearance: none; cursor: pointer; padding-right: 32px; text-overflow: ellipsis; background: #f4f3f7 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2348455f' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 11px center / 14px; }
+select.field:hover { background-color: #eceaf2; }
+select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
+.people { display: flex; gap: 28px; padding: 6px 4px 8px; }
+.people li { display: grid; justify-items: center; align-content: start; max-width: 110px; text-align: center; overflow-wrap: anywhere; }
+.people svg { width: 48px; height: 48px; margin-bottom: 7px; border-radius: 50%; }
+.people strong { font-weight: 600; line-height: 1.35; }
+.people span { color: #64627a; font-size: 12px; }
 .weekBar small { display: block; color: #64627a; font-size: 12px; font-weight: 400; }
-.people small { display: block; color: #64627a; font-size: 12px; }
 .schedulerHead .notice { margin-top: 12px; }
 .details .message label { font-size: 14px; }
 .details .message p:not(.error) { font-size: 13px; }
@@ -60,12 +68,15 @@
 .day .suggested:hover { background: #c5bdf7; }
 .day button:focus-visible { z-index: 1; outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .chosen { position: absolute; inset-inline: 2px; border-radius: 6px; padding: 5px 7px; background: #4b3bd1; color: white; font-size: 12px; font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; pointer-events: none; }
-@container (max-width: 100px) {
+/* Six or seven days, or a phone: the suggested time becomes a slim mark without text. */
+@container (max-width: 112px) {
   .block { padding-inline: 5px; }
   .block.beside { padding-right: 13px; }
-  .block small, .chosen small { display: none; }
   .day .suggested { right: 3px; width: 9px; }
   .suggested span { display: none; }
+}
+@container (max-width: 80px) {
+  .block small, .chosen small { display: none; }
 }
 .jump { position: absolute; inset-inline: 0; border-top: 2px dashed #b9b4d6; }
 .key { display: flex; flex-wrap: wrap; gap: 6px 18px; border-top: 1px solid #e9e7f1; padding: 12px 18px; color: #55536b; font-size: 13px; }

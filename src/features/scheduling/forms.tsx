@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import type { FormState } from "./actions";
 import { formatDay, formatHour, useZone } from "./local-times";
+import { zoneLabel } from "./zones";
 import s from "./scheduling.module.css";
 
 type Action = (state: FormState, form: FormData) => Promise<FormState>;
@@ -22,7 +23,7 @@ export function PickForm({ options, action, label, fallbackZone }: {
     <form action={submit}>
       <input type="hidden" name="timezone" value={zone} />
       <fieldset className={s.options}>
-        <legend>Times are in {zone.replaceAll("_", " ")} time</legend>
+        <legend suppressHydrationWarning>Time zone: {zoneLabel(zone, new Date(options[0].start))}</legend>
         {options.map((option) => (
           <label key={option.id}>
             <input type="radio" name="slot" value={option.id} required />

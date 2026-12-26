@@ -1,6 +1,6 @@
 import { config } from "@/lib/config";
 import { formatTime } from "./availability";
-import type { Interview } from "./store";
+import { interviewType, type Interview } from "./store";
 
 const escape = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -38,7 +38,7 @@ ${after.map(p).join("")}<p style="margin:0">${signature}</p></div>`,
 
 const candidateLink = (i: Interview) => `${config.appUrl()}/interview/${i.candidate_token}`;
 const interviewerLink = (i: Interview) => `${config.appUrl()}/interview/review/${i.interviewer_token}`;
-const roundName = (i: Interview) => (i.round > 1 ? `interview (round ${i.round})` : "interview");
+const roundName = (i: Interview) => interviewType(i.round).toLowerCase();
 const minutes = config.scheduling.slotMinutes;
 
 export function offerEmail(i: Interview) {

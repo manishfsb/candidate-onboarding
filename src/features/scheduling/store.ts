@@ -104,6 +104,10 @@ export async function slotsOf(db: Db, interviewId: string): Promise<Slot[]> {
   );
 }
 
+/** What this round is called on the page and in emails. */
+export const interviewType = (round: number) =>
+  round === 1 ? "Recruiter Screen" : round === 2 ? "Technical Interview" : `Interview Round ${round}`;
+
 /** Locks the application, then the interview. Everything uses this order, so two changes cannot block each other. */
 export async function lockInterview(t: Db, interviewId: string): Promise<Interview> {
   await t.query(

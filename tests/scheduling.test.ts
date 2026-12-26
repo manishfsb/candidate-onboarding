@@ -19,6 +19,8 @@ import { check } from "@/features/scheduling/reading";
 import { approveTime, askForTime, declineTimes, pickOpenTime, pickTime, ScheduleError } from "@/features/scheduling/respond";
 import { settle } from "@/features/scheduling/settle";
 import { findInterview, interviewsOf, needPerson, slotsOf, type Interview } from "@/features/scheduling/store";
+import { currentName, OTHER_US_ZONES, ROLE_ZONES, zoneLabel, zonePlace, zoneShort } from "@/features/scheduling/zones";
+import postings from "@/lib/db/fixtures/niural-jobs.json";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import { transition } from "@/lib/status";
 import { seedDemo } from "./helpers/demo";
@@ -234,6 +236,30 @@ describe("free times", () => {
     expect(picks.some((p) => p.minutes < 12 * 60) && picks.some((p) => p.minutes >= 12 * 60)).toBe(true);
     const oneDay = spread(freeTimes({ days: days.slice(0, 1), timezone: NY, busy: [] }), 5, NY);
     for (const [n, a] of oneDay.entries()) for (const b of oneDay.slice(n + 1)) expect(overlaps(a, b)).toBe(false);
+  });
+});
+
+describe("time zones", () => {
+  const [winter, summer] = [new Date("2027-01-05T17:00:00Z"), new Date("2027-07-05T17:00:00Z")];
+
+  it("names them the way people do, also in summer", () => {
+    const names = (at: Date) => Object.keys({ ...ROLE_ZONES, ...OTHER_US_ZONES }).map((zone) => zoneShort(zone, at)).join(" ");
+    expect(names(winter)).toBe("EST PST IST NPT CST MST MST AKST HST AST ChST SST");
+    expect(names(summer)).toBe("EDT PDT IST NPT CDT MDT MST AKDT HST AST ChST SST");
+    expect(zoneLabel(NY, winter)).toBe("New York (EST, GMT-5)");
+    expect(zoneLabel("Asia/Kathmandu", winter)).toBe("Nepal (NPT, GMT+5:45)");
+    // A device can be anywhere, and Chrome uses two old names.
+    expect(zoneLabel("Asia/Tokyo", winter)).toBe("Tokyo (GMT+9)");
+    expect(zoneLabel("America/Argentina/Buenos_Aires", winter)).toBe("Buenos Aires (GMT-3)");
+    expect(zoneLabel("UTC", winter)).toBe("UTC");
+    expect(["Asia/Calcutta", "Asia/Katmandu"].map((zone) => zonePlace(currentName(zone)))).toEqual(["India", "Nepal"]);
+  });
+
+  it("covers every place with an open role", () => {
+    const zoneOf: Record<string, string> = { "New York City": NY, "San Francisco": "America/Los_Angeles", India: "Asia/Kolkata", Nepal: "Asia/Kathmandu" };
+    const places = new Set(postings.jobs.flatMap((job) => job.locations));
+    expect(places.size).toBeGreaterThan(0);
+    for (const place of places) expect(Object.keys(ROLE_ZONES), place).toContain(zoneOf[place]);
   });
 });
 
@@ -735,6 +761,21 @@ describe("pages", () => {
     await settle(i.id);
     expect(await candidatePage(i)).toContain("Your interview is booked");
     expect(await panel(3)).toContain("No answer to the calendar invite yet");
+  });
+
+  it("names the interview type, shows both people, and offers the time zones", async () => {
+    const i = await offered();
+    const html = await candidatePage(i);
+    expect(html).toContain(`Recruiter Screen - ${i.job_title}`);
+    expect(html).toMatch(/Priya Nair<\/strong><span>You<[\s\S]*Rachel Stone<\/strong><span>Interviewer</);
+    expect(html).toContain("Nepal (NPT, GMT+5:45)");
+    // The pictures come from these ids, which stay on the server.
+    expect(html).not.toContain(i.application_id);
+    expect(html).not.toContain(i.interviewer_id);
+    expect((await mails("offer:%"))[0].body).toContain("45-minute video recruiter screen with Rachel Stone");
+    await db.query("update interviews set round = 2 where id = $1", [i.id]);
+    expect(await candidatePage(i)).toContain(`Technical Interview - ${i.job_title}`);
+    expect(await panel(3)).toContain("Technical Interview with Rachel Stone");
   });
 
   it("never shows the candidate internal notes or the interviewer's link", async () => {
