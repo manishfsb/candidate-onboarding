@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type RefObject, useSyncExternalStore, type DragEvent } from "react";
 import type { BoardData } from "./candidates";
 import { Avatar, Icon } from "./icons";
+import { InterviewRows } from "./interview-rows";
 import { FilterZone, LocalTime } from "./local-time";
 import { MoveDialog } from "./move-dialog";
 import { boardMoves } from "./overrides";
@@ -35,7 +36,8 @@ function columns() {
 }
 
 function Age({ days }: { days: number }) {
-  return <small>{days} {days === 1 ? "day" : "days"} in stage</small>;
+  return <small className={s.age} title="Time in this stage"><Icon name="clock" size={13}/>
+    <span className="sr-only">Time in this stage: </span>{days} {days === 1 ? "day" : "days"}</small>;
 }
 
 type BoardProps = {
@@ -110,6 +112,7 @@ function StageBoard({ columns, size, board, onScroll, allJobs, showStage }: Boar
               </div>
               {allJobs && <span className={s.subtitle}>{row.title}</span>}
               {!scored && <Score row={row}/>}
+              <InterviewRows interviews={row.interviews} candidate={{ id: row.id, name: row.full_name }}/>
             </Link>
             {movable && <button className={m.handle} aria-label={`Move ${row.full_name}`}
               onClick={() => setMove({ row })}>Move</button>}

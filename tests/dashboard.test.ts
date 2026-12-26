@@ -215,7 +215,7 @@ describe("candidate list", () => {
     const query = { from, to, role: id(11), status: "in_interview" };
     expect(await ids(query)).toEqual([id(205)]);
     const html = await page(query);
-    for (const text of ["Submitted", "First Interview", "UTC", "in stage", "Grace Kim"]) {
+    for (const text of ["Submitted", "First Interview", "UTC", "Time in this stage", "Grace Kim"]) {
       expect(html).toContain(text);
     }
     expect(html).toContain('href="/admin/candidates?role=');
@@ -240,7 +240,7 @@ describe("candidate list", () => {
     const html = await page(query);
     const listing = await page({ ...query, view: "list" });
     expect(listing.split(label)).toHaveLength(3);
-    expect(html).toContain("in stage");
+    expect(html).toContain("Time in this stage");
     expect(html).toContain(tz === "America/New_York" ? "Dates in Eastern Time" : "Dates in Nepal Time");
   });
 

@@ -2,6 +2,7 @@ import { cache } from "react";
 import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { STATUSES, type Status } from "@/lib/status";
+import { boardInterviews } from "./interviews";
 import { boardStage, scoreStatuses, stageKeys } from "./stages";
 
 export type SearchParams = Record<string, string | string[] | undefined>;
@@ -112,11 +113,13 @@ export async function listCandidates(params: SearchParams = {}) {
      order by a.submitted_at desc, a.id`,
     [role ?? null, from ?? null, to ?? null, zone, scoreStatuses],
   );
+  const interviews = await boardInterviews(db,
+    applications.filter((a) => ["shortlisted", "in_interview"].includes(a.status)).map((a) => a.id));
   const listDate = filters.list && new Intl.DateTimeFormat("en-US", {
     timeZone: zone, month: "short", day: "numeric", year: "numeric",
   });
   const rows = applications.map(row => ({
-    ...row, stage: boardStage(row.status, row.round),
+    ...row, stage: boardStage(row.status, row.round), interviews: interviews.get(row.id) ?? [],
     initialDate: listDate ? listDate.format(row.submitted_at) : undefined,
   }))
     .filter(row => !filters.stage || row.stage === filters.stage);
