@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MockLabel, Panel } from "@/components/panel";
 import { getDb } from "@/lib/db";
 import { isLive } from "@/lib/config";
 import type { OfferTerms } from "@/lib/contracts";
@@ -16,7 +17,7 @@ function TermsForm({ terms, title, action }: {
     busy="Drafting and checking…" standard={isLive.ai()}>
     <div className={s.fields}>
       <label>Confirmed job title<input name="job_title" required maxLength={maxNameLength} defaultValue={terms?.job_title ?? title}/></label>
-      <label>Start date<input name="start_date" type="date" required min={today()} defaultValue={terms?.start_date}/></label>
+      <label>Start date <span>(today or later, UTC)</span><input name="start_date" type="date" required min={today()} defaultValue={terms?.start_date}/></label>
       <div className={s.pay}>
         <label>Annual base salary<input name="base_salary" required type="number" inputMode="decimal" min="0.01" max={maxSalary} step="0.01" defaultValue={terms?.base_salary}/></label>
         <label>Currency<select name="currency" defaultValue={terms?.currency ?? "USD"}>
@@ -50,66 +51,67 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
   const signBy = offer?.sent_at && deadlines(offer.sent_at, offer.terms.start_date).signBy;
   const expired = !signed && signBy && new Date().getTime() >= signBy;
   const status = signed ? "Signed" : expired ? "Expired" : draft ? "Draft" : offer ? "Awaiting signature" : "Ready to draft";
-  return <section key={offer?.id ?? "new"} id="offer" className={s.panel}>
-    <div className={s.heading}>
-      <h2>Offer letter</h2>
-      {(eligible(person) || (offer && !draft)) && <span className={signed ? s.green : s.tag}>{status}</span>}
-    </div>
-    {(!offer || draft) && !eligible(person) ?
-      <p className={s.muted}>Available after all interview rounds are complete ({person.done} of {person.needed}).</p>
-      : !offer ? <TermsForm title={person.title} action={action}/>
-      : draft ? <>
-        <div className={s.review}>
-          <div className={s.paper}>{offer.letter_text}</div>
-          <div className={s.stack}>
-            <h3>Review before sending</h3>
-            <p>To {review?.candidate} · {review?.recipient}</p>
-            {review && <>
-              <p className={s.muted}>Draft · {review.source}{review.confidence && ` · ${review.confidence} confidence`}</p>
-              <p className={s.success}>Names, start date, salary and other terms matched the profile and form at drafting.</p>
-              {review.warning && <p className={s.warning}>{review.warning}</p>}
-              {review.check && <div className={s.stack}>
-                <p className={s.muted}>Promise check against the form · {review.check.model} · {review.check.confidence} confidence</p>
-                {review.check.flags.length === 0 ? <p>No extra promises flagged.</p> :
-                  review.check.flags.map((flag, i) => <div className={s.warning} key={i}>
-                    <blockquote>“{flag.quote}”</blockquote>{flag.concern}
-                  </div>)}
-              </div>}
-              <OfferForm intent="approve" label="Approve and send" busy="Sending…" action={action}>
-                <Reviewer/>
-                {needsReason(review) && <label>How did you verify the promises in this letter?
-                  <textarea name="reason" required maxLength={offerConfig.maxTermLength}/></label>}
-                <label className={s.consent}><input type="checkbox" name="confirmed" required/>
-                  I confirm all rounds were cleared and I reviewed the full letter and its promises.</label>
-                {!isLive.google() && <p className={s.muted}>Mock email goes to the outbox only.</p>}
-              </OfferForm>
-            </>}
+  return <Panel key={offer?.id ?? "new"} title="Offer letter">
+    <div id="offer" className={s.panel}>
+      <div className={s.heading}>
+        {(eligible(person) || (offer && !draft)) && <span className={signed ? s.green : s.tag}>{status}</span>}
+      </div>
+      {(!offer || draft) && !eligible(person) ?
+        <p className={s.muted}>Available after all interview rounds are complete ({person.done} of {person.needed}).</p>
+        : !offer ? <TermsForm title={person.title} action={action}/>
+        : draft ? <>
+          <div className={s.review}>
+            <div className={s.paper}>{offer.letter_text}</div>
+            <div className={s.stack}>
+              <h3>Review before sending</h3>
+              <p>To {review?.candidate} · {review?.recipient}</p>
+              {review && <>
+                <p className={s.muted}>Draft · {review.source}{review.confidence && ` · ${review.confidence} confidence`}</p>
+                <p className={s.success}>Names, start date, salary and other terms matched the profile and form at drafting.</p>
+                {review.warning && <p className={s.warning}>{review.warning}</p>}
+                {review.check && <div className={s.stack}>
+                  <p className={s.muted}>Promise check against the form · {review.check.model} · {review.check.confidence} confidence</p>
+                  {review.check.flags.length === 0 ? <p>No extra promises flagged.</p> :
+                    review.check.flags.map((flag, i) => <div className={s.warning} key={i}>
+                      <blockquote>“{flag.quote}”</blockquote>{flag.concern}
+                    </div>)}
+                </div>}
+                <OfferForm intent="approve" label="Approve and send" busy="Sending…" action={action}>
+                  <Reviewer/>
+                  {needsReason(review) && <label>How did you verify the promises in this letter?
+                    <textarea name="reason" required maxLength={offerConfig.maxTermLength}/></label>}
+                  <label className={s.consent}><input type="checkbox" name="confirmed" required/>
+                    I confirm all rounds were cleared and I reviewed the full letter and its promises.</label>
+                  {!isLive.google() && <p className={s.muted}><MockLabel/> Email goes to the outbox only.</p>}
+                </OfferForm>
+              </>}
+            </div>
           </div>
-        </div>
-        <details className={s.details}><summary>Edit terms and replace draft</summary>
-          <p className={s.muted}>Replace the draft to apply changes, or close this section to review the saved letter.</p>
-          <TermsForm terms={offer.terms} title={person.title} action={action}/>
-        </details>
-      </> : <div className={s.stack}>
-        {signed ? <p className={s.success}>Signed by <strong>{offer.signature_name}</strong> · {utc(offer.signed_at)} · IP {offer.signer_ip}</p> :
-          <p>{expired ? "Signing closed" : "Sign before"} {utc(new Date(signBy))}. {expired && "Withdraw this offer to prepare a new one."}</p>}
-        <p className={s.muted}>Approved by {offer.reviewed_by} · {utc(offer.sent_at)}</p>
-        <p>{signed ? "Manager alert" : "Signing link"} · {signed ? offer.terms.manager_email : review?.recipient ?? person.email} · {offer.delivery ?? "not delivered"}
-          {offer.mocked && " (mock)"} · <Link href="/admin/outbox">View outbox</Link></p>
-        {offer.mocked && !signed && !expired && <a href={`/offer/${offer.sign_token}`} target="_blank" rel="noreferrer">Open mock signing link ↗</a>}
-        {!expired && (!offer.delivery || offer.delivery === "failed") &&
-          <OfferForm intent="retry" label="Retry email" busy="Retrying…" action={action}/>}
-        <details className={s.details}><summary>View {signed ? "signed" : "sent"} letter</summary>
-          <div className={s.paper}>{offer.letter_text}</div>
-          <p className={s.muted}>SHA-256 · {offer.letter_hash}</p>
-        </details>
-        {!signed && <details className={s.details}><summary>Withdraw offer</summary>
-          <OfferForm action={action} intent="withdraw" label="Withdraw and disable link" busy="Withdrawing…" danger>
-            <p>This returns the candidate to the interview stage. Contact them separately about the change.</p>
-            <Reviewer/>
-            <label>Reason<textarea name="reason" required maxLength={offerConfig.maxTermLength}/></label>
-          </OfferForm>
-        </details>}
-      </div>}
-  </section>;
+          <details className={s.details}><summary>Edit terms and replace draft</summary>
+            <p className={s.muted}>Replace the draft to apply changes, or close this section to review the saved letter.</p>
+            <TermsForm terms={offer.terms} title={person.title} action={action}/>
+          </details>
+        </> : <div className={s.stack}>
+          {signed ? <p className={s.success}>Signed by <strong>{offer.signature_name}</strong> · {utc(offer.signed_at)} · IP {offer.signer_ip}</p> :
+            <p>{expired ? "Signing closed" : "Sign before"} {utc(new Date(signBy))}. {expired && "Withdraw this offer to prepare a new one."}</p>}
+          <p className={s.muted}>Approved by {offer.reviewed_by} · {utc(offer.sent_at)}</p>
+          <p>{signed ? "Manager alert" : "Signing link"} · {signed ? offer.terms.manager_email : review?.recipient ?? person.email} · {offer.delivery ?? "not delivered"}
+             {offer.mocked && <MockLabel/>} · <Link href="/admin/outbox">View outbox</Link></p>
+          {offer.mocked && !signed && !expired && <a href={`/offer/${offer.sign_token}`} target="_blank" rel="noreferrer">Open mock signing link ↗</a>}
+          {!expired && (!offer.delivery || offer.delivery === "failed") &&
+            <OfferForm intent="retry" label="Retry email" busy="Retrying…" action={action}/>}
+          <details className={s.details}><summary>View {signed ? "signed" : "sent"} letter</summary>
+            <div className={s.paper}>{offer.letter_text}</div>
+            <p className={s.muted}>SHA-256 · {offer.letter_hash}</p>
+          </details>
+          {!signed && <details className={s.details}><summary>Withdraw offer</summary>
+            <OfferForm action={action} intent="withdraw" label="Withdraw and disable link" busy="Withdrawing…" danger>
+              <p>This returns the candidate to the interview stage. Contact them separately about the change.</p>
+              <Reviewer/>
+              <label>Reason<textarea name="reason" required maxLength={offerConfig.maxTermLength}/></label>
+            </OfferForm>
+          </details>}
+        </div>}
+    </div>
+  </Panel>;
 }
