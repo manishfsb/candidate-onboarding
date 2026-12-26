@@ -1,45 +1,73 @@
 import Link from "next/link";
-import { getDb } from "@/lib/db";
-import { STATUS_LABELS, type Status } from "@/lib/status";
+import { redirect } from "next/navigation";
+import { activity, upcomingEvents } from "@/features/dashboard/activity";
+import { listRoles, type SearchParams } from "@/features/dashboard/candidates";
+import { Avatar, Icon } from "@/features/dashboard/icons";
+import { LocalTime } from "@/features/dashboard/local-time";
+import s from "@/features/dashboard/workspace.module.css";
 
-/** Placeholder. Phase 2A replaces this page. */
-export default async function AdminPage() {
-  const db = await getDb();
-  const rows = await db.query<{ id: string; full_name: string; title: string; status: Status; score: number | null }>(
-    `select a.id, c.full_name, j.title, a.status,
-       (select score from screenings s where s.application_id = a.id order by s.id desc limit 1) as score
-     from applications a
-     join candidates c on c.id = a.candidate_id
-     join jobs j on j.id = a.job_id
-     order by a.submitted_at desc`,
-  );
-  return (
-    <>
-      <h1 className="text-2xl font-semibold">Candidates</h1>
-      <div className="mt-6 overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="text-stone-600">
-            <tr>
-              <th className="py-2 pr-4">Name</th>
-              <th className="pr-4">Role</th>
-              <th className="pr-4">AI score</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-stone-200">
-            {rows.map((row) => (
-              <tr key={row.id}>
-                <td className="py-2 pr-4">
-                  <Link className="underline" href={`/admin/candidates/${row.id}`}>{row.full_name}</Link>
-                </td>
-                <td className="pr-4">{row.title}</td>
-                <td className="pr-4 tabular-nums">{row.score ?? "Not scored"}</td>
-                <td>{STATUS_LABELS[row.status]}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+const templateTitles = {
+  Engineering: "Senior Software Engineer I - Backend",
+  Product: "Product Manager",
+  Operations: "Operations Officer",
+  Sales: "Account Executive",
+};
+
+export default async function HomePage({ searchParams }: { searchParams?: Promise<SearchParams> } = {}) {
+  // Preserve saved links from when /admin was the candidate list.
+  const params = await searchParams;
+  const saved = new URLSearchParams();
+  for (const key of ["role", "status", "from", "to", "tz"]) {
+    const value = params?.[key];
+    if (typeof value === "string" && value) saved.set(key, value);
+  }
+  if (saved.size) redirect("/admin/candidates?" + saved);
+  const [roles, events, recent] = await Promise.all([listRoles(), upcomingEvents(), activity(true)]);
+  const open = roles.filter(job => job.status === "open");
+  const templates = Object.entries(templateTitles).map(([team, title]) =>
+    open.find(job => job.team === team && job.title === title) ?? open.find(job => job.team === team)
+  ).filter(job => !!job);
+  const count = roles.reduce((sum, role) => sum + role.applications, 0);
+
+  return <div className={s.page}>
+    <header className={s.greeting}>
+      <div><h1>Hi, admin</h1><p>{open.length} open {open.length === 1 ? "job" : "jobs"} · {count} {count === 1 ? "application" : "applications"}</p></div>
+      <div className={s.today}><Icon name="calendar" size={17}/><LocalTime at={new Date()} dateOnly/></div>
+    </header>
+    <section className={s.templates}>
+      <h2>Create a new job</h2>
+      <div>
+        <Link href="/admin/jobs/new"><span><Icon name="plus" size={25}/></span>Start from scratch</Link>
+        {templates.map(job => <Link key={job.id} href={`/admin/jobs/new?template=${job.id}`} title={`Use ${job.title} as a template`}>
+          <span data-team={job.team}>
+            <Icon name={job.team === "Engineering" ? "code" : job.team === "Product" ? "layers" : job.team === "Sales" ? "growth" : "box"} size={38}/>
+          </span>{job.team}
+        </Link>)}
       </div>
-    </>
-  );
+    </section>
+    <div className={s.homeGrid}>
+      <section>
+        <h2>Upcoming events <span>{events.length}</span></h2>
+        <div className={s.paper}>
+          {events.length === 0 && <p className={s.empty}>No upcoming interviews.</p>}
+          {events.map(event => <Link className={s.event} key={event.id + event.starts_at.toISOString()} href={`/admin/candidates/${event.id}`}>
+            <span className={s.video}><Icon name="video" /></span>
+            <div><strong>{event.round === 1 ? "First" : "Second"} interview · {event.full_name}</strong>
+              <small>{event.title}</small><small><LocalTime at={event.starts_at}/></small>
+            </div><Icon name="right" size={16}/>
+          </Link>)}
+        </div>
+      </section>
+      <section>
+        <h2>Recent applications</h2>
+        <div className={s.paper}>
+          {recent.length === 0 && <p className={s.empty}>No applications yet.</p>}
+          {recent.map(entry => <Link className={s.event} key={entry.id} href={`/admin/candidates/${entry.id}`}>
+            <Avatar id={entry.id}/><div><strong>{entry.full_name}</strong><small>{entry.title}</small></div>
+            <LocalTime at={entry.created_at} dateOnly/>
+          </Link>)}
+        </div>
+      </section>
+    </div>
+  </div>;
 }

@@ -2,11 +2,13 @@ import { unstable_doesMiddlewareMatch as proxyRunsOn } from "next/experimental/t
 import { NextRequest } from "next/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import AdminLayout from "@/app/admin/layout";
+import { createElement } from "react";
+import { AdminNavigation } from "@/features/dashboard/navigation";
 import RootLayout, { metadata as publicMetadata } from "@/app/layout";
 import { isAdmin, isCronRequest, requireAdmin } from "@/lib/auth";
 import { config, proxy } from "@/proxy";
 
+vi.mock("next/navigation", () => ({ usePathname: () => "/admin", useSearchParams: () => new URLSearchParams() }));
 const sent = vi.hoisted(() => ({ authorization: null as string | null }));
 vi.mock("next/headers", () => ({
   headers: async () => new Headers(sent.authorization ? { authorization: sent.authorization } : {}),
@@ -79,13 +81,12 @@ describe("navigation", () => {
     expect(html + JSON.stringify(publicMetadata)).not.toMatch(/admin|dashboard|outbox|onboarding|slack/i);
   });
 
-  it("gives recruiters the internal links and opens the careers page in a new tab", () => {
-    const html = renderToStaticMarkup(AdminLayout({ children: "page" }));
-    expect(html).toMatch(/href="\/admin"[^>]*>Candidates/);
-    expect(html).toMatch(/href="\/admin\/outbox"[^>]*>Outbox/);
-    const link = html.match(/<a[^>]*>View careers page ↗<\/a>/)?.[0];
-    expect(link).toContain('href="/"');
-    expect(link).toContain('target="_blank"');
+  it("keeps the recruiter navigation inside the dashboard", () => {
+    const html = renderToStaticMarkup(createElement(AdminNavigation, { roles: [] }));
+    expect(html).toContain('href="/admin"');
+    expect(html).toContain('href="/admin/candidates"');
+    expect(html).toContain('href="/admin/notifications"');
+    expect(html).not.toContain('href="/"');
   });
 });
 

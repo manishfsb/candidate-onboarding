@@ -1,0 +1,51 @@
+.tile { position: relative; }
+.tile[draggable=true] a { cursor: grab; user-select: none; }
+.tile[draggable=true] a > div:first-child { padding-right: 23px; }
+.tile[data-dragging=true] { opacity: .45; }
+.handle {
+  position: absolute; top: 7px; right: 5px; display: grid; place-items: center;
+  width: 32px; height: 32px; color: #697b96; border-radius: 8px;
+}
+.tile button.handle { cursor: grab; }
+.handle:hover, .handle:focus-visible { color: var(--blue); background: var(--tint); }
+.tile button.handle:active { cursor: grabbing; }
+
+.targets, .notice {
+  display: flex; align-items: center; gap: 10px; font-weight: 550; font-size: 13px;
+}
+.targets {
+  position: fixed; z-index: 5; bottom: 24px; left: 50%; transform: translateX(-50%);
+  background: white; padding: 12px 14px 12px 20px; border-radius: 16px;
+  border: 1px solid var(--line); box-shadow: 0 6px 28px #15295626;
+  width: max-content; max-width: calc(100% - 32px); flex-wrap: wrap; justify-content: center;
+}
+.targets > div {
+  padding: 17px 28px; border: 2px dashed #7994ef; background: #f3f6ff; color: var(--blue); border-radius: 10px;
+}
+.targets [data-drop=over] { background: var(--blue); color: white; border-color: var(--blue); }
+.notice { margin: 14px var(--pad) 0; color: #14684f; }
+.notice button { padding: 5px; border-radius: 6px; }
+.notice button:hover { background: #def3eb; }
+
+.dialog {
+  margin: auto; width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
+  border: none; border-radius: 18px; padding: 24px; color: var(--ink); background: white;
+  box-shadow: 0 14px 55px #13223e33;
+}
+.dialog::backdrop { background: #11234166; }
+.dialog form { display: grid; gap: 16px; }
+.dialog header, .route, .dialog footer { display: flex; align-items: center; gap: 10px; }
+.dialog h2 { font-size: 18px; line-height: 1.35; font-weight: 650; }
+.dialog p { font-size: 13px; color: var(--sub); }
+.dialog [role=alert] { color: #aa283e; }
+.route { background: var(--canvas); border-radius: 10px; padding: 12px; flex-wrap: wrap; }
+.dialog label { font-size: 13px; font-weight: 600; }
+.dialog textarea {
+  display: block; margin-top: 6px; width: 100%; padding: 10px 12px; font-size: 14px; font-weight: 400;
+  border: 1px solid #c8d2e2; border-radius: 10px; resize: vertical;
+}
+.dialog footer { justify-content: flex-end; flex-wrap: wrap; }
+.dialog button { padding: 9px 14px; border-radius: 9px; font-weight: 600; font-size: 13px; background: var(--canvas); }
+.dialog button[type=submit] { background: var(--blue); color: white; }
+.dialog button[data-reject=true] { background: #ba3048; }
+.dialog button:enabled:hover { filter: brightness(.94); }

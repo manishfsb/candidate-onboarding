@@ -1,0 +1,25 @@
+import { randomUUID } from "node:crypto";
+import { getDb } from "@/lib/db";
+import { listRoles, type SearchParams } from "@/features/dashboard/candidates";
+import { JobForm, type JobFields } from "@/features/dashboard/job-form";
+import s from "@/features/dashboard/workspace.module.css";
+
+export default async function NewJob({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const { template } = await searchParams;
+  const roles = await listRoles();
+  const db = await getDb();
+  const people = await db.query<{id: string; name: string}>("select id, name from interviewers order by name");
+  const source = roles.find(j => j.id === template);
+  const [defaults] = source ? await db.query<JobFields>(
+    `select title, team, location, experience_level, summary, responsibilities, requirements, interviewer_id, interview_rounds
+     from jobs where id = $1`, [source.id],
+  ) : [];
+
+  return <div className={s.page}>
+    <header className={s.greeting}><div><h1>Create a job</h1>
+      <p>{source ? `Based on ${source.title}. Publishing creates a separate posting.` : "Published jobs appear on the public careers page."}</p>
+    </div></header>
+    {people.length ? <JobForm defaults={defaults} people={people} requestId={randomUUID()} />
+      : <p className={s.empty}>Add an interviewer before publishing a job.</p>}
+  </div>;
+}

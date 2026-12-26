@@ -1,0 +1,65 @@
+import Link from "next/link";
+import { findJob } from "@/features/portal/jobs";
+import { config } from "@/lib/config";
+import { listCandidates, type SearchParams } from "@/features/dashboard/candidates";
+import { CandidateBoard } from "@/features/dashboard/board";
+import { Icon, JobIcon } from "@/features/dashboard/icons";
+import s from "@/features/dashboard/workspace.module.css";
+
+const tabs = [
+  ["post", "post", "Job post"], ["apply", "form", "Apply form"], ["board", "users", "Candidates"],
+] as const;
+
+export default async function CandidatesPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const params = await searchParams;
+  const { roles, filters, rows, hasCandidates } = await listCandidates(params);
+  const job = roles.find(j => j.id === filters.role);
+  const tab = job && (params.tab === "post" || params.tab === "apply") ? params.tab : "board";
+  const url = job ? `/admin/candidates?role=${job.id}` : "/admin/candidates";
+  const total = job?.applications ?? roles.reduce((sum, role) => sum + role.applications, 0);
+  const posting = tab === "post" && job ? await findJob(job.slug) : null;
+  const sections = posting?.posting?.sections ?? [
+    { heading: "Responsibilities", bullets: posting?.responsibilities },
+    { heading: "Requirements", bullets: posting?.requirements },
+  ];
+
+  return <>
+    <header className={s.jobHeader}>
+      <div>
+        <div className={s.inline}>
+          {job && <JobIcon team={job.team}/>}
+          <h1>{job?.title ?? "All candidates"}</h1>
+          {job && <span className={s.state} data-status={job.status}>{job.status}</span>}
+        </div>
+        <div className={s.meta}>
+          {job && <><Icon name="pin" size={14}/>{job.location} · {job.team} · </>}
+          <Icon name="users" size={14}/>{total} {total === 1 ? "candidate" : "candidates"}
+        </div>
+      </div>
+      {job && <nav aria-label="Job views" className={s.tabs}>
+        {tabs.map(([key, icon, label]) => <Link key={key} href={key === "board" ? url : url + "&tab=" + key}
+          aria-current={key === tab ? "page" : undefined}><Icon name={icon} size={16}/>{label}</Link>)}
+      </nav>}
+    </header>
+    {tab === "board" && <CandidateBoard key={url} {...{ rows, filters, hasCandidates, url }} />}
+    {posting && <article className={s.document}>
+      <h2>About the role</h2><p>{posting.summary}</p>
+      {sections.map((section, i) => <section key={i}>
+        {section.heading && <h2>{section.heading}</h2>}
+        {"paragraphs" in section && section.paragraphs?.map((p, j) => <p key={j}>{p}</p>)}
+        {section.bullets && <ul>{section.bullets.map((item, j) => <li key={j}>{item}</li>)}</ul>}
+      </section>)}
+    </article>}
+    {tab === "apply" && job && <section className={s.document}>
+      <h2>Application preview</h2>
+      <fieldset disabled className={s.fields}>
+        <label>Role<input value={job.title} readOnly /></label>
+        <label>Full name<input placeholder="Your name"/></label>
+        <label>Email address<input placeholder="name@example.com"/></label>
+        <label>LinkedIn profile URL<input placeholder="https://www.linkedin.com/in/your-name"/></label>
+        <label>Portfolio or GitHub URL (optional)<input placeholder="https://"/></label>
+        <label>Resume<input placeholder={`PDF or DOCX · Up to ${config.resume.maxBytes / 1024 / 1024} MB`}/></label>
+      </fieldset>
+    </section>}
+  </>;
+}
