@@ -404,7 +404,7 @@ describe("profile", () => {
     }
   });
 
-  it("shows structured background, supplied profiles and history without a resume control", async () => {
+  it("shows structured background, supplied profiles and history with a link to the resume", async () => {
     const html = await profile(203);
     for (const text of [
       "priya.nair@example.com", "Submitted", "UTC", "LinkedIn", "Website", "GitHub",
@@ -412,10 +412,19 @@ describe("profile", () => {
       "Automated invoice review", "Mocked", "Application review", "Activity",
       "Screened → Shortlisted", "Claude", "Score 88 meets the threshold", "Undo shortlist",
     ]) expect(html).toContain(text);
-    expect(html).not.toMatch(/Download resume|api\/admin\/resumes|<iframe|<object/i);
+    expect(html).toContain(`href="/api/admin/resumes/${id(203)}" target="_blank"`);
+    expect(html).toContain("View resume");
+    expect(html).not.toMatch(/Download|Word file|<iframe|<object/i);
     expect(html).toContain('href="https://github.com/priya-nair-example"');
-    expect(html.match(/target="_blank" rel="noopener noreferrer"/g)).toHaveLength(2);
+    expect(html.match(/target="_blank" rel="noopener noreferrer"/g)).toHaveLength(3);
     expect(await profile(207)).not.toMatch(/<button/);
+  });
+
+  it("says when the resume is a Word file, which a browser cannot show", async () => {
+    await db.query(
+      "update applications set resume_mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' where id = $1", [id(203)],
+    );
+    expect(await profile(203)).toContain("View resume (Word file)");
   });
 
   it("does not present a claimed number of years as a fact", async () => {
@@ -468,9 +477,10 @@ describe("profile", () => {
     await db.query("update applications set linkedin_url = 'javascript:alert(1)', portfolio_url = 'bad' where id = $1", [id(203)]);
     const html = await profile(203);
     expect(html.match(/Not provided/g)).toHaveLength(3);
-    expect(html).not.toMatch(/alert\(1\)|target="_blank"/);
+    expect(html).not.toMatch(/alert\(1\)/);
+    expect(html.match(/target="_blank"/g)).toHaveLength(1); // only the resume
     await db.query("update applications set linkedin_url = 'https://notlinkedin.com/in/a', portfolio_url = 'https://example.com@github.com/user' where id = $1", [id(203)]);
-    expect(await profile(203)).not.toContain('target="_blank"');
+    expect((await profile(203)).match(/target="_blank"/g)).toHaveLength(1);
     await db.query("update applications set portfolio_url = 'http://example.com/me' where id = $1", [id(203)]);
     expect(await profile(203)).toContain('href="http://example.com/me"');
   });
@@ -583,9 +593,9 @@ describe("private resumes", () => {
   });
 
   it.each([
-    ["application/pdf", "pdf"],
-    ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"],
-  ])("uses the stored path, safe download name and %s type", async (mime, extension) => {
+    ["application/pdf", "pdf", "inline"],
+    ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx", "attachment"],
+  ])("uses the stored path, a safe file name and %s type", async (mime, extension, disposition) => {
     const path = id(201) + "/resume." + extension;
     await db.query("update applications set resume_path = $1, resume_mime = $2, resume_filename = $3 where id = $4",
       [path, mime, 'evil"\r\nHeader: bad', id(201)]);
@@ -593,7 +603,7 @@ describe("private resumes", () => {
     const response = await download();
     expect(readStoredFile).toHaveBeenCalledWith(path);
     expect(response.headers.get("content-type")).toBe(mime);
-    expect(response.headers.get("content-disposition")).toBe(`attachment; filename="resume-${id(201)}.${extension}"`);
+    expect(response.headers.get("content-disposition")).toBe(`${disposition}; filename="resume-${id(201)}.${extension}"`);
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(response.headers.get("cache-control")).toContain("no-store");
     expect(await response.text()).toBe("test file");
