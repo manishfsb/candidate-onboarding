@@ -1,4 +1,5 @@
 import type { Contact } from "./contact";
+import type { MatchResult } from "./role-matches";
 
 /**
  * Carries a chosen resume from the Careers page to the application form, and between applications.
@@ -7,6 +8,7 @@ import type { Contact } from "./contact";
 interface ResumeSession {
   file?: File;
   contact?: Contact;
+  result?: MatchResult;
 }
 
 let session: ResumeSession = {};
@@ -19,7 +21,7 @@ export const keepResume = (next: ResumeSession) => {
 type Reply<T> = { data: T; error?: undefined } | { data?: undefined; error: string };
 
 /** Sends a resume to one of the two helpers. A failure becomes a sentence to show. */
-export async function sendResume<T>(path: "details", file: File, signal: AbortSignal): Promise<Reply<T>> {
+export async function sendResume<T>(path: "details" | "matches", file: File, signal: AbortSignal): Promise<Reply<T>> {
   const unavailable = "We can’t read resumes right now.";
   try {
     const body = new FormData();

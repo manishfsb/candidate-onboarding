@@ -26,6 +26,15 @@ export async function openJobs() {
   return jobs.map((job) => ({ ...job, locations: postings.get(job.id)?.locations ?? [job.location] }));
 }
 
+/** Everything a resume is compared with. */
+export async function openJobDetails() {
+  const db = await getDb();
+  return db.query<Omit<Job, "status">>(
+    `select id, slug, title, team, location, experience_level, summary, responsibilities, requirements
+     from jobs where status = 'open' order by title, location`,
+  );
+}
+
 export async function findJob(slug: string) {
   const db = await getDb();
   const [job] = await db.query<Job>(
