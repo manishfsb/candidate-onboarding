@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { openJobs } from "@/features/portal/jobs";
 import { RoleList } from "@/features/portal/role-list";
 import { Sky } from "@/features/portal/sky";
@@ -31,6 +32,9 @@ export default async function CareersPage() {
         </div>
       </div>
       <RoleList jobs={jobs} />
+      <footer className="mt-10 text-sm text-slate-600">
+        This is a demo, not Niural&apos;s official careers site. <Link href="/privacy" className="text-blue-800 underline">Privacy</Link>
+      </footer>
     </div>
   );
 }

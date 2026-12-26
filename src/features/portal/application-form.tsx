@@ -142,6 +142,10 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
               {error("resume")}
             </div>
             {errors.form && <p role="alert" tabIndex={-1} className="text-red-800 sm:col-span-2">{errors.form}</p>}
+            <p className="text-sm text-slate-600 sm:col-span-2">
+              Claude, an AI model, helps to review applications. See{" "}
+              <a href="/privacy" target="_blank" className="text-blue-800 underline">how we use your information</a>.
+            </p>
             <button type="submit" className={`${styles.button} sm:col-span-2 sm:justify-self-start`}>
               {sending ? "Submitting…" : "Submit application"} <Icon name="arrow" />
             </button>
