@@ -44,5 +44,5 @@ DATABASE_URL= SUPABASE_URL= SUPABASE_SECRET_KEY= GOOGLE_CLIENT_ID= GOOGLE_CLIENT
 
 Open the mock signing link on the profile. With Google credentials enabled the shared adapter sends via Gmail. Without an Anthropic key, a standard letter and a visible manual check replace the two Claude calls. These fallbacks allow testing without contacting anyone.
 
-- Run `node --import tsx --test src/features/offer/service.test.ts` for isolated database tests.
+- Run `npm test -- tests/offer.test.ts` for isolated database tests.
 - Run `node --import tsx --env-file-if-exists=.env.local src/features/offer/eval.ts` for six rule checks and, with a key, two draft and five promise checks. The first live run confused monthly installments with monthly salary. After specifying annual pay, all 13 passed on the synthetic cases.

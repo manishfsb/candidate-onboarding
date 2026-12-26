@@ -1,9 +1,25 @@
-import { test } from "node:test";
+import { test, expect, vi, afterEach } from "vitest";
+import * as ai from "@/lib/adapters/ai";
+import { deadlines } from "@/features/offer/config";
+import { manage, accept as signAction } from "@/features/offer/actions";
+import { requireAdmin } from "@/lib/auth";
+import * as messages from "@/lib/adapters/messages";
+import { headers } from "next/headers";
+
+vi.mock("next/headers", () => ({ headers: vi.fn() }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/auth", () => ({ requireAdmin: vi.fn() }));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 import assert from "node:assert/strict";
 import { migrate, openLocal } from "@/lib/db";
-import { seedDemo } from "../../../tests/helpers/demo";
-import { approve, deliver, lookup, readLink, saveDraft, sign, withdraw } from "./service";
-import { Terms } from "./letter";
+import { seedDemo } from "./helpers/demo";
+import { approve, deliver, lookup, readLink, saveDraft, sign, withdraw } from "@/features/offer/service";
+import { prepareLetter, Terms } from "@/features/offer/letter";
 import { sha256 } from "@/lib/crypto";
 
 const id = "00000000-0000-4000-8000-000000000206";
@@ -25,10 +41,10 @@ test("reject invalid pay, currency, email and dates", () => {
 });
 
 test("review, withdrawal, replacement, signing and delivery", async () => {
-  process.env.ANTHROPIC_API_KEY = "";
-  process.env.GOOGLE_CLIENT_ID = "";
+  vi.stubEnv("ANTHROPIC_API_KEY", "");
+  vi.stubEnv("GOOGLE_CLIENT_ID", "");
   const db = await openLocal();
-  Object.assign(globalThis, { __db: Promise.resolve(db) });
+  vi.stubGlobal("__db", Promise.resolve(db));
   await migrate(db);
   await seedDemo(db);
   const { person } = await lookup(db, id);
@@ -49,7 +65,9 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   const final = await saveDraft(db, id, "", terms, true);
   await approve(db, id, final, form(reviewer));
   await assert.rejects(approve(db, id, final, form(reviewer)), /changed/);
-  await deliver(db, id, final);
+  vi.spyOn(messages, "sendEmail").mockRejectedValueOnce(new Error("Offline"));
+  await expect(manage(id, final, form({ intent: "retry" }))).resolves.toMatch(/delivery failed/);
+  await expect(manage(id, final, form({ intent: "retry" }))).resolves.toBe("");
   await deliver(db, id, final);
   const { sign_token: token, letter_hash: hash, letter_text: letter } = (await lookup(db, id)).offer;
   assert.equal(await readLink(db, old.sign_token), null);
@@ -60,6 +78,9 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   await assert.rejects(accept("Wrong Person"), /full name/);
   await assert.rejects(accept(undefined, ""), /consent/);
   await assert.rejects(accept(undefined, "on", "changed"), /link/);
+  vi.stubEnv("VERCEL", "1");
+  vi.mocked(headers).mockResolvedValue(new Headers({ "x-forwarded-for": "203.0.113.50" }));
+  await expect(signAction(token, hash, form({ signature: person.full_name, consent: "on" }))).resolves.toMatch(/network address/);
   const attempts = await Promise.all([accept(), accept()]);
   assert.equal(attempts.filter(Boolean).length, 1);
   await deliver(db, id, final);
@@ -74,4 +95,29 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   assert.equal((await db.query("select id from messages where application_id=$1 and is_mock", [id])).length, 2);
   assert.equal((await db.query("select id from status_history where application_id=$1 and to_status='offer_signed'", [id])).length, 1);
   await assert.rejects(db.query("update offers set letter_text='changed' where id=$1", [final]), /cannot be changed/);
+});
+
+test("the start day ends at the next UTC midnight, even before link expiry", () => {
+  const sent = new Date("2031-02-01T23:59:00Z");
+  expect(deadlines(sent, "2031-02-01")).toEqual({
+    signBy: Date.parse("2031-02-02T00:00:00Z"), expires: Date.parse("2031-02-15T23:59:00Z"),
+  });
+});
+
+test("require admin before reading the form and reject non-decimal salary input", async () => {
+  vi.mocked(requireAdmin).mockRejectedValueOnce(new Error("Unauthorized"));
+  await expect(manage(id, "", form({}))).rejects.toThrow("Unauthorized");
+  vi.stubGlobal("__db", Promise.resolve({}));
+  await expect(manage(id, "", form({ intent: "draft", base_salary: "1e5" }))).resolves.toMatch(/annual pay/);
+});
+
+test("discard a generated letter that changes the approved salary", async () => {
+  const person = { full_name: "Alex Example", email: "alex@example.com", title: "Designer" };
+  const standard = await prepareLetter(person, terms, true);
+  vi.spyOn(ai, "generateObject").mockResolvedValueOnce({
+    isMock: false, model: "test", data: { confidence: "high", letter: standard.text.replace("98,000.25", "400") },
+  });
+  const result = await prepareLetter(person, terms);
+  expect(result.text).toBe(standard.text);
+  expect(result.review.warning).toMatch(/changed/);
 });
