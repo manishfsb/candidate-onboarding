@@ -1,0 +1,127 @@
+import { cache } from "react";
+import { z } from "zod";
+import { getDb } from "@/lib/db";
+import { STATUSES, type Status } from "@/lib/status";
+import { boardStage, scoreStatuses, stageKeys } from "./stages";
+
+export type SearchParams = Record<string, string | string[] | undefined>;
+
+export interface Role {
+  id: string;
+  slug: string;
+  title: string;
+  location: string;
+  team: string;
+  status: "open" | "closed" | "paused";
+  repeated: boolean;
+  applications: number;
+}
+
+interface Application {
+  id: string;
+  full_name: string;
+  job_id: string;
+  title: string;
+  location: string;
+  submitted_at: Date;
+  status: Status;
+  round: number | null;
+  days: number;
+  score: number | null;
+  screening_state: "pending" | "running" | "failed" | "done";
+}
+
+const PINNED_JOB_SLUG = "ai-product-operator-new-york-city";
+
+export const listRoles = cache(async () => {
+  const db = await getDb();
+  return db.query<Role>(
+    `select j.id, j.slug, j.title, j.location, j.team, j.status, count(a.id)::int as applications,
+            count(*) over (partition by title) > 1 as repeated
+     from jobs j left join applications a on a.job_id = j.id
+     group by j.id having j.status = 'open' or count(a.id) > 0
+     order by (j.slug = $1) desc, max(a.submitted_at) desc nulls last, j.created_at desc, j.title, j.location, j.id`,
+    [PINNED_JOB_SLUG],
+  );
+});
+
+const date = z.iso.date().refine((day) => !day.startsWith("0000"));
+
+function parseZone(value: SearchParams[string]) {
+  if (typeof value !== "string" || !/^[A-Za-z][A-Za-z0-9_+/-]{0,63}$/.test(value)) return "UTC";
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: value }).resolvedOptions().timeZone;
+  } catch {
+    return "UTC";
+  }
+}
+
+function parseFilters(params: SearchParams, roles: Role[]) {
+  const role = roles.find((job) => job.id === params.role)?.id;
+  const status = z.enum(STATUSES).safeParse(params.status).data;
+  const stage = z.enum(stageKeys).safeParse(params.stage).data;
+  const from = date.safeParse(params.from).data;
+  const to = date.safeParse(params.to).data;
+  const reversed = Boolean(from && to && from > to);
+  const zone = parseZone(params.tz);
+  const zoneLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longGeneric" })
+    .formatToParts().find(part => part.type === "timeZoneName")?.value ?? zone;
+  return {
+    role, status, stage, zone, zoneLabel, reversed,
+    query: z.string().max(150).safeParse(params.q).data ?? "",
+    list: params.view === "list",
+    from: reversed ? undefined : from,
+    to: reversed ? undefined : to,
+  };
+}
+
+// Reuse the same stage clock for the board and the candidate review.
+// Each status change starts a new clock. Round two has its own start time.
+export const stageFields = `i.round, greatest(0, floor(extract(epoch from (now() - greatest(
+         coalesce(h.created_at, a.submitted_at),
+         case when i.round >= 2 then i.created_at end))) / 86400))::int as days`;
+export const stageJoins = `
+     left join lateral (
+       select created_at from status_history
+       where application_id = a.id and to_status = a.status
+       order by id desc limit 1
+     ) h on true
+     left join lateral (
+       select round, created_at from interviews
+       where application_id = a.id and status <> 'cancelled' order by round desc limit 1
+     ) i on a.status = 'in_interview'`;
+
+export async function listCandidates(params: SearchParams = {}) {
+  const db = await getDb();
+  const roles = await listRoles();
+  const filters = parseFilters(params, roles);
+  const { role, status, from, to, zone } = filters;
+  const applications = await db.query<Application>(
+    `select a.id, c.full_name, a.job_id, j.title, j.location, a.submitted_at, a.status, a.screening_state,
+       ${stageFields},
+       case when a.status = any($6::text[]) then
+         (select score from screenings where application_id = a.id order by id desc limit 1)
+       end as score
+     from applications a join candidates c on c.id = a.candidate_id
+     join jobs j on j.id = a.job_id
+     ${stageJoins}
+     where ($1::uuid is null or a.job_id = $1)
+       and ($2::text is null or a.status = $2)
+       and ($3::date is null or a.submitted_at >= $3::date::timestamp at time zone $5::text)
+       and ($4::date is null or a.submitted_at < ($4::date + 1)::timestamp at time zone $5::text)
+     order by a.submitted_at desc, a.id`,
+    [role ?? null, status ?? null, from ?? null, to ?? null, zone, scoreStatuses],
+  );
+  const listDate = filters.list && new Intl.DateTimeFormat("en-US", {
+    timeZone: zone, month: "short", day: "numeric", year: "numeric",
+  });
+  const rows = applications.map(row => ({
+    ...row, stage: boardStage(row.status, row.round),
+    initialDate: listDate ? listDate.format(row.submitted_at) : undefined,
+  }))
+    .filter(row => !filters.stage || row.stage === filters.stage);
+  const hasCandidates = roles.some(job => job.applications && (!role || job.id === role));
+  return { roles, filters, rows, hasCandidates };
+}
+
+export type BoardData = Awaited<ReturnType<typeof listCandidates>>;

@@ -1,25 +1,26 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { ViewerTimeZone } from "@/features/dashboard/local-time";
+import { listRoles } from "@/features/dashboard/candidates";
+import styles from "@/features/dashboard/workspace.module.css";
+import { AdminNavigation } from "@/features/dashboard/navigation";
 import { serviceStatus } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Hiring dashboard", robots: { index: false } };
 
-export default function AdminLayout({ children }: { children: React.ReactNode }) {
+if (process.env.NODE_ENV !== "test") {
   const mocked = serviceStatus().filter((service) => !service.live);
+  if (mocked.length) console.info("[admin] Mock services:", mocked.map((service) => service.name).join(", "));
+}
+
+export default async function AdminLayout({ children }: { children: React.ReactNode }) {
+  const roles = await listRoles();
   return (
-    <>
-      <nav aria-label="Hiring dashboard" className="mb-6 flex gap-6 text-sm">
-        <Link href="/admin">Candidates</Link>
-        <Link href="/admin/outbox">Outbox</Link>
-        <a href="/" target="_blank" rel="noopener" className="ml-auto">View careers page ↗</a>
-      </nav>
-      {mocked.length > 0 && (
-        <p className="mb-6 rounded bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          Running as mocks: {mocked.map((s) => `${s.name} (${s.mock})`).join(", ")}.
-        </p>
-      )}
-      {children}
-    </>
+    <ViewerTimeZone>
+      <div className={styles.shell}>
+        <AdminNavigation roles={roles} />
+        <div className={styles.content}>{children}</div>
+      </div>
+    </ViewerTimeZone>
   );
 }
