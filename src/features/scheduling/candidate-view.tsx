@@ -1,6 +1,7 @@
 import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { Avatar } from "@/features/dashboard/icons";
 import { config } from "@/lib/config";
+import { addDays, clock, weekAfter } from "./clock";
 import { chooseTime, requestTime } from "./actions";
 import { ChooseForm } from "./choose-form";
 import { MessageForm } from "./forms";
@@ -74,7 +75,10 @@ export function CandidateView({ interview: i, slots, open: free }: {
       placeholder="For example: Thursday after 3 PM, or any morning next week. I'm in London." required
       fallbackZone={zone} maxLength={MAX_MESSAGE} />
   );
-  const blocks = (times: OpenTimes["soon"] = []) => times.map((time) => ({ start: time.start.toISOString(), end: time.end.toISOString() }));
+  const sent = i.offered_at ?? new Date();
+  const week = (at: Date) => weekAfter(sent, at, i.interviewer_timezone);
+  const blocks = (times: OpenTimes["soon"] = []) =>
+    times.map((time) => ({ start: time.start.toISOString(), end: time.end.toISOString(), week: week(time.start) }));
   const [soon, later] = [blocks(free?.soon), blocks(free?.later)];
   const choices = held.length + soon.length + later.length > 0;
   const status = working ? (
@@ -108,7 +112,8 @@ export function CandidateView({ interview: i, slots, open: free }: {
         candidate={{ name: i.candidate_name, picture: <Avatar id={i.application_id} /> }}
         interviewer={{ name: i.interviewer_name, picture: <Avatar id={i.interviewer_id} /> }}
         title={`${interviewType(i.round)} - ${i.job_title}`} minutes={config.scheduling.slotMinutes} fallbackZone={zone} soon={soon} later={later}
-        suggested={held.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString() }))}
+        suggested={held.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString(), week: week(slot.starts_at) }))}
+        firstDay={addDays(clock(sent, i.interviewer_timezone).day, 1)}
         status={
           <>
             {status}

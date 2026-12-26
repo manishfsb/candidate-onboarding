@@ -8,6 +8,7 @@ import { cancelInterview, markHandled, sendNewTimes, startNow } from "@/features
 import {
   allowed, atClock, businessDays, clock, freeBlocks, freeTimes, isHoliday, overlaps, spread, startsIn, type Window,
 } from "@/features/scheduling/availability";
+import { weekAfter } from "@/features/scheduling/clock";
 import { CandidateView } from "@/features/scheduling/candidate-view";
 import { beginScheduling, cancelInterviews } from "@/features/scheduling";
 import { googleId, pendingId } from "@/features/scheduling/events";
@@ -260,6 +261,18 @@ describe("time zones", () => {
     const places = new Set(postings.jobs.flatMap((job) => job.locations));
     expect(places.size).toBeGreaterThan(0);
     for (const place of places) expect(Object.keys(ROLE_ZONES), place).toContain(zoneOf[place]);
+  });
+});
+
+describe("week numbers", () => {
+  it("always gives four weeks, on whatever weekday the email was sent", () => {
+    for (let n = 0; n < 7; n++) {
+      const sent = new Date(Date.parse("2027-01-04T15:00:00Z") + n * 86_400_000);
+      const weeks = Array.from({ length: 28 }, (_, d) => weekAfter(sent, new Date(sent.getTime() + (d + 1) * 86_400_000), NY));
+      expect(weeks).toEqual([1, 2, 3, 4].flatMap((week) => Array(7).fill(week)));
+    }
+    // Late in the evening the day is counted in the interviewer's time zone.
+    expect(weekAfter(new Date("2027-01-05T03:00:00Z"), new Date("2027-01-12T14:00:00Z"), NY)).toBe(2);
   });
 });
 
@@ -1479,7 +1492,10 @@ describe("free times beyond the suggested ones", () => {
     expect(page).toContain("Suggested time, ");
     expect(page).toMatch(/, free 9:00 AM to 5:00 PM E[SD]T/);
     expect(page).toMatch(/Suggested times<[\s\S]*Other available times</);
-    expect(page).not.toContain("Not available");
+    expect(page).toContain("<small>Week 1</small>");
+    expect(page).not.toMatch(/Not available|has to confirm|Tick this/);
+    expect(html({ soon: [], later: free.later }, [])).toMatch(/<small>Week 3<[\s\S]*Rachel Stone has to confirm</);
+    expect(html({ soon: [], later: free.later }, [])).not.toMatch(/Suggested times|Other available/);
     expect(page).toMatch(/find a time that works for you\?/);
     expect(page).not.toContain("has to confirm</li>");
     // With nothing left in the first two weeks, the later ones are shown at once.

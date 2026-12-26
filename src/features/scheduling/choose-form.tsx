@@ -3,10 +3,10 @@
 import { Icon } from "@/features/dashboard/icons";
 import { useActionState, useEffect, useRef, useState } from "react";
 import type { FormState } from "./actions";
-import { addDays, clock, startsIn, weekdayOf, WEEKDAYS } from "./clock";
+import { addDays, clock, startsIn, weekdayOf } from "./clock";
 import { formatDay, formatHour, setZone, useDeviceZone, useZone } from "./local-times";
 import s from "./scheduling.module.css";
-import { OTHER_US_ZONES, ROLE_ZONES, zoneLabel, zonePlace, zoneShort } from "./zones";
+import { OTHER_US_ZONES, ROLE_ZONES, zoneLabel } from "./zones";
 
 /** Height of one minute in the calendar, in pixels. The shortest block, 45 minutes, stays easy to tap. */
 const PX = 1;
@@ -19,15 +19,18 @@ interface Range {
   start: string;
   end: string;
 }
+interface Free extends Range {
+  /** 1 to 4, counted from the email. */
+  week: number;
+}
 interface Person {
   name: string;
   picture: React.ReactNode;
 }
-interface Block extends Range {
+interface Block extends Free {
   kind: "soon" | "later";
 }
 
-const monday = (day: string) => addDays(day, -((WEEKDAYS.indexOf(weekdayOf(day)) + 6) % 7));
 const dayLabel = (day: string, options: Intl.DateTimeFormatOptions) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", ...options });
 
@@ -53,10 +56,12 @@ function piecesOf({ start, end }: Range, zone: string) {
  * then a start inside it. It shows when the interviewer is free and nothing about their meetings.
  * Later weeks open only when someone asks for them.
  */
-export function ChooseForm({ suggested, soon, later, action, candidate, interviewer, title, minutes, fallbackZone, status, children }: {
-  suggested: { id: string; start: string }[];
-  soon: Range[];
-  later: Range[];
+export function ChooseForm({ suggested, soon, later, firstDay, action, candidate, interviewer, title, minutes, fallbackZone, status, children }: {
+  suggested: { id: string; start: string; week: number }[];
+  soon: Free[];
+  later: Free[];
+  /** The first day of week 1. */
+  firstDay: string;
   action: (state: FormState, form: FormData) => Promise<FormState>;
   candidate: Person;
   interviewer: Person;
@@ -72,7 +77,7 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
   /** True after a click on a suggested time. Only that slot is then selected, not the block around it. */
   const [slotOnly, setSlotOnly] = useState(false);
   const [showLater, setShowLater] = useState(false);
-  const [week, setWeek] = useState<string | null>(null);
+  const [week, setWeek] = useState<number | null>(null);
   const zone = useZone(fallbackZone);
   const device = useDeviceZone(fallbackZone);
   const starts = useRef<HTMLFieldSetElement>(null);
@@ -83,7 +88,7 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
 
   const near: Block[] = soon.map((block) => ({ ...block, kind: "soon" }));
   // A suggested time is held, so it stays available when the rest of the calendar could not be read.
-  const alone = suggested.filter((time) => !holder(time.start, near)).map((time): Block => ({ ...interview(time.start), kind: "soon" }));
+  const alone = suggested.filter((time) => !holder(time.start, near)).map((time): Block => ({ ...interview(time.start), week: time.week, kind: "soon" }));
   const first = [...near, ...alone].sort((a, b) => a.start.localeCompare(b.start));
   const extra = later.map((block): Block => ({ ...block, kind: "later" }));
   const all = [...first, ...extra];
@@ -111,11 +116,13 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
   const now = new Date(all[0].start);
   const place = (range: Range) => piecesOf(range, zone);
   const allPieces = all.flatMap(place);
-  const weeks = [...new Set(visible.flatMap(place).map((piece) => monday(piece.day)))].sort();
-  const index = Math.max(0, weeks.indexOf(week ?? ""));
-  const days = Array.from({ length: 7 }, (_, n) => addDays(weeks[index], n))
-    // Someone far away can have a Friday afternoon on their Saturday.
-    .filter((day, n) => n < 5 || allPieces.some((piece) => WEEKDAYS.indexOf(weekdayOf(piece.day)) === (n + 1) % 7));
+  const weeks = [...new Set(visible.map((block) => block.week))].sort((a, b) => a - b);
+  const index = Math.max(0, weeks.indexOf(week ?? 0));
+  // Someone far away can have a Friday afternoon on their Saturday, or a week that ends a day later.
+  const withTimes = new Set(visible.filter((block) => block.week === weeks[index]).flatMap(place).map((piece) => piece.day));
+  const working = Array.from({ length: 7 }, (_, n) => addDays(firstDay, (weeks[index] - 1) * 7 + n)).filter((day) => !["sat", "sun"].includes(weekdayOf(day)));
+  const days = [...new Set([...working, ...withTimes])].sort();
+  const shown = (range: Range) => place(range).some((piece) => days.includes(piece.day));
   // A working day in New York is split over midnight in Tokyo, so long empty stretches are left out.
   const used = new Set(allPieces.flatMap(({ from, to }) =>
     Array.from({ length: Math.floor((to - 1) / 60) - Math.floor(from / 60) + 1 }, (_, n) => Math.floor(from / 60) + n)));
@@ -184,7 +191,7 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
       <div className={s.calendar}>
         <div className={s.weekBar}>
           <h2 aria-live="polite" suppressHydrationWarning>
-            <small>{zonePlace(zone)} time ({zoneShort(zone, now)})</small>
+            <small>Week {weeks[index]}</small>
             {dayLabel(days[0], { month: "short", day: "numeric" })} - {dayLabel(days[days.length - 1], { month: "short", day: "numeric", year: "numeric" })}
           </h2>
           <button type="button" onClick={() => setWeek(weeks[index - 1])} disabled={index === 0} aria-label="Previous week">←</button>
@@ -231,23 +238,21 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
           ))}
         </div>
         <ul className={s.key}>
-          {suggested.length > 0 && <li className={s.keySuggested}>Suggested times</li>}
-          <li className={s.keyFree}>Other available times</li>
-          {showLater && <li className={s.keyLater}>{interviewer.name} has to confirm</li>}
+          {suggested.some((time) => shown(interview(time.start))) && <li className={s.keySuggested}>Suggested times</li>}
+          {first.some(shown) && <li className={s.keyFree}>Other available times</li>}
+          {visible.some((block) => block.kind === "later" && shown(block)) && <li className={s.keyLater}>{interviewer.name} has to confirm</li>}
         </ul>
         {first.length > 0 && extra.length > 0 && (
           <div className={s.later}>
             <label>
               <input type="checkbox" checked={showLater} onChange={(event) => {
                 setShowLater(event.target.checked);
-                if (event.target.checked) setWeek(monday(place(extra[0])[0].day));
+                if (event.target.checked) setWeek(extra[0].week);
                 else if (asks) setOpen(null);
               }} />
               Couldn’t find a time that works for you?
             </label>
-            <p>{showLater
-              ? `Two more weeks are now open. ${interviewer.name} has to confirm a time there before it is booked.`
-              : `Tick this to see two more weeks. ${interviewer.name} has to confirm those times.`}</p>
+            {showLater && <p>Pick a time from the additional 2 weeks. {interviewer.name} has to confirm a time there before it is booked.</p>}
           </div>
         )}
       </div>

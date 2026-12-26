@@ -26,6 +26,15 @@ export const addDays = (day: string, n: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 export const weekdayOf = (day: string): Weekday => WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()];
 
+/**
+ * Week 1 starts on the day after the email, whatever weekday that is. Counting calendar weeks
+ * instead would give a fifth week when the email goes out midweek.
+ */
+export function weekAfter(sent: Date, at: Date, timezone: string): number {
+  const days = (Date.parse(clock(at, timezone).day) - Date.parse(clock(sent, timezone).day)) / 86_400_000;
+  return Math.max(1, Math.ceil(days / 7));
+}
+
 /** Interviews start on the quarter hour. */
 export const START_STEP = 15;
 /**
