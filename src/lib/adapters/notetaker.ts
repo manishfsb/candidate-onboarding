@@ -36,6 +36,22 @@ export async function joinMeeting(meetLink: string, title: string): Promise<{ is
   return { isMock: false };
 }
 
+/** Looks for a finished meeting by its link, in case the webhook never arrived. */
+export async function findMeeting(meetLink: string, from: Date): Promise<string | null> {
+  if (!isLive.notetaker()) return null;
+  const { transcripts } = await fireflies<{ transcripts: { id: string; meeting_link: string | null }[] | null }>(
+    `query Recent($from: DateTime) { transcripts(fromDate: $from, limit: 50) { id meeting_link } }`,
+    { from: from.toISOString() },
+  );
+  return transcripts?.find((t) => sameMeeting(t.meeting_link, meetLink))?.id ?? null;
+}
+
+/** Compares the address only. Services add their own parameters to a link. */
+export function sameMeeting(a: string | null, b: string | null): boolean {
+  const plain = (link: string | null) => link?.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/[?#].*$/, "").replace(/\/$/, "");
+  return Boolean(plain(a)) && plain(a) === plain(b);
+}
+
 /** Fetches a finished meeting. The id arrives in the webhook as `meeting_id`. */
 export async function fetchNotes(meetingId: string): Promise<MeetingNotes> {
   if (!isLive.notetaker()) return mockNotes(meetingId);

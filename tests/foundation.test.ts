@@ -7,6 +7,7 @@ import { seed } from "@/lib/db/seed";
 import { deliverTo, withoutTag } from "@/lib/demo-inbox";
 import { startScreening } from "@/lib/start-screening";
 import { STATUSES, transition, type Status } from "@/lib/status";
+import { sameMeeting } from "@/lib/adapters/notetaker";
 import { handleOnce, verifyFireflies, verifySlack } from "@/lib/webhooks";
 import { seedDemo } from "./helpers/demo";
 
@@ -256,6 +257,9 @@ describe("webhooks", () => {
     vi.stubEnv("SLACK_SIGNING_SECRET", "s");
     expect(verifyFireflies("{}", `sha256=${hmacSha256("s", "{}")}`)).toBe(true);
     expect(verifyFireflies("{ }", `sha256=${hmacSha256("s", "{}")}`)).toBe(false);
+    expect(sameMeeting("https://meet.google.com/abc-defg-hij?authuser=0", "https://meet.google.com/abc-defg-hij")).toBe(true);
+    expect(sameMeeting("https://meet.google.com/abc-defg-hij", "https://meet.google.com/xyz-defg-hij")).toBe(false);
+    expect(sameMeeting(null, null)).toBe(false);
     const now = String(Math.floor(Date.now() / 1000));
     const old = String(Number(now) - 600);
     expect(verifySlack("{}", now, `v0=${hmacSha256("s", `v0:${now}:{}`)}`)).toBe(true);
