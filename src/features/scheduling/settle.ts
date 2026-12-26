@@ -16,6 +16,9 @@ const RETRYING = "The app could not finish a step and will try again";
 export async function settle(interviewId: string): Promise<boolean> {
   const db = await getDb();
   try {
+    // First, or times that were just freed would still look busy to the search.
+    const before = await findInterview(db, "id", interviewId);
+    if (before && before.status !== "confirmed") await removeHolds(db, before);
     await answerRequests(db, interviewId);
     await advance(db, interviewId);
     await db.query(

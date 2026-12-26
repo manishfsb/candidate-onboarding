@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { generateObject } from "@/lib/adapters/ai";
-import { clock, isTimezone, weekdayOf, WEEKDAYS, type Limits, type Window } from "./availability";
+import { clock, formatTime, isTimezone, weekdayOf, WEEKDAYS, type Limits, type Window } from "./availability";
 
 /** Turns a free-text message about times into limits that code can search with. */
 
@@ -70,12 +70,15 @@ export async function readMessage(input: {
   from: "candidate" | "interviewer";
   timezone: string;
   now: Date;
+  /** The times an interviewer declined, so that "that afternoon" has a date. */
+  declined?: Date[];
 }): Promise<{ reading: Reading; model: string; isMock: boolean }> {
-  const { text, from, timezone, now } = input;
+  const { text, from, timezone, now, declined = [] } = input;
   const context =
     from === "candidate"
       ? "A candidate wrote this instead of choosing one of the interview times we offered."
-      : "An interviewer wrote this when declining the interview times that a candidate asked for. Reasons such as 'team offsite Thursday' are times to avoid.";
+      : "An interviewer wrote this when declining the interview times that a candidate asked for. Reasons such as 'team offsite Thursday' are times to avoid. Words such as 'that day' mean the day of the declined times." +
+        (declined.length ? `\n\n<declined>\n${declined.map((at) => `${clock(at, timezone).day} ${formatTime(at, timezone)}`).join("\n")}\n</declined>` : "");
   const { data, model, isMock } = await generateObject({
     schema: Answer,
     system: SYSTEM,

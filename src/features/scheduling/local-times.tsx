@@ -5,7 +5,11 @@ import { useSyncExternalStore } from "react";
 const never = () => () => {};
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
-/** The visitor's time zone. The server does not know it, so the first draw uses `fallback`. */
+/**
+ * The visitor's time zone. The server does not know it, so the first draw uses `fallback`.
+ * Node and browsers can name a zone differently ("GMT", "UTC"), so elements that show these
+ * times have suppressHydrationWarning.
+ */
 export function useZone(fallback: string) {
   return useSyncExternalStore(never, browserZone, () => fallback);
 }
@@ -21,7 +25,7 @@ export const formatHour = (iso: string, timeZone: string, named = false) =>
 export function When({ start, end, fallback }: { start: string; end: string; fallback: string }) {
   const zone = useZone(fallback);
   return (
-    <time dateTime={start}>
+    <time dateTime={start} suppressHydrationWarning>
       {formatDay(start, zone)}, {formatHour(start, zone)} to {formatHour(end, zone, true)}
     </time>
   );

@@ -18,6 +18,7 @@ interface Case {
   name: string;
   text: string;
   from?: "interviewer";
+  declined?: string[];
   /** "person" = anything that code hands to a recruiter. */
   expect: Kind[] | "person";
   timezone?: string;
@@ -49,10 +50,13 @@ const CASES: Case[] = [
     no: ["2026-12-30T11:00-05:00", "2026-12-31T15:00-05:00"] },
   { name: "interviewer's reason", from: "interviewer", text: "I'm at the offsite Thursday, and I only do interviews before noon.", expect: ["times"],
     yes: ["2026-12-30T10:00-05:00"], no: ["2026-12-31T10:00-05:00", "2026-12-30T14:00-05:00"] },
+  // Found in the live test: without the declined times, "that afternoon" has no date.
+  { name: "interviewer refers to the declined day", from: "interviewer", text: "I pick up my kids until 3 that afternoon.", declined: ["2027-01-05T14:00-05:00", "2027-01-05T14:45-05:00"], expect: ["times"],
+    yes: ["2027-01-05T15:00-05:00", "2027-01-06T14:00-05:00"], no: ["2027-01-05T14:00-05:00"] },
 ];
 
 async function run(c: Case): Promise<string[]> {
-  const { reading } = await readMessage({ text: c.text, from: c.from ?? "candidate", timezone: NY, now: NOW });
+  const { reading } = await readMessage({ text: c.text, from: c.from ?? "candidate", timezone: NY, now: NOW, declined: c.declined?.map((iso) => new Date(iso)) });
   const problems: string[] = [];
   const got = reading.problem ? `person (${reading.problem})` : reading.kind;
   const toPerson = Boolean(reading.problem) || reading.kind !== "times";

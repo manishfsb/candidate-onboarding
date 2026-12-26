@@ -26,8 +26,8 @@ export function PickForm({ options, action, label, fallbackZone }: {
         {options.map((option) => (
           <label key={option.id}>
             <input type="radio" name="slot" value={option.id} required />
-            <span>{formatDay(option.start, zone)}</span>
-            <strong>{formatHour(option.start, zone)} to {formatHour(option.end, zone, true)}</strong>
+            <span suppressHydrationWarning>{formatDay(option.start, zone)}</span>
+            <strong suppressHydrationWarning>{formatHour(option.start, zone)} to {formatHour(option.end, zone, true)}</strong>
           </label>
         ))}
       </fieldset>

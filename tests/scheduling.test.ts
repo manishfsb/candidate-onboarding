@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as aiAdapter from "@/lib/adapters/ai";
 import type { Calendar, Rsvp, TimeRange } from "@/lib/adapters/calendar";
 import { POST } from "@/app/api/cron/scheduling/route";
-import { cancelInterview, startNow } from "@/features/scheduling/actions";
+import { cancelInterview, sendNewTimes, startNow } from "@/features/scheduling/actions";
 import {
   allowed, atClock, businessDays, clock, freeTimes, isHoliday, overlaps, spread, type Window,
 } from "@/features/scheduling/availability";
@@ -501,6 +501,23 @@ describe("reminders and flags", () => {
     await runSchedulingJobs();
     expect(await current(3)).toMatchObject({ flagged_at: expect.any(Date), attention: expect.stringMatching(/has not answered/) });
     expect((await active(i)).length).toBeGreaterThanOrEqual(3); // Still held.
+  });
+
+  it("can offer the same times again when a recruiter sends new ones", async () => {
+    const i = await offered();
+    const held = await active(i);
+    // Everything else is busy, so the freed times are the only choice.
+    const range = businessDays(new Date(), 6, NY);
+    let from = atClock(range[0], 0, NY)!;
+    for (const slot of held) {
+      google.meetings.push({ start: from, end: slot.starts_at });
+      from = slot.ends_at;
+    }
+    google.meetings.push({ start: from, end: atClock(range[5], 0, NY)! });
+    await sendNewTimes(i.id);
+    expect(await current(3)).toMatchObject({ attention: null, offered_at: expect.any(Date) });
+    expect((await active(i)).map((s) => s.starts_at)).toEqual(held.map((s) => s.starts_at));
+    expect(google.events.size).toBe(held.length);
   });
 
   it("does not remind someone who answered or who is waiting for a recruiter", async () => {

@@ -50,7 +50,8 @@ async function answer(db: Db, i: Interview, request: TimeRequest): Promise<void>
   if (request.text && !reading) {
     try {
       const timezone = request.from === "candidate" ? (i.candidate_timezone ?? i.interviewer_timezone) : i.interviewer_timezone;
-      const result = await readMessage({ text: request.text, from: request.from, timezone, now: new Date(request.at) });
+      const declined = request.from === "interviewer" ? i.requests.findLast((r) => r.proposed.length)?.proposed.map((iso) => new Date(iso)) : [];
+      const result = await readMessage({ text: request.text, from: request.from, timezone, now: new Date(request.at), declined });
       reading = result.reading;
       found = { reading, model: result.model, is_mock: result.isMock };
     } catch (error) {

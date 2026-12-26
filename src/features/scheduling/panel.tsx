@@ -138,8 +138,8 @@ const KINDS = {
 
 export function describe({ timezone, ok, avoid }: Limits): string {
   const parts = [
-    ...(ok.length ? [`works: ${ok.map(describeWindow).join(", or ")}`] : []),
-    ...(avoid.length ? [`does not work: ${avoid.map(describeWindow).join(", or ")}`] : []),
+    ...(ok.length ? [`can do ${ok.map(describeWindow).join(", or ")}`] : []),
+    ...(avoid.length ? [`cannot do ${avoid.map(describeWindow).join(", or ")}`] : []),
   ];
   return `${parts.join("; ")} (${timezone.replaceAll("_", " ")})`;
 }
