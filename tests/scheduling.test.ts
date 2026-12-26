@@ -10,6 +10,7 @@ import {
 } from "@/features/scheduling/availability";
 import { weekAfter } from "@/features/scheduling/clock";
 import { CandidateView } from "@/features/scheduling/candidate-view";
+import { Closed } from "@/features/scheduling/choose-form";
 import { beginScheduling, cancelInterviews } from "@/features/scheduling";
 import { googleId, pendingId } from "@/features/scheduling/events";
 import { InterviewerView } from "@/features/scheduling/interviewer-view";
@@ -1465,6 +1466,16 @@ describe("free times beyond the suggested ones", () => {
     expect(text).not.toContain("9:00 - 10:00 AM"); // The free block around it.
     expect(text).toContain("12:00 - 5:00 PM");
     expect(text).not.toMatch(/10:00 AM|12:00 PM/); // The meeting.
+  });
+
+  it("can be closed without choosing, and says that nothing is booked", async () => {
+    const i = await offered();
+    const html = renderToStaticMarkup(createElement(CandidateView, { interview: i, slots: await slotsOf(db, i.id), open: await blocks(i) }));
+    expect(html).toMatch(/<button type="button"[^>]*aria-label="Close"/);
+    const closed = (unsent: boolean) => renderToStaticMarkup(createElement(Closed, { status: null, unsent, onReturn: () => {} }));
+    expect(closed(false)).toMatch(/No time booked yet[\s\S]*link in your email[\s\S]*Choose a time/);
+    expect(closed(false)).not.toContain("has not been sent");
+    expect(closed(true)).toContain("has not been sent");
   });
 
   it("limits how many invites one link can cause", async () => {
