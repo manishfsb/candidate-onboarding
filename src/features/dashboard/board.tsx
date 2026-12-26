@@ -101,7 +101,7 @@ function StageBoard({ columns, size, allJobs, showStage }: BoardProps) {
               <Score row={row}/>
             </Link>
             {movable && <button className={m.handle} aria-label={`Move ${row.full_name}`}
-              title="Drag or click to move" onClick={() => setMove({ row })}><Icon name="move" size={16}/></button>}
+              onClick={() => setMove({ row })}>Move</button>}
           </div>;
         })}
       </section>)}
