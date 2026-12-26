@@ -29,6 +29,8 @@ vi.mock("next/navigation", () => ({
 const auth = vi.hoisted(() => new Headers());
 vi.mock("next/headers", () => ({ headers: async () => auth }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+const after = vi.hoisted(() => vi.fn());
+vi.mock("next/server", async (original) => ({ ...(await original<object>()), after }));
 vi.mock("@/lib/adapters/storage", () => ({
   saveFile: vi.fn(), prepareStorage: vi.fn(), readStoredFile: vi.fn(),
 }));
@@ -416,6 +418,15 @@ describe("profile", () => {
     expect(await profile(207)).not.toMatch(/<button/);
   });
 
+  it("does not present a claimed number of years as a fact", async () => {
+    await db.query(
+      `update screenings set result = result || '{"experience":{"calculated":null,"stated":3,"undated":[]}}'::jsonb
+       where application_id = $1`, [id(203)],
+    );
+    expect(await profile(203)).toContain("Years not confirmed");
+    expect(await profile(202)).not.toContain("Years not confirmed");
+  });
+
   it("keeps incomplete and malformed screenings out of the structured background", async () => {
     expect(await profile(201)).toContain("will appear after screening");
     await db.query("update applications set screening_state = 'running' where id = $1", [id(203)]);
@@ -488,6 +499,28 @@ describe("status changes", () => {
     expect(await decisions()).toEqual([{ from_status: from, to_status: to, actor_type: "human", reason: "Reviewed resume" }]);
     expect(await ids({ status: to })).toContain(id(n));
     expect(await db.query("select 1 from messages")).toEqual([]);
+  });
+
+  it("starts research once when a person shortlists someone", async () => {
+    const research = () => db.query<{ state: string | null }>(
+      "select result->>'state' as state from research_profiles where application_id = $1", [id(202)],
+    );
+    await db.query("delete from research_profiles where application_id = $1", [id(202)]);
+    await submit(202, "screened", "shortlisted");
+    expect(await research()).toEqual([{ state: "running" }]);
+    await after.mock.calls[0][0]();
+    expect(await research()).toEqual([{ state: null }]);
+
+    await submit(202, "shortlisted", "screened");
+    await submit(202, "screened", "shortlisted");
+    expect(await research()).toHaveLength(1);
+    expect(after).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not start research for a move that was refused", async () => {
+    await submit(202, "applied", "shortlisted");
+    await submit(203, "shortlisted", "screened");
+    expect(after).not.toHaveBeenCalled();
   });
 
   it("refuses invalid input and actions reserved for other phases", async () => {

@@ -2,7 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { z } from "zod";
+import { beginResearch } from "@/features/screening";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { STATUS_LABELS, STATUSES, transition, type Status } from "@/lib/status";
@@ -42,6 +44,12 @@ export async function changeStatus(form: FormData) {
     await transition(tx, { applicationId, to, reason, actor: { type: "human", name: "Hiring admin" } });
     return { message: `Status updated to ${STATUS_LABELS[to]}.` };
   });
+
+  if ("message" in result && to === "shortlisted") {
+    // Skipped if this person was already researched. A failure is saved and shown on the profile.
+    const research = await beginResearch(applicationId);
+    if (research) after(research);
+  }
 
   revalidatePath(`/admin/candidates/${applicationId}`);
   revalidatePath("/admin", "layout");

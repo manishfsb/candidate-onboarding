@@ -10,6 +10,9 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
+    "eval:screening": "tsx --env-file-if-exists=.env.local scripts/eval-screening.ts",
+    "eval:research": "tsx --env-file-if-exists=.env.local scripts/eval-research.ts",
+    "scores:recalculate": "tsx --env-file-if-exists=.env.local scripts/recalculate-scores.ts",
     "db:setup": "tsx --env-file-if-exists=.env.local scripts/db-setup.ts",
     "db:reset-local": "rm -rf .data"
   },
@@ -17,6 +20,7 @@
     "@anthropic-ai/sdk": "^1.25.0",
     "@electric-sql/pglite": "^0.6.4",
     "@supabase/supabase-js": "^2.121.0",
+    "mammoth": "^1.13.1",
     "next": "^16.5.3",
     "pg": "^8.23.1",
     "react": "^19.3.1",

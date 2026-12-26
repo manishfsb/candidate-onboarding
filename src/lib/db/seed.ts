@@ -44,7 +44,7 @@ const postings = parsed.map((job) => {
   const bullets = (field: "responsibilities" | "requirements") => {
     const items = job.sections.flatMap((s) => {
       if (s.field !== field) return [];
-      const prefix = field === "requirements" && OPTIONAL_HEADING.test(s.heading ?? "") ? OPTIONAL_PREFIX : "";
+      const prefix = field === "requirements" && OPTIONAL_HEADING.test(s.heading ?? s.paragraphs?.[0] ?? "") ? OPTIONAL_PREFIX : "";
       return (s.bullets ?? []).map((bullet) => prefix + bullet);
     });
     if (!items.length) throw new Error(`niural-jobs.json: ${job.slug} has no ${field}`);

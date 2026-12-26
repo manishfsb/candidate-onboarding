@@ -1,0 +1,57 @@
+# Resume screening and candidate research
+
+## Screening
+
+`startScreening(applicationId)` in `src/lib` claims the work and calls `screenApplication`.
+
+1. **Read.** Claude sees each PDF page, so columns and scans work. `mammoth` turns DOCX files into text. Clickable links are collected from both. Pictures (JPEG, PNG) are refused with a message asking for a PDF.
+2. **Extract.** Claude lists facts only: skills, education, jobs with dates, achievements, and any total years the candidate claims. Code adds up the years from the job dates (`experience.ts`), counting overlaps once.
+3. **Remove.** Code removes the name, contact details, graduation years and job dates. Each job keeps its length, such as "2.3 years".
+4. **Score.** Claude rates each job requirement three separate times and must name the facts behind each rating. Code takes the middle rating of each and calculates the score, so the same ratings always give the same score. A requirement about years cannot be rated higher than the job dates allow, and a claim without dates counts as weak. The points are in `rubric.ts`. An identical resume for an identical job reuses its earlier score.
+5. **Explain.** A last request writes the strengths, gaps and rationale from the checked ratings, so the text cannot contradict the score.
+6. **Save.** The score and the status change are saved in one transaction. A score at or above the job's `shortlist_threshold` moves the candidate to Shortlisted. A lower score stays in Screened. AI never rejects anyone. The default threshold is 60.
+
+After the points or a job's threshold change, run `npm run scores:recalculate`. It uses the saved ratings, so it makes no AI calls. It can shortlist someone who now passes, but never moves anyone back or changes a person's decision. It starts no research. Add `-- --research` to research everyone who is shortlisted and has none.
+
+`npm run eval:screening` checks the scoring against the real model. It needs `ANTHROPIC_API_KEY` and costs money.
+
+The panel warns the recruiter when the claimed years are at least one year above the job dates, or when dates are missing.
+
+## Research
+
+Research starts by itself when a candidate is shortlisted, by AI or by a person. "Research now" on the profile starts it for any other screened candidate who is not rejected. Finished research is kept and not repeated.
+
+1. **Collect links.** Links come from the application and the resume. GitHub's API gives the owner's name, employer, website and X account.
+2. **Search.** Claude uses web search and page reading to look for LinkedIn, X, and GitHub or portfolio pages, and compares them with the resume.
+3. **Report.** A second request turns the notes into profiles and discrepancies.
+4. **Check.** Code removes any profile whose link was not found, opened or given by the candidate. A link that only the candidate gave stays "Not confirmed", and so does a GitHub account that shows neither the candidate's name nor an employer. A discrepancy is kept only if its source is a confirmed profile.
+5. **Brief.** A third request writes a few sentences from what is left. Code adds the sentence that says what was confirmed, so the brief cannot claim more. The result is 3 to 5 sentences.
+
+"No match" is a normal result. A matching name alone is never enough, and a handle that looks nothing like the name is never held against a candidate.
+
+## Limits
+
+- LinkedIn and X block most page reading, so findings there often come from search previews and may be old.
+- Private, new or rarely indexed profiles are not found.
+- Confidence levels are Claude's judgment. A recruiter should open the link before relying on it.
+- School and employer names still reach the scoring step and can carry bias.
+- Claude's ratings can still differ between runs. The panel marks a candidate as borderline when the three ratings fall on both sides of the threshold.
+- Year-only dates such as "2020 - 2024" can be off by about half a year.
+- Internships and part-time jobs count at full length in the total. Claude judges which jobs are relevant.
+- Text inside pictures in a Word file is not read.
+
+## Model
+
+Every request uses `claudeModel` in `src/lib/config.ts`, now Claude Haiku 5.5 because of its low price. It passed all 10 checks in `npm run eval:screening` on 2026-12-25, for about 3 cents. `npm run eval:research` checks identity matching with invented people and pages: the right person, a namesake, an uncertain match, a conflict in dates, instructions on a page and a link that cannot be opened. All 6 passed, after one check was corrected. The search step itself is not covered. Real research ran on three invented candidates and correctly confirmed no profile, for about 5 cents each. No larger model has been compared. To compare, change that line and run `npm run eval:screening` again. Haiku cannot pass a declined request to another model, so a declined resume goes to a person.
+
+## Mocks
+
+With no `ANTHROPIC_API_KEY`, scores come from simple word matching and research reports "no match" everywhere. Both are labelled "Mocked". Adding the key switches to the real versions with no code change.
+
+## Future improvements
+
+- Use a licensed provider for LinkedIn data.
+- Ask the candidate to confirm their profiles.
+- Accept JPEG and PNG resumes, and let a candidate replace an unreadable file.
+- Compare scores with later interview results, and test for bias across many resumes.
+- Run research in a job queue, so it does not depend on one long request.

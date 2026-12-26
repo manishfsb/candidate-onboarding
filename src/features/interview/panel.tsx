@@ -10,13 +10,10 @@ export async function InterviewPanel({ applicationId }: { applicationId: string 
      where i.application_id = $1 order by i.round desc limit 1`,
     [applicationId],
   );
+  if (!transcript) return null;
   return (
     <Panel title="Interview notes">
-      {transcript ? (
-        <p>{transcript.summary} {transcript.is_mock && <MockLabel />}</p>
-      ) : (
-        <p>No transcript yet.</p>
-      )}
+      <p>{transcript.summary} {transcript.is_mock && <MockLabel />}</p>
     </Panel>
   );
 }
