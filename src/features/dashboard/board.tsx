@@ -92,7 +92,8 @@ function StageBoard({ columns, size, board, onScroll, allJobs, showStage }: Boar
         {!rows.length && <p className={s.vacant}>No candidates</p>}
         {rows.map(row => {
           const movable = boardMoves(row.status, row.stage).length > 0;
-          return <div key={row.id} className={m.tile} draggable={movable} data-dragging={dragging?.id === row.id}
+          const scored = scoreStatuses.includes(row.status) && row.screening_state === "done" && row.score !== null;
+          return <div key={row.id} className={m.tile} data-scored={scored} draggable={movable} data-dragging={dragging?.id === row.id}
             onDragStart={event => {
               if (!movable) return event.preventDefault();
               event.dataTransfer.effectAllowed = "move";
@@ -100,9 +101,15 @@ function StageBoard({ columns, size, board, onScroll, allJobs, showStage }: Boar
               setDragging(row);
             }} onDragEnd={endDrag}>
             <Link draggable={false} prefetch={false} className={s.person} href={`/admin/candidates/${row.id}`}>
-              <div className={s.inline}><Avatar id={row.id}/><div><strong>{row.full_name}</strong><Age days={row.days}/></div></div>
+              <div className={s.inline}>
+                <Avatar id={row.id}/>
+                <div><strong>{row.full_name}</strong><Age days={row.days}/></div>
+                {scored && <span className={s.badge} title="AI score">
+                  <Icon name="spark" size={16}/><span className="sr-only">AI score </span><strong>{row.score}</strong>
+                </span>}
+              </div>
               {allJobs && <span className={s.subtitle}>{row.title}</span>}
-              <Score row={row}/>
+              {!scored && <Score row={row}/>}
             </Link>
             {movable && <button className={m.handle} aria-label={`Move ${row.full_name}`}
               onClick={() => setMove({ row })}>Move</button>}
