@@ -16,6 +16,9 @@ export interface Criterion {
   kind: "required" | "bonus" | "responsibilities";
 }
 
+/** How the main-work criterion is saved, because its full text lists every responsibility. */
+export const MAIN_WORK = "Direct experience with the main work";
+
 /** The job's own requirements, plus one check of direct experience with the work itself. */
 export function criteriaFor(job: { requirements: string[]; responsibilities: string[] }): Criterion[] {
   return [

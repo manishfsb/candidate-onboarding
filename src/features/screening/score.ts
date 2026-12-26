@@ -7,7 +7,7 @@ import { explainAiError, ScreeningError } from "./errors";
 import { asksForYears, highestLevelForYears, measureExperience } from "./experience";
 import { untrusted, untrustedJson } from "./prompt";
 import type { Resume } from "./resume";
-import { computeScore, criteriaFor, LEVELS, middleLevel, POINTS, type Criterion, type Level } from "./rubric";
+import { computeScore, criteriaFor, LEVELS, MAIN_WORK, middleLevel, POINTS, type Criterion, type Level } from "./rubric";
 
 export interface Job {
   title: string;
@@ -288,7 +288,7 @@ export async function scoreResume(input: { resume: Resume; job: Job; candidateNa
       requirements: criteria.map((criterion, i) => {
         const row = runs.map((run) => run.rows[i]).find((r) => r.level === levels[i])!;
         return {
-          requirement: criterion.kind === "responsibilities" ? "Direct experience with the main work" : criterion.text,
+          requirement: criterion.kind === "responsibilities" ? MAIN_WORK : criterion.text,
           ...row,
         };
       }),
