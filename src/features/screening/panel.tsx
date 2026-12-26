@@ -4,9 +4,9 @@ import { getDb } from "@/lib/db";
 import { researchNow, screenNow } from "./actions";
 import { AutoRefresh } from "./auto-refresh";
 import { experienceWarning } from "./experience";
-import { STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
+import { isConfirmed, STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
 import { RunButton } from "./run-button";
-import { isOptional, type Level } from "./rubric";
+import { isOptional, MAIN_WORK, MISSING_REQUIREMENT_CAP, type Level } from "./rubric";
 import type { StoredScreening } from "./score";
 import s from "./screening.module.css";
 
@@ -101,6 +101,9 @@ function Screening({ row }: { row: ScreeningRow }) {
   // The separate ratings disagree about whether this candidate passes.
   const borderline = low < threshold && high >= threshold;
   const experience = result.experience && experienceWarning(result.experience);
+  const missing = (result.requirements ?? []).filter(
+    (r) => r.level === "none" && !isOptional(r.requirement) && r.requirement !== MAIN_WORK,
+  );
   const passed = score >= threshold;
   return (
     <>
@@ -118,6 +121,12 @@ function Screening({ row }: { row: ScreeningRow }) {
       {borderline && (
         <Warning>
           Borderline: separate ratings gave {low} to {high}, on both sides of the threshold. Read the resume yourself.
+        </Warning>
+      )}
+      {missing.length > 0 && (
+        <Warning>
+          No evidence for a required item, so the score cannot go above {MISSING_REQUIREMENT_CAP}:{" "}
+          {missing.map((r) => r.requirement.replace(/\.$/, "")).join("; ")}.
         </Warning>
       )}
       {experience && !row.is_mock && <Warning>{experience}</Warning>}
@@ -163,7 +172,10 @@ function Reasons({ requirements }: { requirements: NonNullable<StoredScreening["
               <li key={i}>
                 <span>{r.requirement.replace(/^nice to have:\s*/i, "").replace(/\.$/, "")}</span>
                 <span className={s.level} data-level={r.level}>{LEVEL_LABELS[r.level]}</span>
-                <p>{r.reason}</p>
+                <p>
+                  {r.reason}
+                  {r.evidence.length > 0 && <span> Evidence: {r.evidence.join("; ")}.</span>}
+                </p>
               </li>
             ))}
           </ul>
@@ -176,8 +188,8 @@ function Reasons({ requirements }: { requirements: NonNullable<StoredScreening["
 /** What Claude found online. Shown under the links that the applicant gave. */
 export async function ResearchPanel({ applicationId }: { applicationId: string }) {
   const db = await getDb();
-  const [application] = await db.query<{ screened: boolean; shortlisted: boolean }>(
-    `select status = 'shortlisted' as shortlisted,
+  const [application] = await db.query<{ screened: boolean; status: string }>(
+    `select status,
             exists (select 1 from screenings where application_id = a.id) as screened
      from applications a where id = $1`,
     [applicationId],
@@ -187,7 +199,8 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
      from research_profiles where application_id = $1 order by id desc limit 1`,
     [applicationId, STUCK_AFTER_MINUTES],
   );
-  if (!row && !application?.screened) return null;
+  const allowed = application?.screened && application.status !== "rejected";
+  if (!row && !allowed) return null;
   const state = row?.result.state;
   const running = state === "running" && !row?.stuck;
   return (
@@ -195,7 +208,7 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
       <h3>Online research {row?.is_mock && <MockLabel />}</h3>
       {!row && (
         <p className={s.text}>
-          Not researched yet.{!application?.shortlisted && " This starts by itself when the candidate is shortlisted."}
+          Not researched yet.{application?.status !== "shortlisted" && " This starts by itself when the candidate is shortlisted."}
         </p>
       )}
       {running && (
@@ -206,7 +219,7 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
       {state === "running" && !running && <p className={s.text}>Research stopped before it finished.</p>}
       {state === "failed" && <Problem title="Research failed. The screening is not affected." detail={row?.result.error} />}
       {row && !state && <Findings row={row} />}
-      {application?.screened && !running && (!row || state) && (
+      {allowed && !running && (!row || state) && (
         <form action={researchNow.bind(null, applicationId)}>
           <RunButton label={row ? "Try again" : "Research now"} busy="Researching..." />
         </form>
@@ -217,7 +230,7 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
 
 function Findings({ row }: { row: ResearchRow }) {
   const { brief, profiles, discrepancies } = row.result;
-  const confirmed = profiles.some((p) => p.confidence === "high" || p.confidence === "medium");
+  const confirmed = profiles.some(isConfirmed);
   return (
     <>
       <p className={s.text}>{brief}</p>

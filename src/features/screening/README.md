@@ -10,7 +10,7 @@
 4. **Score.** Claude rates each job requirement three separate times and must name the facts behind each rating. Code takes the middle rating of each and calculates the score, so the same ratings always give the same score. A requirement about years cannot be rated higher than the job dates allow, and a claim without dates counts as weak. The points are in `rubric.ts`. An identical resume for an identical job reuses its earlier score.
 5. **Save.** The score and the status change are saved in one transaction. A score at or above the job's `shortlist_threshold` moves the candidate to Shortlisted. A lower score stays in Screened. AI never rejects anyone. The default threshold is 60.
 
-After the points or a job's threshold change, run `npm run scores:recalculate`. It uses the saved ratings, so it makes no AI calls. It can shortlist someone who now passes, but never moves anyone back or changes a person's decision.
+After the points or a job's threshold change, run `npm run scores:recalculate`. It uses the saved ratings, so it makes no AI calls. It can shortlist someone who now passes, but never moves anyone back or changes a person's decision. It starts no research. Add `-- --research` to research everyone who is shortlisted and has none.
 
 `npm run eval:screening` checks the scoring against the real model. It needs `ANTHROPIC_API_KEY` and costs money.
 
@@ -18,12 +18,13 @@ The panel warns the recruiter when the claimed years are at least one year above
 
 ## Research
 
-Research starts by itself when a candidate is shortlisted, by AI or by a person. "Research now" on the profile starts it for any other screened candidate. Finished research is kept and not repeated.
+Research starts by itself when a candidate is shortlisted, by AI or by a person. "Research now" on the profile starts it for any other screened candidate who is not rejected. Finished research is kept and not repeated.
 
 1. **Collect links.** Links come from the application and the resume. GitHub's API gives the owner's name, employer, website and X account.
 2. **Search.** Claude uses web search and page reading to look for LinkedIn, X, and GitHub or portfolio pages, and compares them with the resume.
-3. **Report.** A second request turns the notes into profiles, discrepancies and a brief of 3 to 5 sentences.
-4. **Check.** Code removes any profile whose link was not in the search results or on the application, and any discrepancy that rests on an unconfirmed profile.
+3. **Report.** A second request turns the notes into profiles and discrepancies.
+4. **Check.** Code removes any profile whose link was not found, opened or given by the candidate. A link that only the candidate gave stays "Not confirmed", and so does a GitHub account that shows neither the candidate's name nor an employer. A discrepancy is kept only if its source is a confirmed profile.
+5. **Brief.** A third request writes the 3 to 5 sentences from what is left, so it cannot repeat a claim that the checks removed.
 
 "No match" is a normal result. A matching name alone is never enough, and a handle that looks nothing like the name is never held against a candidate.
 
@@ -40,7 +41,7 @@ Research starts by itself when a candidate is shortlisted, by AI or by a person.
 
 ## Model
 
-Every request uses `claudeModel` in `src/lib/config.ts`, now Claude Haiku 5.5 because of its low price. It passed all 10 checks in `npm run eval:screening` on 2026-12-25, for about 3 cents. Online research is not covered by those checks. It ran on three invented candidates and correctly confirmed no profile, for about 5 cents each. No larger model has been compared. To compare, change that line and run `npm run eval:screening` again. Haiku cannot pass a declined request to another model, so a declined resume goes to a person.
+Every request uses `claudeModel` in `src/lib/config.ts`, now Claude Haiku 5.5 because of its low price. It passed all 10 checks in `npm run eval:screening` on 2026-12-25, for about 3 cents. `npm run eval:research` checks identity matching with invented people and pages: the right person, a namesake, an uncertain match, a conflict in dates, instructions on a page and a link that cannot be opened. All 6 passed, after one check was corrected. The search step itself is not covered. Real research ran on three invented candidates and correctly confirmed no profile, for about 5 cents each. No larger model has been compared. To compare, change that line and run `npm run eval:screening` again. Haiku cannot pass a declined request to another model, so a declined resume goes to a person.
 
 ## Mocks
 

@@ -19,17 +19,28 @@ export interface Criterion {
 /** How the main-work criterion is saved, because its full text lists every responsibility. */
 export const MAIN_WORK = "Direct experience with the main work";
 
+/** Words in brackets describe one example, as in "tools like Figma (preferred) or Framer". */
 export const isOptional = (text: string) =>
-  /\b(is|are|would be) a (big )?plus\b|nice to have|\bpreferred\b|\bbonus\b/i.test(text);
+  /\b(is|are|would be) a (\w+ )?plus\b|nice to have|\bpreferred\b|\bbonus\b/i.test(text.replace(/\([^)]*\)/g, ""));
+
+/** "A license in one state; more states preferred" is a requirement followed by an optional extra. */
+function splitRequirement(text: string): Criterion[] {
+  const parts = text.split(/;\s+/);
+  const extra = parts.findIndex(isOptional);
+  if (extra <= 0) return [{ text, kind: extra === 0 ? "bonus" : "required" }];
+  return [
+    { text: parts.slice(0, extra).join("; "), kind: "required" },
+    { text: parts.slice(extra).join("; "), kind: "bonus" },
+  ];
+}
+
+export const mainWork = (responsibilities: string[]) => `${MAIN_WORK}: ${responsibilities.join("; ")}`;
 
 /** The job's own requirements, plus one check of direct experience with the work itself. */
 export function criteriaFor(job: { requirements: string[]; responsibilities: string[] }): Criterion[] {
   return [
-    ...job.requirements.map((text) => ({
-      text,
-      kind: isOptional(text) ? ("bonus" as const) : ("required" as const),
-    })),
-    { text: `Direct experience with the main work: ${job.responsibilities.join("; ")}`, kind: "responsibilities" },
+    ...job.requirements.flatMap(splitRequirement),
+    { text: mainWork(job.responsibilities), kind: "responsibilities" },
   ];
 }
 

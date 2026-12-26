@@ -7,7 +7,7 @@ import { explainAiError, ScreeningError } from "./errors";
 import { asksForYears, highestLevelForYears, measureExperience } from "./experience";
 import { untrusted, untrustedJson } from "./prompt";
 import type { Resume } from "./resume";
-import { computeScore, criteriaFor, LEVELS, MAIN_WORK, middleLevel, POINTS, type Criterion, type Level } from "./rubric";
+import { computeScore, criteriaFor, LEVELS, MAIN_WORK, mainWork, middleLevel, POINTS, type Criterion, type Level } from "./rubric";
 
 export interface Job {
   title: string;
@@ -83,6 +83,8 @@ export const StoredScreening = ScreeningResult.extend({
   /** Lowest and highest score among the separate ratings. */
   score_range: z.tuple([z.number(), z.number()]).optional(),
   fingerprint: z.string().optional(),
+  /** The duties behind the main work rating. Other duties need a new rating. */
+  main_work: z.string().optional(),
 });
 export type StoredScreening = z.infer<typeof StoredScreening>;
 
@@ -217,8 +219,9 @@ function checkRun(run: Ratings, criteria: Criterion[], factIds: Record<string, s
     const lowered = LEVELS.indexOf(supported) > LEVELS.indexOf(highest);
     const level = lowered ? highest : supported;
     const limit = years === null ? "no job has usable dates" : `the job dates add up to ${years} ${years === 1 ? "year" : "years"}`;
-    const reason = lowered ? `${rating.reason} Lowered, because ${limit}.` : rating.reason;
-    return { level, reason, evidence: evidence.map((id) => factIds[id]) };
+    const why = lowered ? limit : supported !== rating.level ? "no job, project or result on the resume shows it" : null;
+    const reason = why ? `${rating.reason} Lowered, because ${why}.` : rating.reason;
+    return { level, reason, evidence: evidence.map((id) => factIds[id]), lowered: why !== null };
   });
 }
 
@@ -229,7 +232,8 @@ export function fingerprint(input: { resume: Resume; job: Job; candidateName: st
     .update(resume.kind === "pdf" ? resume.pdf : resume.text)
     .update(
       JSON.stringify([
-        candidateName.trim().toLowerCase(), job.title, job.experience_level, job.summary, job.responsibilities,
+        // Two Word files can have the same text and different links behind it.
+        resume.links ?? [], candidateName.trim().toLowerCase(), job.title, job.experience_level, job.summary, job.responsibilities,
         job.requirements, EXTRACT_SYSTEM, SCORE_SYSTEM, computeScore.toString(), POINTS, isLive.ai() ? config.claudeModel : "mock",
         new Date().toISOString().slice(0, 7), // years in a current job grow, so a new month counts as new
       ]),
@@ -260,12 +264,15 @@ export async function scoreResume(input: { resume: Resume; job: Job; candidateNa
     const answers = await Promise.all(Array.from({ length: RATING_RUNS }, rate));
     const runs = answers.map(({ data }) => {
       const rows = checkRun(data, criteria, factIds, visible.years);
-      return { data, rows, score: computeScore(criteria, rows.map((row) => row.level)) };
+      const lowered = rows.filter((row) => row.lowered).length;
+      return { data, rows, lowered, score: computeScore(criteria, rows.map((row) => row.level)) };
     });
     const levels = criteria.map((_, i) => middleLevel(runs.map((run) => run.rows[i].level)));
     const score = computeScore(criteria, levels);
-    // The written explanation comes from the run that is closest to the final score.
-    const text = [...runs].sort((a, b) => Math.abs(a.score - score) - Math.abs(b.score - score))[0].data;
+    // The written explanation comes from the run with the fewest corrected ratings, then the closest score.
+    const text = [...runs].sort(
+      (a, b) => a.lowered - b.lowered || Math.abs(a.score - score) - Math.abs(b.score - score),
+    )[0].data;
     const scores = runs.map((run) => run.score);
 
     const result: StoredScreening = StoredScreening.parse({
@@ -293,6 +300,7 @@ export async function scoreResume(input: { resume: Resume; job: Job; candidateNa
         };
       }),
       score_range: [Math.min(...scores), Math.max(...scores)],
+      main_work: mainWork(input.job.responsibilities),
     });
     return { result, model: answers[0].model, isMock: answers[0].isMock };
   } catch (error) {

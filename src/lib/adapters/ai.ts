@@ -109,6 +109,7 @@ export async function generateText(input: {
       if (block.type === "text") text.push(block.text);
       if (block.type === "web_search_tool_result" && Array.isArray(block.content))
         for (const result of block.content) sources.add(result.url);
+      if (block.type === "web_fetch_tool_result" && block.content.type === "web_fetch_result") sources.add(block.content.url);
     }
     if (response.stop_reason === "pause_turn") {
       messages.push({ role: "assistant", content: response.content as Anthropic.Beta.BetaContentBlockParam[] });

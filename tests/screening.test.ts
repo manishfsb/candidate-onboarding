@@ -9,10 +9,10 @@ import { beginResearch, researchApplication, screenApplication } from "@/feature
 import { ResearchPanel, ScreeningPanel } from "@/features/screening/panel";
 import { recalculate } from "@/features/screening/recalculate";
 import { asksForYears, experienceWarning, highestLevelForYears, measureExperience } from "@/features/screening/experience";
-import { checkResearch, webUrl } from "@/features/screening/research";
+import { BRIEF_SYSTEM, checkResearch, webUrl } from "@/features/screening/research";
 import { parseResume } from "@/features/screening/resume";
 import { computeScore, criteriaFor, middleLevel, type Level } from "@/features/screening/rubric";
-import { extractFacts, factsForScoring, RATING_RUNS, resumeLinks, scoreResume, type Facts } from "@/features/screening/score";
+import { extractFacts, factsForScoring, fingerprint, RATING_RUNS, resumeLinks, scoreResume, type Facts } from "@/features/screening/score";
 import * as aiAdapter from "@/lib/adapters/ai";
 import { saveFile } from "@/lib/adapters/storage";
 import { ResearchResult, ScreeningResult } from "@/lib/contracts";
@@ -95,12 +95,11 @@ const assessment = (score: number) => Array.from({ length: RATING_RUNS }, () => 
 const noMatch = (platform: "linkedin" | "x" | "github" | "portfolio") => ({
   platform, url: null, confidence: "no_match" as const, match_reason: "Nothing fits.", findings: [],
 });
-const report = (over: object = {}) => ({
-  profiles: [noMatch("linkedin"), noMatch("x"), noMatch("github")],
-  discrepancies: [],
-  brief_sentences: ["One.", "Two.", "Three."],
-  ...over,
-});
+/** The report, then the brief that is written from what is left of it. */
+const report = (over: object = {}, brief_sentences = ["One.", "Two.", "Three."]) => [
+  { profiles: [noMatch("linkedin"), noMatch("x"), noMatch("github")], discrepancies: [], ...over },
+  { brief_sentences },
+];
 
 /** Queues real-looking Claude answers. They go through the same schema check as the real adapter. */
 function answers(...queue: (object | Error)[]) {
@@ -378,6 +377,7 @@ describe("years of experience", () => {
     ["4+ years in product, operations or engineering", null, "weak"],
     ["5-7 years in sales", 5, "strong"],
     ["At least three years in sales", 1.5, "partial"],
+    ["3 plus years of engineering", 1, "weak"],
     ["Several years in sales", 1, "strong"],
     ["A degree or 4 years of experience", 0, "strong"],
     ["A 4-year degree", null, "strong"],
@@ -388,7 +388,7 @@ describe("years of experience", () => {
 
   it("does not mistake degrees or ages for experience", () => {
     expect(["4+ years in sales", "3 yrs of SQL"].every(asksForYears)).toBe(true);
-    expect(["A 4-year degree", "At least 18 years old", "SQL"].some(asksForYears)).toBe(false);
+    expect(["A 4-year degree", "At least 18 years old", "SQL", "We do not count years. We count evidence"].some(asksForYears)).toBe(false);
   });
 
   it("lowers the rating, tells the recruiter and hides the claim from the rating step", async () => {
@@ -476,6 +476,35 @@ describe("score arithmetic", () => {
     expect(await startScreening(second)).toBe("done");
     expect(generateObject).not.toHaveBeenCalled();
     expect(await stateOf(second)).toMatchObject({ status: "screened", screenings: [{ score: 60 }] });
+  });
+
+  it("does not reuse a score when the same text hides different links", async () => {
+    const [job] = await db.query<Parameters<typeof scoreResume>[0]["job"]>("select * from jobs where id = $1", [JOB_ID]);
+    const print = (link: string) =>
+      fingerprint({ resume: { kind: "text", text: "My code", links: [link] }, job, candidateName: "Sam Rivera" });
+    expect(print("https://github.com/one")).toBe(print("https://github.com/one"));
+    expect(print("https://github.com/one")).not.toBe(print("https://github.com/two"));
+  });
+
+  it("keeps the required half of a requirement that ends with an optional extra", () => {
+    const kinds = (text: string) => criteriaFor({ requirements: [text], responsibilities: [] }).slice(0, -1).map((c) => [c.kind, c.text]);
+    expect(kinds("Active broker license in one state; more states strongly preferred.")).toEqual([
+      ["required", "Active broker license in one state"], ["bonus", "more states strongly preferred."],
+    ]);
+    expect(kinds("Bachelor's degree in Finance; CA pursuing is a plus.").map(([kind]) => kind)).toEqual(["required", "bonus"]);
+    expect(kinds("Sales experience is preferred; however, equivalent skills count.").map(([kind]) => kind)).toEqual(["bonus"]);
+    expect(kinds("Fluent in tools like Figma (preferred) or Framer").map(([kind]) => kind)).toEqual(["required"]);
+    expect(kinds("Payroll experience is a strong plus").map(([kind]) => kind)).toEqual(["bonus"]);
+  });
+
+  it("says why a rating without evidence was lowered, and what is missing", async () => {
+    const id = await newApplication();
+    answers(facts(), Array(3).fill(ratings("none strong strong strong strong", ["S1"])));
+    await startScreening(id);
+    const html = await panel(id);
+    expect(html).toContain("Lowered, because no job, project or result on the resume shows it.");
+    expect(html).toContain("Evidence: Lists the skill: SQL.");
+    expect(html).toContain("No evidence for a required item, so the score cannot go above 70");
   });
 });
 
@@ -568,6 +597,20 @@ describe("recalculating saved scores", () => {
       expect(generateObject).not.toHaveBeenCalled();
     } finally {
       await undo();
+    }
+  });
+
+  it("asks for new ratings when the job's duties have changed", async () => {
+    const id = await screened(60);
+    const [{ responsibilities }] = await db.query<{ responsibilities: string[] }>("select responsibilities from jobs where id = $1", [JOB_ID]);
+    await db.query("update jobs set responsibilities = array['Manage payroll compliance'] where id = $1", [JOB_ID]);
+    const undo = await setJob(50);
+    try {
+      expect(await recalculate(db, id)).toBe("needs new ratings");
+      expect((await stateOf(id)).status).toBe("screened");
+    } finally {
+      await undo();
+      await db.query("update jobs set responsibilities = $2 where id = $1", [JOB_ID, responsibilities]);
     }
   });
 
@@ -679,7 +722,7 @@ describe("screening failures and retries", () => {
     generateObject.mockClear();
     answers(report());
     expect(await startScreening(id)).toBe("done");
-    expect(generateObject).toHaveBeenCalledTimes(1);
+    expect(generateObject).toHaveBeenCalledTimes(2); // the report and its brief
     const state = await stateOf(id);
     expect(state.history).toEqual(["screened", "shortlisted"]);
     expect(state.screenings).toHaveLength(1);
@@ -729,6 +772,28 @@ describe("research", () => {
     expect(await beginResearch(id)).toBeNull();
   });
 
+  it("does not run for someone who was rejected", async () => {
+    const id = await newApplication();
+    answers(facts(), assessment(60));
+    await startScreening(id);
+    await transition(db, { applicationId: id, to: "rejected", actor: human, reason: "Role filled" });
+    expect(await beginResearch(id)).toBeNull();
+    expect(await panel(id)).not.toContain("Research now");
+  });
+
+  it("leaves a finished screening when the server stops during research", async () => {
+    const id = await newApplication();
+    answers(facts(), assessment(90));
+    let during: string | undefined;
+    generateText.mockImplementationOnce(async () => {
+      during = (await stateOf(id)).screening_state;
+      return { data: "notes", model: "claude-test", isMock: false, sources: [] };
+    });
+    answers(report());
+    await startScreening(id);
+    expect(during).toBe("done");
+  });
+
   it("replaces a mock once a key is available", async () => {
     const id = await shortlisted();
     await researchApplication(id);
@@ -759,7 +824,7 @@ describe("research", () => {
 
   it.each([2, 6])("refuses a brief of %i sentences", async (count) => {
     const id = await shortlisted();
-    answers(report({ brief_sentences: Array(count).fill("Text.") }));
+    answers(report({}, Array(count).fill("Text.")));
     expect(await researchApplication(id)).toBe("failed");
     expect((await stateOf(id)).research[0].result.error).toMatch(/wrong format/);
   });
@@ -799,7 +864,7 @@ describe("identity checks", () => {
     resume_says: "2020", online_says: "2022", source_url, severity: "major" as const,
   });
   const check = (profiles: object[], links: { found?: string[]; given?: string[] }, discrepancies: object[] = []) =>
-    checkResearch({ profiles, discrepancies, brief: "Brief." } as ResearchResult, { found: [], given: [], ...links });
+    checkResearch({ profiles, discrepancies } as ResearchResult, { found: [], given: [], ...links });
 
   it("keeps a profile that a search found, even if the link is written differently", () => {
     const result = check([profile("linkedin", LINKEDIN)], { found: ["https://uk.linkedin.com/in/Sam-Rivera-Example/?trk=x"] });
@@ -829,6 +894,9 @@ describe("identity checks", () => {
     const profiles = [profile("linkedin", LINKEDIN), profile("github", github, "low")];
     const all = [discrepancy(LINKEDIN), discrepancy(github), discrepancy("https://unknown.example.com")];
     expect(check(profiles, { found: [LINKEDIN, github] }, all).discrepancies.map((d) => d.source_url)).toEqual([LINKEDIN]);
+    // A search also returns pages of other people. They say nothing about this candidate.
+    const stranger = "https://github.com/another-person";
+    expect(check([profile("linkedin", LINKEDIN)], { found: [LINKEDIN, stranger] }, [discrepancy(stranger)]).discrepancies).toEqual([]);
   });
 
   describe("handles that look nothing like the name", () => {
@@ -837,7 +905,7 @@ describe("identity checks", () => {
     const linked = [{ from: github, to: x }];
 
     it("accepts an account when something other than the handle confirms it", () => {
-      const [, xProfile, githubProfile] = check([profile("x", x), profile("github", github)], { given: [github], linked } as never).profiles;
+      const [, xProfile, githubProfile] = check([profile("x", x), profile("github", github)], { given: [github], found: [github], linked } as never).profiles;
       expect(githubProfile.confidence).toBe("high");
       expect(xProfile).toMatchObject({ confidence: "high", url: x });
     });
@@ -849,13 +917,17 @@ describe("identity checks", () => {
 
     it("lowers a GitHub account that shows no tie to the candidate", () => {
       const result = check([profile("github", github)], { given: [github], unproven: [github] } as never);
-      expect(result.profiles[2]).toMatchObject({ confidence: "medium", match_reason: expect.stringMatching(/Nothing on the account/) });
+      expect(result.profiles[2]).toMatchObject({ confidence: "low", findings: [], match_reason: expect.stringMatching(/Nothing on the account/) });
+      // Appearing in a search does not make it theirs.
+      expect(check([profile("github", github)], { found: [github], unproven: [github] } as never).profiles[2].confidence).toBe("low");
     });
 
-    it("does not call a website certain when only the candidate gave it", () => {
+    it("does not confirm a website that nobody opened", () => {
       const site = "https://owl.example.dev";
       const result = check([profile("portfolio", site)], { given: [site] });
-      expect(result.profiles.find((p) => p.platform === "portfolio")).toMatchObject({ confidence: "medium", url: `${site}/` });
+      expect(result.profiles.find((p) => p.platform === "portfolio")).toMatchObject({ confidence: "low", url: `${site}/` });
+      const opened = check([profile("portfolio", site)], { given: [site], found: [site] });
+      expect(opened.profiles.find((p) => p.platform === "portfolio")).toMatchObject({ confidence: "high" });
     });
 
     it("does not let two copied links confirm each other", async () => {
@@ -869,18 +941,25 @@ describe("identity checks", () => {
         answers(
           facts({ links: [{ site: "github", address: "nightowl42" }, { site: "other", address: "famous.example.com" }] }),
           assessment(90),
-          report({ profiles: [profile("github", github)] }),
+          report({ profiles: [profile("github", github)], discrepancies: [discrepancy(github)] }),
         );
         await startScreening(id);
       } finally {
         vi.unstubAllGlobals();
       }
-      expect((await stateOf(id)).research[0].result.profiles[2].confidence).toBe("medium");
+      const { profiles, discrepancies } = (await stateOf(id)).research[0].result;
+      expect(profiles[2]).toMatchObject({ confidence: "low", findings: [] });
+      expect(discrepancies).toEqual([]);
+      // The brief is written from what is left, so it cannot repeat the stranger's work.
+      const { system, prompt } = generateObject.mock.calls.at(-1)![0];
+      expect(system).toBe(BRIEF_SYSTEM);
+      expect(prompt).not.toMatch(/Works at Fernhill Labs|nightowl42|2022/);
+      expect(prompt).toMatch(/"confirmed": \[\]/);
     });
 
     it("accepts a repository of a confirmed account as a source, but not of an unknown one", () => {
       const all = [discrepancy(`${github}/ledger`), discrepancy("https://github.com/stranger/ledger")];
-      const result = check([profile("github", github)], { given: [github] }, all);
+      const result = check([profile("github", github)], { given: [github], found: [github] }, all);
       expect(result.discrepancies.map((d) => d.source_url)).toEqual([`${github}/ledger`]);
     });
 

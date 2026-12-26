@@ -1,7 +1,7 @@
 import type { Db } from "@/lib/db";
 import { transition, type Status } from "@/lib/status";
 import { dbJson } from "./json";
-import { computeScore, criteriaFor, MAIN_WORK } from "./rubric";
+import { computeScore, criteriaFor, MAIN_WORK, mainWork } from "./rubric";
 import { StoredScreening } from "./score";
 
 type Outcome = "unchanged" | "recalculated" | "shortlisted" | "needs new ratings";
@@ -29,7 +29,7 @@ export async function recalculate(db: Db, applicationId: string): Promise<Outcom
       [applicationId],
     );
     const saved = StoredScreening.safeParse(row?.result).data;
-    if (!row || !saved?.requirements) return "needs new ratings";
+    if (!row || !saved?.requirements || saved.main_work !== mainWork(row.responsibilities)) return "needs new ratings";
 
     const criteria = criteriaFor(row);
     const byText = new Map(saved.requirements.map((r) => [sameItem(r.requirement), r]));

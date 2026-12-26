@@ -110,11 +110,11 @@ const WORDS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "
 
 /** True for "4+ years in sales". False for "a 4-year degree" and "18 years old". */
 export const asksForYears = (requirement: string) =>
-  /\b(?:years?|yrs?)\b/i.test(requirement) && !/-years?\s+(?:degree|college)|\byears?\s+(?:old|of age|of college)\b/i.test(requirement);
+  /\b(?:years?|yrs?)\b/i.test(requirement) && !/\b(?:not|don[’']t) count years\b|-years?\s+(?:degree|college)|\byears?\s+(?:old|of age|of college)\b/i.test(requirement);
 
 /** The smallest number of years asked for, or null if there is none. */
 function yearsNeeded(requirement: string): number | null {
-  const range = new RegExp(`\\b(\\d{1,2}|${WORDS.join("|")})\\s*\\+?(?:\\s*(?:-|–|to)\\s*\\d{1,2}\\s*\\+?)?[\\s-]*(?:years?|yrs?)\\b`, "i");
+  const range = new RegExp(`\\b(\\d{1,2}|${WORDS.join("|")})(?:\\s*\\+|\\s+plus\\b)?(?:\\s*(?:-|–|to)\\s*\\d{1,2}\\s*\\+?)?[\\s-]*(?:years?|yrs?)\\b`, "i");
   const found = range.exec(requirement)?.[1].toLowerCase();
   if (!found) return null;
   return WORDS.includes(found) ? WORDS.indexOf(found) + 1 : Number(found);

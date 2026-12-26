@@ -62,6 +62,8 @@ async function saveScreening(
     );
     // A slow earlier run may have finished while this one was waiting for Claude.
     if (await hasScreening(t, applicationId)) return;
+    // Research is tracked separately, so a server that stops during it leaves a finished screening.
+    await t.query("update applications set screening_state = 'done' where id = $1", [applicationId]);
 
     const { score } = result;
     const { status, threshold } = application;
