@@ -58,8 +58,9 @@ function parseZone(value: SearchParams[string]) {
 
 function parseFilters(params: SearchParams, roles: Role[]) {
   const role = roles.find((job) => job.id === params.role)?.id;
+  // Older links filter by status. Show them as the matching stage, so the filter is visible.
   const status = z.enum(STATUSES).safeParse(params.status).data;
-  const stage = z.enum(stageKeys).safeParse(params.stage).data;
+  const stage = z.enum(stageKeys).safeParse(params.stage).data ?? (status && boardStage(status, null));
   const from = date.safeParse(params.from).data;
   const to = date.safeParse(params.to).data;
   const reversed = Boolean(from && to && from > to);
@@ -67,7 +68,7 @@ function parseFilters(params: SearchParams, roles: Role[]) {
   const zoneLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longGeneric" })
     .formatToParts().find(part => part.type === "timeZoneName")?.value ?? zone;
   return {
-    role, status, stage, zone, zoneLabel, reversed,
+    role, stage, zone, zoneLabel, reversed,
     query: z.string().max(150).safeParse(params.q).data ?? "",
     list: params.view === "list",
     from: reversed ? undefined : from,
@@ -95,22 +96,21 @@ export async function listCandidates(params: SearchParams = {}) {
   const db = await getDb();
   const roles = await listRoles();
   const filters = parseFilters(params, roles);
-  const { role, status, from, to, zone } = filters;
+  const { role, from, to, zone } = filters;
   const applications = await db.query<Application>(
     `select a.id, c.full_name, a.job_id, j.title, j.location, a.submitted_at, a.status, a.screening_state,
        ${stageFields},
-       case when a.status = any($6::text[]) then
+       case when a.status = any($5::text[]) then
          (select score from screenings where application_id = a.id order by id desc limit 1)
        end as score
      from applications a join candidates c on c.id = a.candidate_id
      join jobs j on j.id = a.job_id
      ${stageJoins}
      where ($1::uuid is null or a.job_id = $1)
-       and ($2::text is null or a.status = $2)
-       and ($3::date is null or a.submitted_at >= $3::date::timestamp at time zone $5::text)
-       and ($4::date is null or a.submitted_at < ($4::date + 1)::timestamp at time zone $5::text)
+       and ($2::date is null or a.submitted_at >= $2::date::timestamp at time zone $4::text)
+       and ($3::date is null or a.submitted_at < ($3::date + 1)::timestamp at time zone $4::text)
      order by a.submitted_at desc, a.id`,
-    [role ?? null, status ?? null, from ?? null, to ?? null, zone, scoreStatuses],
+    [role ?? null, from ?? null, to ?? null, zone, scoreStatuses],
   );
   const listDate = filters.list && new Intl.DateTimeFormat("en-US", {
     timeZone: zone, month: "short", day: "numeric", year: "numeric",

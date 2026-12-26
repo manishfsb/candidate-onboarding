@@ -4,7 +4,7 @@ import { useActionState, useState } from "react";
 import type { Status } from "@/lib/status";
 import { Icon } from "./icons";
 import { changeStatus } from "./actions";
-import { dashboardChoices } from "./overrides";
+import { dashboardChoices, MAX_NOTE } from "./overrides";
 import styles from "./dashboard.module.css";
 
 type Feedback = { error: string } | { message: string } | null;
@@ -32,7 +32,7 @@ export function StatusForm({ applicationId, status }: { applicationId: string; s
       <input type="hidden" name="from" value={status} />
       {(choices.length > 0 || note) && (
         <label>Decision note
-          <textarea name="note" required rows={3} placeholder="Explain your decision…"
+          <textarea name="note" required maxLength={MAX_NOTE} rows={3} placeholder="Explain your decision…"
             value={note} onChange={(event) => setNote(event.target.value)} readOnly={pending} />
         </label>
       )}
