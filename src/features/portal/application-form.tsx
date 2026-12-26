@@ -2,17 +2,29 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { MockLabel } from "@/components/panel";
 import type { FormErrors, Receipt } from "./applications";
+import type { Contact } from "./contact";
 import { BackLink, Icon } from "./job-ui";
 import type { Listing } from "./jobs";
 import styles from "./portal.module.css";
+import { keepResume, resumeSession, sendResume } from "./resume-session";
 
 const inputs = [
   { name: "fullName", label: "Full name", type: "text", autoComplete: "name", maxLength: 150 },
   { name: "email", label: "Email address", type: "email", autoComplete: "email", maxLength: 254 },
+  { name: "phone", label: "Phone number", type: "tel", autoComplete: "tel", maxLength: 40, optional: true },
   { name: "linkedin", label: "LinkedIn profile URL", type: "url", placeholder: "https://www.linkedin.com/in/your-name" },
-  { name: "portfolio", label: "Portfolio or GitHub URL", type: "url", placeholder: "https://" },
+  { name: "portfolio", label: "Portfolio or GitHub URL", type: "url", placeholder: "https://", optional: true },
 ] as const;
+
+/** What the resume filled in, or why it could not. */
+type Autofill = { state: "reading" } | { state: "carried" } | { state: "failed"; reason: string } | { state: "done"; found: string[]; isMock: boolean };
+
+const labels: Record<keyof Contact, string> = {
+  fullName: "name", email: "email", phone: "phone number", linkedin: "LinkedIn", portfolio: "portfolio",
+};
+const list = new Intl.ListFormat("en");
 
 type Props = { jobs: Listing[]; initialId: string; maxBytes: number };
 
@@ -24,6 +36,10 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
   const [sending, setSending] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const successRef = useRef<HTMLHeadingElement>(null);
+  const [autofill, setAutofill] = useState<Autofill | undefined>(() => (resumeSession().file ? { state: "carried" } : undefined));
+  const reading = useRef<AbortController>(null);
+  /** The values that a resume filled in, so that nothing typed by hand is ever replaced. */
+  const filled = useRef<Contact>({});
   const job = jobs.find((item) => item.id === jobId) ?? jobs[0];
   const limit = `${maxBytes / 1024 ** 2} MB`;
   const tooLarge = `Choose a resume no larger than ${limit}.`;
@@ -35,6 +51,53 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
       focusError.current = false;
     }
   }, [receipt, errors]);
+
+  // A resume chosen earlier in this visit comes along, so it is not asked for again.
+  useEffect(() => {
+    const { file, contact } = resumeSession();
+    const input = formRef.current?.elements.namedItem("resume");
+    if (!file || !(input instanceof HTMLInputElement) || input.files?.length) return;
+    const files = new DataTransfer();
+    files.items.add(file);
+    input.files = files.files;
+    if (contact) fill(contact);
+  }, []);
+
+  /** Fills empty fields, and replaces values that came from an earlier resume. Returns which. */
+  function fill(contact: Contact) {
+    const used: (keyof Contact)[] = [];
+    for (const name of Object.keys(labels) as (keyof Contact)[]) {
+      const input = formRef.current?.elements.namedItem(name);
+      if (!(input instanceof HTMLInputElement) || (input.value && input.value !== filled.current[name])) continue;
+      input.value = contact[name] ?? "";
+      if (contact[name]) used.push(name);
+    }
+    filled.current = contact;
+    return used;
+  }
+
+  async function readResume(file: File | undefined) {
+    reading.current?.abort();
+    setAutofill(undefined);
+    if (!file) return;
+    if (file.size > maxBytes) {
+      setErrors({ ...errors, resume: tooLarge });
+      return;
+    }
+    const current = (reading.current = new AbortController());
+    setAutofill({ state: "reading" });
+    const { data, error } = await sendResume<{ contact: Contact; isMock: boolean }>("details", file, current.signal);
+    if (current.signal.aborted) return;
+    if (!data) {
+      setAutofill({ state: "failed", reason: error });
+      return;
+    }
+    const found = fill(data.contact);
+    keepResume({ file, contact: data.contact });
+    // A message about a field that is now filled would be out of date.
+    setErrors((old) => Object.fromEntries(Object.entries(old).filter(([key]) => !found.includes(key as keyof Contact))));
+    setAutofill({ state: "done", found: found.map((name) => labels[name]), isMock: data.isMock });
+  }
 
   function showErrors(errors: FormErrors) {
     focusError.current = true;
@@ -52,6 +115,8 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (sending) return;
+    reading.current?.abort();
+    setAutofill(undefined);
     const body = new FormData(event.currentTarget);
     const resume = body.get("resume");
     if (resume instanceof File && resume.size > maxBytes) {
@@ -79,7 +144,7 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
     return {
       id: key,
       name: key,
-      required: key !== "portfolio",
+      required: key !== "portfolio" && key !== "phone",
       className: styles.field,
       onChange: () => clearError(key),
       "aria-invalid": Boolean(errors[key]),
@@ -124,23 +189,39 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
               </select>
               {error("jobId")}
             </div>
-            {inputs.map(({ label, name, ...props }) => (
-              <div key={name} className={props.type === "url" ? "sm:col-span-2" : ""}>
-                <label className="mb-2 block font-medium" htmlFor={name}>
-                  {label}{name === "portfolio" && <span className="font-normal text-slate-500"> (optional)</span>}
-                </label>
-                <input {...field(name)} {...props} />
-                {error(name)}
-              </div>
-            ))}
             <div className="min-w-0 sm:col-span-2">
               <label htmlFor="resume" className="mb-2 flex flex-wrap items-center gap-2 font-medium">
                 <Icon name="upload" className="size-5" /> Resume
                 <span className="text-sm font-normal text-slate-600">PDF or DOCX, up to {limit}</span>
               </label>
-              <input {...field("resume")} type="file" accept=".pdf,.docx" />
+              <input {...field("resume")} type="file" accept=".pdf,.docx" onChange={(event) => {
+                clearError("resume");
+                readResume(event.target.files?.[0]);
+              }} />
               {error("resume")}
+              <p aria-live="polite" className="mt-2 text-sm text-slate-600">
+                {!autofill && "Claude, an AI model, reads your resume when you choose it and fills in the empty fields below."}
+                {autofill?.state === "carried" && "Your resume and details are carried over from earlier. Please check before you submit."}
+                {autofill?.state === "reading" && "Reading your resume. You can keep typing…"}
+                {autofill?.state === "failed" && `${autofill.reason} Please fill in the fields yourself.`}
+                {autofill?.state === "done" && (autofill.found.length
+                  ? `Filled in from your resume: ${list.format(autofill.found)}. Please check before you submit.`
+                  : "We found nothing to fill in. Please complete the fields yourself.")}
+                {autofill?.state === "done" && autofill.isMock && <> <MockLabel /></>}
+              </p>
             </div>
+            {inputs.map(({ label, name, ...input }) => {
+              const { optional, ...props } = { optional: false, ...input };
+              return (
+              <div key={name} className={props.type === "url" || props.type === "tel" ? "sm:col-span-2" : ""}>
+                <label className="mb-2 block font-medium" htmlFor={name}>
+                  {label}{optional && <span className="font-normal text-slate-500"> (optional)</span>}
+                </label>
+                <input {...field(name)} {...props} />
+                {error(name)}
+              </div>
+              );
+            })}
             {errors.form && <p role="alert" tabIndex={-1} className="text-red-800 sm:col-span-2">{errors.form}</p>}
             <p className="text-sm text-slate-600 sm:col-span-2">
               Claude, an AI model, helps to review applications. See{" "}

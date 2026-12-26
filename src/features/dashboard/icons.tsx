@@ -41,6 +41,7 @@ const icons = {
   move: "M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3",
   check: "m4 12 5 5 11-11",
   mail: "M3 5h18v14H3ZM3 6l9 7 9-7",
+  phone: "M5 3h4l2 5-3 2q2 4 6 6l2-3 5 2v4q0 2-2 2C10 21 3 14 3 5q0-2 2-2Z",
 };
 
 export function Icon({ name, size = 18 }: { name: keyof typeof icons; size?: number }) {

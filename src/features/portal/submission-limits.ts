@@ -8,12 +8,16 @@ export const submissionLimits = {
 
 const attempts = new Map<string, { count: number; expires: number }>();
 
+/** Reading a resume is counted apart from sending the form, so one cannot use up the other. */
+export type Attempt = "submit" | "read";
+
 // Count attempts per IP on this server using Vercel's client address.
-export function allowAttempt(headers: Headers) {
+export function allowAttempt(headers: Headers, kind: Attempt) {
   const ip = headers.get("x-vercel-forwarded-for");
   if (!process.env.VERCEL || !ip || !isIP(ip)) return true;
   const now = Date.now();
-  const entry = attempts.get(ip);
+  const key = `${kind}:${ip}`;
+  const entry = attempts.get(key);
   if (entry && entry.expires > now) return ++entry.count <= submissionLimits.attemptsPerIp;
 
   // Fixed windows expire in insertion order.
@@ -26,7 +30,7 @@ export function allowAttempt(headers: Headers) {
     const oldest = attempts.keys().next().value;
     if (oldest) attempts.delete(oldest);
   }
-  attempts.set(ip, { count: 1, expires: now + submissionLimits.attemptWindowMs });
+  attempts.set(key, { count: 1, expires: now + submissionLimits.attemptWindowMs });
   return true;
 }
 

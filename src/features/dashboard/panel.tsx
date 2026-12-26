@@ -14,6 +14,7 @@ import s from "./dashboard.module.css";
 interface Profile {
   job_id: string;
   email: string;
+  phone: string | null;
   location: string;
   submitted_at: Date;
   status: Status;
@@ -129,7 +130,7 @@ export async function ProfilePanel({ applicationId, screening, research }: Slots
        from applications where job_id = (select job_id from applications where id = $1)
        window by_submission as (order by submitted_at desc, id)
      )
-     select a.job_id, c.email, j.location, a.submitted_at, a.status, a.linkedin_url, a.portfolio_url, a.resume_mime,
+     select a.job_id, c.email, a.phone, j.location, a.submitted_at, a.status, a.linkedin_url, a.portfolio_url, a.resume_mime,
             a.screening_state, latest.result, latest.is_mock, p.previous_id, p.next_id, p.position, p.total,
             ${stageFields}
      from applications a join candidates c on c.id = a.candidate_id
@@ -160,6 +161,9 @@ export async function ProfilePanel({ applicationId, screening, research }: Slots
       <a className={s.email} href={`mailto:${encodeURIComponent(profile.email).replace("%40", "@")}`}>
         <Icon name="mail" size={16}/>{profile.email}
       </a>
+      {profile.phone && <a className={s.email} href={`tel:${profile.phone.replace(/[^\d+]/g, "")}`}>
+        <Icon name="phone" size={16}/>{profile.phone}
+      </a>}
       <a className={s.jump} href="#application-review">Review<Icon name="down" size={14}/></a>
     </div>
     <div className={s.dashboard}>

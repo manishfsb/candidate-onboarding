@@ -1,0 +1,36 @@
+import type { Contact } from "./contact";
+
+/**
+ * Carries a chosen resume from the Careers page to the application form, and between applications.
+ * It lives in this tab's memory only: a reload clears it, and nothing is stored in the browser.
+ */
+interface ResumeSession {
+  file?: File;
+  contact?: Contact;
+}
+
+let session: ResumeSession = {};
+
+export const resumeSession = () => session;
+export const keepResume = (next: ResumeSession) => {
+  session = next;
+};
+
+type Reply<T> = { data: T; error?: undefined } | { data?: undefined; error: string };
+
+/** Sends a resume to one of the two helpers. A failure becomes a sentence to show. */
+export async function sendResume<T>(path: "details", file: File, signal: AbortSignal): Promise<Reply<T>> {
+  const unavailable = "We can’t read resumes right now.";
+  try {
+    const body = new FormData();
+    body.set("resume", file);
+    const response = await fetch(`/api/resume/${path}`, {
+      method: "POST", body, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+    });
+    if (response.status === 429) return { error: "You’ve tried this several times. Please wait a few minutes." };
+    const data = await response.json();
+    return response.ok ? { data } : { error: data.errors?.resume ?? unavailable };
+  } catch {
+    return { error: unavailable };
+  }
+}
