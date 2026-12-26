@@ -32,20 +32,20 @@ describe("seeding", () => {
 
   it("marks only the items under a nice-to-have heading as optional", async () => {
     await seed(db);
-    const optionalHeadings = ["Nice to have", "Nice to Have", "Nice-to-Have", "Bonus Points", "Preferred Skills"];
+    const optionalHeadings = ["Nice to have", "Nice to Have", "Nice-to-Have", "Bonus Points", "Preferred Skills", "Preferred / Bonus"];
     const stored = new Map((await db.query<{ id: string; requirements: string[] }>("select id, requirements from jobs")).map((job) => [job.id, job.requirements]));
     let marked = 0;
     for (const job of postings.jobs) {
       const expected = job.sections.flatMap((section) => {
         if (!("field" in section) || section.field !== "requirements") return [];
-        const optional = optionalHeadings.includes(section.heading ?? "");
+        const optional = optionalHeadings.includes(section.heading ?? section.paragraphs?.[0] ?? "");
         return (section.bullets ?? []).map((bullet) => (optional ? OPTIONAL_PREFIX : "") + bullet);
       });
       expect(stored.get(job.id), job.slug).toEqual(expected);
       expect(expected.some((item) => !item.startsWith(OPTIONAL_PREFIX)), job.slug).toBe(true);
       if (expected.some((item) => item.startsWith(OPTIONAL_PREFIX))) marked++;
     }
-    expect(marked).toBe(12);
+    expect(marked).toBe(13);
   });
 
   it("adds a missing role back without changing edited roles, interviewers or applicants", async () => {
