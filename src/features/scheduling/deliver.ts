@@ -3,6 +3,9 @@ import type { Db } from "@/lib/db";
 
 const STUCK_AFTER = "10 minutes";
 
+export const unsure = (name: string) =>
+  `An email to ${name} may not have arrived, because the app stopped while sending it. Suggested: check the outbox and contact them, or send new times.`;
+
 /**
  * Sends an email once and says whether it really went out. `sendEmail` answers "duplicate" both
  * for a finished email and for one that another process is still sending, so this looks it up.

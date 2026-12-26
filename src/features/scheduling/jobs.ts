@@ -2,7 +2,7 @@ import { calendar } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
 import { getDb, type Db } from "@/lib/db";
 import { closeInterview, resetOptions } from "./cancel";
-import { deliver } from "./deliver";
+import { deliver, unsure } from "./deliver";
 import { nudgeEmail } from "./emails";
 import { isPlaced } from "./events";
 import { settle } from "./settle";
@@ -51,10 +51,12 @@ export async function checkInterview(db: Db, id: string): Promise<boolean> {
 async function dropPastOptions(db: Db, id: string) {
   const sendNew = await db.tx(async (t) => {
     const i = await lockInterview(t, id);
-    if (!["awaiting_candidate", "awaiting_interviewer"].includes(i.status) || !i.offered_at) return false;
-    await t.query(
+    if (!["awaiting_candidate", "awaiting_interviewer"].includes(i.status)) return false;
+    // Options that were never sent are replaced by `settle`. A question to the interviewer is always checked.
+    if (i.status === "awaiting_candidate" && !i.offered_at && !i.flagged_at) return false;
+    const passed = await t.query(
       `update interview_slots set status = 'released'
-       where interview_id = $1 and status in ('held', 'awaiting_interviewer') and starts_at <= now()`,
+       where interview_id = $1 and status in ('held', 'awaiting_interviewer') and starts_at <= now() returning id`,
       [id],
     );
     const slots = await slotsOf(t, id);
@@ -71,7 +73,8 @@ async function dropPastOptions(db: Db, id: string) {
     }
     if (slots.some((s) => ["held", "awaiting_interviewer"].includes(s.status))) return false;
     if (!i.flagged_at && !i.attention) return true;
-    await needPerson(t, id, i.attention ?? `Every time offered to ${i.candidate_name} has passed. Suggested: send new times.`);
+    // Told once, when the last time passes. Otherwise a handled notice would come back every few minutes.
+    if (i.flagged_at && passed.length) await needPerson(t, id, `Every time offered to ${i.candidate_name} has passed. Suggested: send new times.`);
     return false;
   });
   if (sendNew) await resetOptions(db, id);
@@ -93,15 +96,19 @@ async function remind(db: Db, id: string) {
   if (i.status !== "awaiting_candidate" || i.attention || i.requests.some((r) => !r.done)) return;
 
   if (!i.nudge_sent_at) {
-    if (!olderThan(i.offered_at, nudgeAfterHours)) return;
+    if (i.flagged_at || !olderThan(i.offered_at, nudgeAfterHours)) return;
     const held = (await slotsOf(db, id)).filter((s) => s.status === "held" && s.starts_at > new Date());
     if (!held.length) return;
     const result = await deliver(db, {
       ...nudgeEmail(i, held.map((s) => s.starts_at)),
       to: i.candidate_email, dedupeKey: `nudge:${id}:${i.offered_at!.toISOString()}`, applicationId: i.application_id,
     });
-    // One that got stuck counts as sent. The recruiter is told anyway if there is no answer.
-    if (result !== "sending") await db.query("update interviews set nudge_sent_at = now() where id = $1 and nudge_sent_at is null", [id]);
+    if (result === "stuck") {
+      // Not recorded as sent. The recruiter takes over, as with an ignored reminder.
+      await db.query("update interviews set flagged_at = now() where id = $1 and flagged_at is null", [id]);
+      await needPerson(db, id, unsure(i.candidate_name));
+    }
+    if (result === "sent") await db.query("update interviews set nudge_sent_at = now() where id = $1 and nudge_sent_at is null", [id]);
   } else if (!i.flagged_at && olderThan(i.nudge_sent_at, flagAfterNudgeHours)) {
     await db.tx(async (t) => {
       const now = await lockInterview(t, id);

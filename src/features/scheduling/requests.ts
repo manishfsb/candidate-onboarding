@@ -2,7 +2,7 @@ import type { TimeRange } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
 import type { Db } from "@/lib/db";
 import { allowed, formatTime, HOURS, overlaps, type Limits } from "./availability";
-import { deliver } from "./deliver";
+import { deliver, unsure } from "./deliver";
 import { fitsEmail } from "./emails";
 import { findTimes, holdTimes } from "./holds";
 import { readMessage, type Kind, type Reading } from "./reading";
@@ -15,7 +15,7 @@ import {
 const MAX_DECLINES = 3;
 const MAX_PROPOSED = 3;
 
-const FOR_A_PERSON: Record<Exclude<Kind, "times">, string> = {
+const FOR_A_PERSON: Record<Exclude<Kind, "times" | "busy">, string> = {
   withdraw: "wants to withdraw. Suggested: confirm with them, then reject the application with a note",
   question: "asked a question. Suggested: answer by email. Their held times stay reserved",
   accommodation: "needs an adjustment for the interview. Suggested: ask what they need before confirming a time",
@@ -63,10 +63,10 @@ async function answer(db: Db, i: Interview, request: TimeRequest): Promise<void>
     }
   }
   if (reading) {
-    const kind = reading.problem || reading.kind === "unclear" ? "unclear" : reading.kind;
     // "Busy" from an interviewer is a clear no without limits, so the next best time is tried.
-    // A limit that Claude was unsure about is not: suggesting a bad time again would ignore it.
-    const plainNo = request.from === "interviewer" && reading.kind === "unclear" && !reading.problem && reading.confidence === "high";
+    // Anything less clear is not: it may be a limit, and the next time could break it.
+    const plainNo = request.from === "interviewer" && reading.kind === "busy" && !reading.problem;
+    const kind = reading.problem || reading.kind === "busy" ? "unclear" : reading.kind;
     if (kind !== "times" && !plainNo)
       return toPerson(request.from === "interviewer" && kind === "unclear" ? UNSURE_LIMIT : FOR_A_PERSON[kind], found);
   }
@@ -109,7 +109,7 @@ async function offerFittingTime(db: Db, i: Interview, request: TimeRequest, limi
   // Another process is on it. The answer also appears on the candidate's page.
   if (result === "sending") throw new Error("An email is still being sent");
   await finish(db, i.id, request.id, {
-    attention: null,
+    attention: result === "stuck" ? unsure(i.candidate_name) : null,
     timezone,
     changes: { ...request, outcome: `We already hold a time that fits: ${fitting.map((s) => formatTime(s.starts_at, timezone)).join("; ")}. Choose it on this page.` },
   });
@@ -157,7 +157,7 @@ async function finish(
   await db.tx(async (t) => {
     const now = await lockInterview(t, interviewId);
     if (now.requests.find((r) => r.id === requestId)?.done) return;
-    await record(t, now, requestId, { ...result.changes, done: true, needs_person: Boolean(result.open) });
+    await record(t, now, requestId, { ...result.changes, done: true, needs_person: (result.open && result.attention) || null });
     if (result.attention !== undefined) await needPerson(t, interviewId, result.attention);
     if (now.status === "awaiting_interviewer") {
       await releaseSlots(t, interviewId, ["awaiting_interviewer"]);

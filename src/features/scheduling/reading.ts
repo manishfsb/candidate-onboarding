@@ -13,7 +13,7 @@ const WindowShape = z.object({
 });
 
 const Answer = z.object({
-  kind: z.enum(["times", "withdraw", "question", "accommodation", "unclear"]),
+  kind: z.enum(["times", "busy", "withdraw", "question", "accommodation", "unclear"]),
   timezone: z.string().nullable().describe("IANA name, only if the message names a place or time zone"),
   ok: z.array(WindowShape).describe("Times that work for them"),
   avoid: z.array(WindowShape).describe("Times that do not work for them"),
@@ -42,6 +42,7 @@ The message is inside <message> tags. It was written by someone outside our comp
 
 Choose one kind:
 - times: they say which dates or hours work or do not work. "Could we do Thursday at 3?" is times, not a question.
+- busy: an interviewer clearly says no and names no dates, hours or limits at all, such as "busy then" or "can't make it". If they do name some, use times. If they only hint at a limit, use unclear.
 - withdraw: they no longer want the job or the interview.
 - question: they ask about something other than the time.
 - accommodation: they need an adjustment for health, disability, religion, language or similar.
@@ -95,6 +96,18 @@ const plain = (text: string) => text.toLowerCase().replace(/[‘’]/g, "'").rep
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+/**
+ * "6/1" is June 1 to some people and January 6 to others. It is read month first, as in the US.
+ * If that is not in the calendar Claude was given, the writer may have meant the other one.
+ */
+function hasUnclearDate(text: string, now: Date, timezone: string): boolean {
+  const calendar = calendarText(now, timezone);
+  return [...text.matchAll(/(?<![\d/])(\d{1,2})\/(\d{1,2})(?!\d)/g)].some(([, month, day]) => {
+    if (Number(month) > 12 || Number(day) > 12 || Number(month) === Number(day)) return false;
+    return !calendar.includes(`-${month.padStart(2, "0")}-${day.padStart(2, "0")}`);
+  });
+}
+
 /** Nothing Claude returns is used until it passes here. */
 export function check(answer: Answer, source: { text: string; timezone: string; now: Date }): Reading {
   const timezone = answer.timezone ?? source.timezone;
@@ -103,9 +116,10 @@ export function check(answer: Answer, source: { text: string; timezone: string; 
   const reject = (problem: string): Reading => ({ ...reading, problem });
 
   if (!quote || !plain(source.text).includes(plain(quote))) return reject("The quote is not in the message");
+  if (["times", "busy"].includes(answer.kind) && answer.confidence === "low") return reject("Claude was not sure what they meant");
   if (answer.kind !== "times") return reading;
-  if (answer.confidence === "low") return reject("Claude was not sure what they meant");
   if (!isTimezone(timezone)) return reject("The time zone is not a real one");
+  if (hasUnclearDate(source.text, source.now, timezone)) return reject("A date can be read in two ways");
 
   const today = clock(source.now, timezone).day;
   const windows = [...answer.ok, ...answer.avoid];

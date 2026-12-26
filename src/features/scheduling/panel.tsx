@@ -7,7 +7,7 @@ import type { Status } from "@/lib/status";
 import { cancelInterview, checkNow, markHandled, sendNewTimes, startNow } from "./actions";
 import type { Limits, Window } from "./availability";
 import { isPlaced } from "./events";
-import { interviewsOf, slotsOf, type Interview, type TimeRequest } from "./store";
+import { interviewsOf, openNotices, slotsOf, type Interview, type TimeRequest } from "./store";
 import s from "./scheduling.module.css";
 
 const RSVP = {
@@ -49,7 +49,7 @@ export async function SchedulingPanel({ applicationId }: { applicationId: string
 
 function headline(i: Interview) {
   switch (i.status) {
-    case "awaiting_candidate": return i.offered_at ? `Waiting for ${i.candidate_name} to choose a time` : "Finding times";
+    case "awaiting_candidate": return i.offered_at ? `Waiting for ${i.candidate_name} to choose a time` : i.flagged_at ? "The invitation may not have arrived" : "Finding times";
     case "awaiting_interviewer": return `Waiting for ${i.interviewer_name} to approve a new time`;
     case "confirmed": return "Booked";
     case "completed": return "Interview finished";
@@ -59,15 +59,16 @@ function headline(i: Interview) {
 
 function InterviewCard({ i, slots }: { i: Interview; slots: Awaited<ReturnType<typeof slotsOf>> }) {
   const active = !["completed", "cancelled"].includes(i.status);
+  const notices = openNotices(i);
   const shown = slots.filter((slot) => slot.status !== "released");
   return (
     <article>
       <h3>Round {i.round} with {i.interviewer_name}: {headline(i)}</h3>
-      {i.attention && (
-        <div role="alert" className={s.attention}>
-          <strong>Needs you.</strong> {i.attention}
+      {active && notices.map((notice) => (
+        <div key={notice} role="alert" className={s.attention}>
+          <strong>Needs you.</strong> {notice}
         </div>
-      )}
+      ))}
       {shown.length > 0 && (
         <ul className={s.slots}>
           {shown.map((slot) => (
@@ -93,10 +94,10 @@ function InterviewCard({ i, slots }: { i: Interview; slots: Awaited<ReturnType<t
         <>
           <div className={s.actions}>
             <form action={checkNow.bind(null, i.id)}><RunButton label="Check now" busy="Checking..." /></form>
-            {i.status !== "confirmed" && (i.offered_at || i.attention) && (
+            {i.status !== "confirmed" && (i.offered_at || i.flagged_at || notices.length > 0) && (
               <form action={sendNewTimes.bind(null, i.id)}><RunButton label="Send new times" busy="Finding times..." /></form>
             )}
-            {i.attention && <form action={markHandled.bind(null, i.id)}><RunButton label="Mark as handled" busy="Saving..." /></form>}
+            {notices.length > 0 && <form action={markHandled.bind(null, i.id)}><RunButton label="Mark as handled" busy="Saving..." /></form>}
           </div>
           <details className={s.cancel}>
             <summary>Cancel this interview</summary>
@@ -131,7 +132,10 @@ function Message({ r, i }: { r: TimeRequest; i: Interview }) {
       {reading && (
         <p>
           Claude read this as: {reading.problem ? `not usable. ${reading.problem}` : reading.limits ? describe(reading.limits) : KINDS[reading.kind]}.{" "}
-          {!reading.problem && <span className={s.sub}>Based on: “{reading.quote}”{reading.confidence && `, ${reading.confidence} confidence`}</span>} {r.is_mock && <MockLabel />}
+          <span className={s.sub}>
+            {!reading.problem && <>Based on: “{reading.quote}”. </>}
+            {reading.confidence && (reading.confidence === "high" ? "High confidence." : "Low confidence.")}
+          </span> {r.is_mock && <MockLabel />}
         </p>
       )}
       <p className={s.sub}>{r.done ? r.outcome : "Being answered"}</p>
@@ -140,7 +144,7 @@ function Message({ r, i }: { r: TimeRequest; i: Interview }) {
 }
 
 const KINDS = {
-  times: "times", withdraw: "a withdrawal", question: "a question",
+  times: "times", busy: "a plain no", withdraw: "a withdrawal", question: "a question",
   accommodation: "a request for an adjustment", unclear: "unclear",
 };
 

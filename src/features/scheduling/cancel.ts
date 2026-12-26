@@ -1,7 +1,7 @@
 import { getDb, type Db } from "@/lib/db";
 import { transition } from "@/lib/status";
 import { settle } from "./settle";
-import { ACTIVE, lockInterview, needPerson, recordAction, releaseSlots } from "./store";
+import { ACTIVE, lockInterview, needPerson, openNotices, recordAction, releaseSlots } from "./store";
 
 /**
  * Frees everything held for someone who left the interview stage. Does nothing for a person who is
@@ -51,11 +51,12 @@ export async function resetOptions(db: Db, interviewId: string, byRecruiter = fa
     if (!["awaiting_candidate", "awaiting_interviewer"].includes(i.status)) return false;
     await releaseSlots(t, i.id, ["held", "awaiting_interviewer"]);
     await t.query(
-      `update interviews set status = 'awaiting_candidate', offered_at = null, nudge_sent_at = null, flagged_at = null,
-         attention = null, attention_at = null where id = $1`,
+      `update interviews set status = 'awaiting_candidate', offered_at = null, nudge_sent_at = null, flagged_at = null where id = $1`,
       [i.id],
     );
-    if (byRecruiter) await recordAction(t, i, i.attention ?? "", "Sent new times.");
+    // Whether an email then goes out is shown by the status, not claimed here.
+    if (byRecruiter) await recordAction(t, i, openNotices(i).join("\n"), "Asked the app to offer new times.");
+    await needPerson(t, i.id, null);
     return true;
   });
 }
@@ -64,8 +65,8 @@ export async function resetOptions(db: Db, interviewId: string, byRecruiter = fa
 export async function resolveNotice(db: Db, interviewId: string): Promise<void> {
   await db.tx(async (t) => {
     const i = await lockInterview(t, interviewId);
-    if (!i.attention) return;
-    await recordAction(t, i, i.attention, "Marked as handled.");
+    if (!openNotices(i).length) return;
+    await recordAction(t, i, openNotices(i).join("\n"), "Marked as handled.");
     await needPerson(t, i.id, null);
   });
 }

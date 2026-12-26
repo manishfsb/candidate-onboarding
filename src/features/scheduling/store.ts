@@ -21,8 +21,8 @@ export interface TimeRequest {
   is_mock: boolean;
   /** Shown to the candidate and the recruiter. */
   outcome: string | null;
-  /** A recruiter still has to answer this. Booking a time does not settle it. */
-  needs_person?: boolean;
+  /** The notice for a recruiter who still has to answer this. Only a recruiter's action removes it. */
+  needs_person?: string | null;
   /** Sent before a time was booked, so a wish for another time no longer matters. */
   before_booking?: boolean;
   /** A recruiter was told that the interviewer has not answered this. */
@@ -127,19 +127,35 @@ export async function flagQuestion(db: Db, interviewId: string, requestId: strin
 /** Keeps recruiter actions and reasons next to the messages they belong to. */
 export async function recordAction(t: Db, i: Interview, text: string, outcome: string) {
   // Whatever was waiting for a recruiter has now been dealt with.
-  const settled = i.requests.map((r) => ({ ...r, needs_person: false }));
+  const settled = i.requests.map((r) => ({ ...r, needs_person: null }));
   await saveRequests(t, i.id, [...settled, {
     id: randomUUID(), from: "recruiter", text, at: new Date().toISOString(),
     done: true, reading: null, model: null, is_mock: false, outcome, proposed: [],
   }]);
 }
 
+/** Starts the notice for a failed step that is retried. It goes away by itself. */
+export const RETRYING = "The app could not finish a step and will try again";
+
+/**
+ * Sets the notice for a recruiter, or clears it with null. Clearing one notice brings back the
+ * notice of a message that nobody has answered yet, so those are never lost.
+ */
 export async function needPerson(db: Db, interviewId: string, attention: string | null) {
   await db.query(
-    "update interviews set attention = $2, attention_at = case when $2::text is null then null else now() end where id = $1 and attention is distinct from $2",
+    `with next as (
+       select i.id, coalesce($2::text, (select r->>'needs_person' from jsonb_array_elements(i.requests) r
+                                        where r->>'needs_person' is not null limit 1)) as notice
+       from interviews i where i.id = $1)
+     update interviews i set attention = next.notice, attention_at = case when next.notice is null then null else now() end
+     from next where next.id = i.id and i.attention is distinct from next.notice`,
     [interviewId, attention],
   );
 }
+
+/** Everything a recruiter has to look at: the current notice and every unanswered message. */
+export const openNotices = (i: Interview) =>
+  [...new Set([i.attention, ...i.requests.map((r) => r.needs_person)])].filter((notice): notice is string => Boolean(notice));
 
 export async function releaseSlots(t: Db, interviewId: string, statuses: Slot["status"][], except?: string) {
   await t.query(

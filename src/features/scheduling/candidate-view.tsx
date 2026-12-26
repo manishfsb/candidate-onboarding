@@ -6,7 +6,7 @@ import { When } from "./local-times";
 import { MAX_MESSAGE } from "./reading";
 import { isPlaced } from "./events";
 import { PERSON_WILL_ANSWER } from "./requests";
-import type { Interview, Slot } from "./store";
+import { RETRYING, type Interview, type Slot } from "./store";
 import s from "./scheduling.module.css";
 
 /** Only what the candidate may see. Never pass the interview itself to a client component. */
@@ -29,7 +29,7 @@ export function CandidateView({ interview: i, slots }: { interview: Interview; s
   if (i.status === "confirmed" && booked)
     return (
       <div className={s.page}>
-        {(!isPlaced(i.calendar_event_id) || working) && !i.attention && <AutoRefresh />}
+        {(!isPlaced(i.calendar_event_id) || working) && !i.attention?.startsWith(RETRYING) && <AutoRefresh />}
         <h1>Your interview is booked</h1>
         <p className={s.intro}>{intro}</p>
         <div className={s.booked}>
@@ -44,8 +44,8 @@ export function CandidateView({ interview: i, slots }: { interview: Interview; s
           </p>
         </div>
         <div className={s.divided}>
-          {last?.outcome === PERSON_WILL_ANSWER && last.needs_person ? (
-            <p role="status">{last.outcome}</p>
+          {last?.needs_person ? (
+            <p role="status">{PERSON_WILL_ANSWER}</p>
           ) : working ? (
             <p role="status">We are reading your message.</p>
           ) : (
