@@ -22,6 +22,6 @@ There are two separate areas:
 Useful to know:
 
 - Add keys to `.env.local` to turn on real services. Restart the app after changing it.
-- With `DATABASE_URL` set, run `npm run db:setup` once to create the tables and demo candidates.
-- `npm run db:reset-local` deletes the local demo database. Stop the app first.
+- With `DATABASE_URL` set, run `npm run db:setup` to create the tables, the resume storage and 33 open roles. Repeat runs add only missing roles and keep your edits.
+- `npm run db:reset-local` deletes the local database. Stop the app first.
 - `npm run check` runs the type check, lint, tests and build.

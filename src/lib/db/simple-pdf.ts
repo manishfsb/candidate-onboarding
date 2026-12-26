@@ -1,4 +1,4 @@
-/** Makes a one-page PDF from plain lines. Used only for the fictional demo resumes. */
+/** Makes a one-page PDF from plain lines. Used by tests and scripts. */
 export function simplePdf(lines: string[]): Buffer {
   const text = lines
     .map((line) => `(${line.replace(/[^\x20-\x7e]/g, "-").replace(/[\\()]/g, "\\$&")}) Tj T*`)

@@ -6,12 +6,7 @@ import { seed } from "@/lib/db/seed";
 import { startScreening } from "@/lib/start-screening";
 import { STATUSES, transition, type Status } from "@/lib/status";
 import { handleOnce, verifyFireflies, verifySlack } from "@/lib/webhooks";
-
-// Seeding must not replace the demo resumes in the app's local files.
-vi.mock("@/lib/adapters/storage", async (original) => ({
-  ...(await original<typeof import("@/lib/adapters/storage")>()),
-  saveFile: vi.fn(),
-}));
+import { seedDemo } from "./helpers/demo";
 
 const app = (n: number) => `00000000-0000-4000-8000-${String(200 + n).padStart(12, "0")}`;
 const human = { type: "human", name: "Rachel Stone" } as const;
@@ -27,7 +22,7 @@ beforeAll(async () => {
   for (const key of KEYS) vi.stubEnv(key, "");
   db = await openLocal();
   await migrate(db);
-  await seed(db);
+  await seedDemo(db);
   (globalThis as unknown as { __db: Promise<Db> }).__db = Promise.resolve(db);
 });
 
@@ -220,6 +215,27 @@ describe("messages", () => {
   it("does not let an address or subject add extra headers", () => {
     expect(() => buildEmail("a@example.com\r\nBcc: b@example.com", "Hi", "x")).toThrow(/Invalid/);
     expect(buildEmail("a@example.com", "Hi\r\nBcc: b@example.com", "x")).not.toMatch(/^Bcc/m);
+    expect(() => buildEmail(email.to, email.subject, email.text, "<p>Hello</p>", {
+      "image\r\nBcc: b@example.com": Buffer.alloc(1),
+    })).toThrow(/Invalid inline image ID/);
+  });
+
+  it("keeps text-only mail compatible and places optional HTML after the fallback", () => {
+    const plain = buildEmail(email.to, email.subject, email.text);
+    expect(plain).toContain("Content-Type: text/plain");
+    expect(plain).not.toContain("multipart/");
+    const html = "<strong>Hello</strong>";
+    const raw = buildEmail(email.to, email.subject, email.text, html);
+    const boundary = raw.match(/multipart\/alternative; boundary="([^"]+)"/)?.[1];
+    expect(boundary).toBeTruthy();
+    const parts = raw.split(`--${boundary}`);
+    expect(parts).toHaveLength(4);
+    expect(parts[1]).toContain("Content-Type: text/plain");
+    expect(parts[2]).toContain("Content-Type: text/html");
+    expect(parts[3].trim()).toBe("--");
+    const decode = (part: string) => Buffer.from(part.split("\r\n\r\n")[1], "base64").toString();
+    expect(decode(parts[1])).toBe(email.text);
+    expect(decode(parts[2])).toBe(html);
   });
 });
 
