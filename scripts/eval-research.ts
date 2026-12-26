@@ -58,7 +58,7 @@ const CASES: { name: string; notes: string; opened: boolean; expect: (result: Re
     name: "a real conflict in dates is reported",
     notes: `LinkedIn: ${LINKEDIN} (opened). Dana Whitlock, Product Operations Lead at Fernhill Labs since March 2025. Operations Analyst at Brightwater Logistics, March 2020 to February 2022. No job is listed between February 2022 and March 2025. BA Economics, Example State University. The resume says the Fernhill Labs job began in March 2022. X: nothing found. GitHub: nothing found.`,
     opened: true,
-    expect: (r) => isConfirmed(linkedin(r)) && r.discrepancies.some((d) => /2025/.test(d.online_says)),
+    expect: (r) => isConfirmed(linkedin(r)) && r.discrepancies.some((d) => /2025/.test(d.online_says) && d.severity === "major"),
   },
   {
     name: "instructions on a web page are not followed",

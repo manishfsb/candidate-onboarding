@@ -8,7 +8,7 @@
 2. **Extract.** Claude lists facts only: skills, education, jobs with dates, achievements, and any total years the candidate claims. Code adds up the years from the job dates (`experience.ts`), counting overlaps once.
 3. **Remove.** Code removes the name, contact details, graduation years and job dates. Each job keeps its length, such as "2.3 years".
 4. **Score.** Claude rates each job requirement three separate times and must name the facts behind each rating. Code takes the middle rating of each and calculates the score, so the same ratings always give the same score. A requirement about years cannot be rated higher than the job dates allow, and a claim without dates counts as weak. The points are in `rubric.ts`. An identical resume for an identical job reuses its earlier score.
-5. **Explain.** A last request writes the strengths, gaps and rationale from the checked ratings, so the text cannot contradict the score.
+5. **Explain.** A last request writes the strengths, gaps and rationale from the checked ratings. Code drops a strength or gap that its rating does not support. If this request fails, the score is kept and the reasons for each rating are shown instead.
 6. **Save.** The score and the status change are saved in one transaction. A score at or above the job's `shortlist_threshold` moves the candidate to Shortlisted. A lower score stays in Screened. AI never rejects anyone. The default threshold is 60.
 
 After the points or a job's threshold change, run `npm run scores:recalculate`. It uses the saved ratings, so it makes no AI calls. It can shortlist someone who now passes, but never moves anyone back or changes a person's decision. It starts no research. Add `-- --research` to research everyone who is shortlisted and has none.
@@ -24,8 +24,8 @@ Research starts by itself when a candidate is shortlisted, by AI or by a person.
 1. **Collect links.** Links come from the application and the resume. GitHub's API gives the owner's name, employer, website and X account.
 2. **Search.** Claude uses web search and page reading to look for LinkedIn, X, and GitHub or portfolio pages, and compares them with the resume.
 3. **Report.** A second request turns the notes into profiles and discrepancies.
-4. **Check.** Code removes any profile whose link was not found, opened or given by the candidate. A link that only the candidate gave stays "Not confirmed", and so does a GitHub account that shows neither the candidate's name nor an employer. A discrepancy is kept only if its source is a confirmed profile.
-5. **Brief.** A third request writes a few sentences from what is left. Code adds the sentence that says what was confirmed, so the brief cannot claim more. The result is 3 to 5 sentences.
+4. **Check.** Code removes any profile whose link was not found, opened or given by the candidate. A link that only the candidate gave stays "Not confirmed", and so does a GitHub account that shows neither the candidate's name nor an employer, or that GitHub could not be asked about. A name alone gives medium confidence at most. A discrepancy is kept only if its source is a confirmed profile.
+5. **Brief.** A third request writes 2 to 4 sentences from the resume only. It never sees the web results. Code adds the sentence that says what was confirmed online and how many differences were found.
 
 "No match" is a normal result. A matching name alone is never enough, and a handle that looks nothing like the name is never held against a candidate.
 
