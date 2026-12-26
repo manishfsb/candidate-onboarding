@@ -34,7 +34,7 @@ select.field:hover { background-color: #eceaf2; }
 select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .people { display: flex; gap: 28px; padding: 6px 4px 8px; }
 .people li { display: grid; justify-items: center; align-content: start; max-width: 110px; text-align: center; overflow-wrap: anywhere; }
-.people svg { width: 48px; height: 48px; margin-bottom: 7px; border-radius: 50%; }
+.people svg { width: 24px; height: 24px; margin-bottom: 5px; border-radius: 50%; }
 .people strong { font-weight: 600; line-height: 1.35; }
 .people span { color: #64627a; font-size: 12px; }
 .weekBar small { display: block; color: #64627a; font-size: 12px; font-weight: 400; }
@@ -54,7 +54,8 @@ select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .hours span { position: absolute; right: 8px; transform: translateY(-50%); white-space: nowrap; }
 .hours span:first-child { transform: none; }
 .day { position: relative; border-left: 1px solid #e9e7f1; background: #f1f0f4 linear-gradient(#dfdde7 1px, transparent 1px); }
-.day { container-type: inline-size; cursor: not-allowed; }
+/* The system's "not allowed" cursor is red on some computers, so this one is drawn in grey. */
+.day { container-type: inline-size; cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22' fill='none'%3E%3Cg stroke='white' stroke-width='5'%3E%3Ccircle cx='11' cy='11' r='7.5'/%3E%3Cpath d='m5.7 5.7 10.6 10.6'/%3E%3C/g%3E%3Cg stroke='%23807e90' stroke-width='2.5'%3E%3Ccircle cx='11' cy='11' r='7.5'/%3E%3Cpath d='m5.7 5.7 10.6 10.6'/%3E%3C/g%3E%3C/svg%3E") 11 11, not-allowed; }
 .day button { position: absolute; cursor: pointer; border-radius: 6px; font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums; }
 .day b { font-weight: inherit; white-space: nowrap; }
 .day small { font-size: inherit; }
