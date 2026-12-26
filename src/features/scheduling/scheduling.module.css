@@ -54,36 +54,29 @@ select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .hours span { position: absolute; right: 8px; transform: translateY(-50%); white-space: nowrap; }
 .hours span:first-child { transform: none; }
 .day { position: relative; border-left: 1px solid #e9e7f1; background: #f1f0f4 linear-gradient(#dfdde7 1px, transparent 1px); }
-.day { container-type: inline-size; }
-.day button { position: absolute; border-radius: 6px; font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.day { container-type: inline-size; cursor: not-allowed; }
+.day button { position: absolute; cursor: pointer; border-radius: 6px; font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums; }
 .day b { font-weight: inherit; white-space: nowrap; }
 .day small { font-size: inherit; }
 .block { inset-inline: 2px; display: flex; align-items: flex-start; padding: 5px 7px; text-align: left; background: white; }
-.block.beside { padding-right: 46px; }
 .soon { border: 1px solid #9fd3ba; color: #17654a; }
 .block.later { border: 1px solid #e2c27a; color: #7a4f00; }
 .block:hover { box-shadow: 0 0 0 2px #a79ff0; }
 .block[aria-pressed="true"] { border-color: #4b3bd1; background: #f4f2ff; color: #2f2399; box-shadow: 0 0 0 1px #4b3bd1; }
-.day .suggested { right: 4px; width: 40px; border: 1px solid white; padding: 4px 2px; text-align: center; background: #dcd7fb; color: #2f2399; font-weight: 600; }
+.day .suggested { inset-inline: 2px; display: flex; align-items: flex-start; padding: 5px 7px; text-align: left; background: #dcd7fb; color: #2f2399; font-weight: 600; }
 .day .suggested:hover { background: #c5bdf7; }
 .day button:focus-visible { z-index: 1; outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .chosen { position: absolute; inset-inline: 2px; border-radius: 6px; padding: 5px 7px; background: #4b3bd1; color: white; font-size: 12px; font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; pointer-events: none; }
-/* Six or seven days, or a phone: the suggested time becomes a slim mark without text. */
-@container (max-width: 112px) {
-  .block { padding-inline: 5px; }
-  .block.beside { padding-right: 13px; }
-  .day .suggested { right: 3px; width: 9px; }
-  .suggested span { display: none; }
-}
+.taken { position: absolute; inset-inline: 2px; padding: 6px 7px; color: #6a687e; font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums; }
 @container (max-width: 80px) {
-  .block small, .chosen small { display: none; }
+  .block, .chosen, .taken, .day .suggested { padding-inline: 5px; }
+  .day small { display: none; }
 }
 .jump { position: absolute; inset-inline: 0; border-top: 2px dashed #b9b4d6; }
-.key { display: flex; flex-wrap: wrap; gap: 6px 18px; border-top: 1px solid #e9e7f1; padding: 12px 18px; color: #55536b; font-size: 13px; }
+.key { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px; border-top: 1px solid #e9e7f1; padding: 12px 18px; color: #55536b; font-size: 13px; }
 .key li::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 7px; border: 1px solid #cfccdd; border-radius: 3px; vertical-align: -1px; background: white; }
 .key .keySuggested::before { background: #dcd7fb; }
 .key .keyFree::before { border-color: #1c7a58; }
-.key .keyBusy::before { background: #e9e7ee; }
 .key .keyLater::before { border-color: #b07a10; }
 .calendar > .later { border-top: 1px solid #e9e7f1; padding: 16px 18px; }
 .calendar > .later label { display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; }

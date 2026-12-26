@@ -1439,6 +1439,22 @@ describe("free times beyond the suggested ones", () => {
     expect(renderToStaticMarkup(createElement(InterviewerView, { interview: await current(3), slots: await slotsOf(db, i.id) }))).toMatch(/answer the calendar invite/);
   });
 
+  it("prints a suggested time once, and strikes through what is taken", async () => {
+    const i = await offered();
+    const [slot] = await active(i);
+    const at = (h: number) => atClock(clock(slot.starts_at, NY).day, h * 60, NY)!;
+    await db.query("update interview_slots set starts_at = $2, ends_at = $3 where id = $1", [slot.id, at(9), new Date(at(9).getTime() + 45 * 60_000)]);
+    google.events.clear();
+    google.meetings = [{ start: at(10), end: at(12) }];
+    const html = renderToStaticMarkup(createElement(CandidateView, { interview: i, slots: await slotsOf(db, i.id), open: await blocks(i) }));
+    const text = html.replace(/<[^>]+>/g, "");
+    expect(text).toContain("9:00 - 9:45 AM");
+    expect(text).not.toContain("9:00 - 10:00 AM"); // The free block around it.
+    const struck = [...html.matchAll(/<s [^>]*>(.*?)<\/s>/g)].map((m) => m[1].replace(/<[^>]+>/g, ""));
+    expect(struck).toContain("10:00 AM - 12:00 PM");
+    expect(struck).not.toContain("9:00 - 9:45 AM");
+  });
+
   it("limits how many invites one link can cause", async () => {
     const { i } = await later();
     const times = (await list(i)).later;
@@ -1463,6 +1479,8 @@ describe("free times beyond the suggested ones", () => {
     const page = html(free, await slotsOf(db, i.id));
     expect(page).toContain("Suggested time, ");
     expect(page).toMatch(/, free 9:00 AM to 5:00 PM E[SD]T/);
+    expect(page).toMatch(/Suggested times<[\s\S]*Other available times</);
+    expect(page).not.toContain("Not available");
     expect(page).toMatch(/find a time that works for you\?/);
     expect(page).not.toContain("has to confirm</li>");
     // With nothing left in the first two weeks, the later ones are shown at once.

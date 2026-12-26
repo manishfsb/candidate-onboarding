@@ -10,6 +10,8 @@ import { OTHER_US_ZONES, ROLE_ZONES, zoneLabel, zonePlace, zoneShort } from "./z
 
 /** Height of one minute in the calendar, in pixels. The shortest block, 45 minutes, stays easy to tap. */
 const PX = 1;
+/** Room for a block's label, in pixels. It can take two lines. */
+const LABEL = 42;
 /** Hours. A longer stretch without any free time is not drawn. */
 const MAX_GAP = 4;
 
@@ -125,14 +127,29 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
   /** The parts of a period that fall on this day, with their place in the column. */
   const on = (day: string, range: Range) =>
     place(range).flatMap((piece, n) => (piece.day === day ? [{ n, style: { top: y(piece.from), height: (piece.to - piece.from) * PX } }] : []));
-  /** A suggested time near the top of a block is drawn next to its label. */
-  const besideMark = (block: Block) =>
-    suggested.some((time) => holder(time.start, first) === block && Date.parse(time.start) - Date.parse(block.start) < 45 * 60_000);
+  /** Stretches of the drawn hours, as minutes after midnight. */
+  const runs = hours.filter((hour) => !hours.includes(hour - 1)).map((hour) => {
+    let last = hour;
+    while (hours.includes(last + 1)) last += 1;
+    return { from: hour * 60, to: (last + 1) * 60 };
+  });
+  /** What is left of a day when the free blocks are taken out. */
+  const unavailable = (day: string) =>
+    visible.flatMap(place).filter((piece) => piece.day === day).reduce((left, cut) =>
+      left.flatMap((gap) => (cut.from < gap.to && cut.to > gap.from
+        ? [{ from: gap.from, to: cut.from }, { from: cut.to, to: gap.to }].filter((part) => part.from < part.to) : [gap])), runs);
+  /** A suggested time is drawn over the top of this block, so the block's own label would repeat it. */
+  const covered = (day: string, top: number) =>
+    suggested.some((time) => on(day, interview(time.start)).some(({ style }) => style.top < top + LABEL && style.top + style.height > top));
+
   /** "12:30 - 3:00 PM", with AM or PM on both only when they differ. Narrow columns leave it out. */
-  const shortLabel = (range: Range) => {
-    const [from, to] = [range.start, range.end].map((iso) => formatHour(iso, zone).split(" "));
-    return <><b>{from[0]}{from[1] !== to[1] && <small> {from[1]}</small>} -</b> <b>{to[0]}<small> {to[1]}</small></b></>;
+  const label = (from: number, to: number) => {
+    const [a, b] = [from, to].map((at) => ({
+      time: `${Math.floor(at / 60) % 12 || 12}:${String(at % 60).padStart(2, "0")}`, half: at % 1440 < 720 ? "AM" : "PM",
+    }));
+    return <><b>{a.time}{a.half !== b.half && <small> {a.half}</small>} -</b> <b>{b.time}<small> {b.half}</small></b></>;
   };
+  const shortLabel = (range: Range) => label(clock(new Date(range.start), zone).minutes, clock(new Date(range.end), zone).minutes);
 
   return (
     <div className={s.scheduler}>
@@ -197,19 +214,23 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
           {days.map((day) => (
             <div key={day} className={s.day} style={{ height, backgroundSize: `100% ${60 * PX}px` }}>
               {jumps.map((hour) => <i key={hour} className={s.jump} style={{ top: y(hour * 60) }} />)}
+              {/* Only the free blocks are announced, so a screen reader is not read a list of what is taken. */}
+              {unavailable(day).filter((gap) => gap.to - gap.from >= 30).map((gap) => (
+                <s key={gap.from} className={s.taken} style={{ top: y(gap.from) }} aria-hidden="true" suppressHydrationWarning>{label(gap.from, gap.to)}</s>
+              ))}
               {visible.flatMap((block) => on(day, block).map(({ n, style }) => (
-                <button key={`${block.start}-${n}`} type="button" className={`${s.block} ${s[block.kind]} ${besideMark(block) ? s.beside : ""}`} style={style}
+                <button key={`${block.start}-${n}`} type="button" className={`${s.block} ${s[block.kind]}`} style={style}
                   aria-pressed={open === block.start} onClick={() => choose(block)} suppressHydrationWarning
                   // The part after midnight belongs to the same block, so it is announced once.
                   {...(n > 0 ? { "aria-hidden": true, tabIndex: -1 } : { "aria-label": `${formatDay(block.start, zone)}, free ${text(block, true)}` })}>
-                  {style.height >= 30 && <span aria-hidden="true" suppressHydrationWarning>{shortLabel(block)}</span>}
+                  {style.height >= 30 && !covered(day, style.top) && <span aria-hidden="true" suppressHydrationWarning>{shortLabel(block)}</span>}
                 </button>
               )))}
               {suggested.flatMap((time) => on(day, interview(time.start)).map(({ n, style }) => (
                 <button key={`${time.id}-${n}`} type="button" className={s.suggested} style={style} suppressHydrationWarning
                   onClick={() => choose(holder(time.start, first)!, time.start)}
                   {...(n > 0 ? { "aria-hidden": true, tabIndex: -1 } : { "aria-label": `Suggested time, ${formatDay(time.start, zone)}, ${text(interview(time.start), true)}` })}>
-                  <span aria-hidden="true" suppressHydrationWarning>{n === 0 && formatHour(time.start, zone).split(" ")[0]}</span>
+                  {style.height >= 30 && <span aria-hidden="true" suppressHydrationWarning>{shortLabel(interview(time.start))}</span>}
                 </button>
               )))}
               {chosen && on(day, chosen).map(({ n, style }) => (
@@ -221,9 +242,8 @@ export function ChooseForm({ suggested, soon, later, action, candidate, intervie
           ))}
         </div>
         <ul className={s.key}>
-          {suggested.length > 0 && <li className={s.keySuggested}>Suggested, held for you</li>}
-          <li className={s.keyFree}>Free for {minutes} minutes or more</li>
-          <li className={s.keyBusy}>Not available</li>
+          {suggested.length > 0 && <li className={s.keySuggested}>Suggested times</li>}
+          <li className={s.keyFree}>Other available times</li>
           {showLater && <li className={s.keyLater}>{interviewer.name} has to confirm</li>}
         </ul>
         {first.length > 0 && extra.length > 0 && (
