@@ -25,10 +25,10 @@
 .schedulerHead { position: relative; grid-column: 1 / -1; border-bottom: 1px solid #e9e7f1; padding: 16px 24px; }
 .schedulerHead h1 { padding-right: 44px; font-size: 18px; font-weight: 650; }
 .close { position: absolute; top: 9px; right: 14px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px; }
-.close:hover:not(:disabled) { background: #f0eef7; }
 .close:focus-visible { outline: 2px solid #4b3bd1; }
 .close:disabled { opacity: .5; }
-.schedulerHead .close { color: #55536b; }
+.schedulerHead .close { color: #c9283e; }
+.schedulerHead .close:hover:not(:disabled) { color: #8c1c2c; }
 .details { padding: 22px 24px; }
 .detail { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 14px; margin-bottom: 14px; }
 .detail dt, .detail > svg { margin-top: 10px; color: #48455f; }
