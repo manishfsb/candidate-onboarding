@@ -17,8 +17,13 @@ export interface Step {
 /** How often a step is tried by itself. Fireflies needs patience: the bot can only join an open call, and transcripts take a while. */
 const TRIES: Partial<Record<StepName, number>> = { notetaker: 4, notes: limits.notesTries };
 export const maxTries = (step: StepName) => TRIES[step] ?? 3;
-/** Every try has failed, so only a person can start it again. */
-export const givenUp = (steps: Steps, step: StepName) => !steps[step]?.done_at && (steps[step]?.tries ?? 0) >= maxTries(step);
+const STOPPED_AFTER_MS = 10 * 60_000;
+/** Every try has failed, so only a person can start it again. A last try that is still running does not count. */
+export function givenUp(steps: Steps, name: StepName): boolean {
+  const step = steps[name];
+  if (!step || step.done_at || step.tries < maxTries(name)) return false;
+  return Boolean(step.error) || Date.now() - step.tried_at.getTime() > STOPPED_AFTER_MS;
+}
 
 export type Steps = Partial<Record<StepName, Step>>;
 

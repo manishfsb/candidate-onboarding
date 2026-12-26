@@ -4,7 +4,7 @@ import { untrustedJson } from "@/features/screening/prompt";
 import { isOptional } from "@/features/screening/rubric";
 import { contains } from "./quotes";
 import { interviewType } from "@/features/scheduling/store";
-import { realAnalysis, RECOMMENDATIONS, type Background, type Job, type Recommendation, type Round } from "./store";
+import { realAnalysis, realTranscript, RECOMMENDATIONS, type Background, type Job, type Recommendation, type Round } from "./store";
 
 /** One page for the hiring manager. Code finds the plain disagreements, Claude weighs the rest. */
 
@@ -46,7 +46,8 @@ const Answer = z.object({
 export function fairNotes(round: Round): string {
   const { feedback } = round;
   if (!feedback) return "";
-  return (feedback.bias_check?.flags ?? []).filter((flag) => flag.kind === "personal")
+  // Longest first: a short quote inside a longer one would otherwise leave the rest of it behind.
+  return (feedback.bias_check?.flags ?? []).filter((flag) => flag.kind === "personal").sort((a, b) => b.quote.length - a.quote.length)
     .reduce((notes, { quote }) => {
       // A quote that differs in spacing or quotation marks cannot be cut out, so its whole sentence goes.
       if (notes.includes(quote)) return notes.replace(quote, "[left out]");
@@ -106,12 +107,18 @@ export function plainDisagreements(rounds: Round[], { screening }: Background): 
 }
 
 /** Why the next round must wait for a recruiter, or null when a clear yes can go ahead by itself. */
-export function whyPaused(disagreements: Disagreement[], summary: Pick<Summary, "action" | "action_reason" | "is_mock"> | null): string | null {
+export function whyPaused(rounds: Round[], disagreements: Disagreement[], summary: Pick<Summary, "action" | "action_reason" | "disagreements" | "is_mock">): string | null {
   const open = disagreements.find((d) => !d.gap);
   if (open) return open.text;
-  if (summary && !summary.is_mock && ["discuss", "do_not_continue"].includes(summary.action)) return summary.action_reason;
+  if (rounds.some(isUncompared)) return "The feedback could not be compared with the transcript.";
+  if (summary.is_mock) return null;
+  if (summary.disagreements.length) return summary.disagreements[0].text;
+  if (["discuss", "do_not_continue"].includes(summary.action)) return summary.action_reason.trim() || "Claude suggests talking to the interviewer first.";
   return null;
 }
+
+/** There is a real transcript, but the feedback has not been held against it. */
+export const isUncompared = (round: Round) => Boolean(realTranscript(round) && round.feedback?.bias_check?.compared === "nothing");
 
 const SYSTEM = `You write a one-page summary for a hiring manager who decides about a job candidate. The manager decides. You make it easy to see what is known and where the evidence disagrees.
 

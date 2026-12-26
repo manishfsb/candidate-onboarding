@@ -13,9 +13,9 @@ import { checkGuide, type Fact } from "@/features/interview/guide";
 import { InterviewerPage } from "@/features/interview/interviewer-page";
 import { saveNotes, setRecording } from "@/features/interview/notes";
 import { InterviewPanel } from "@/features/interview/panel";
-import { contains, personalTopics, turnsOf, whoSaid } from "@/features/interview/quotes";
+import { assumedSpeaker, contains, personalTopics, turnsOf, whoSaid } from "@/features/interview/quotes";
 import { RecordingNotice } from "@/features/interview/recording-notice";
-import { dropSummary, runStep } from "@/features/interview/steps";
+import { dropSummary, givenUp, runStep, type Steps } from "@/features/interview/steps";
 import { isLate, loadRound, roundsOf, type Round } from "@/features/interview/store";
 import { checkSummary, fairNotes, plainDisagreements, whyPaused } from "@/features/interview/summary";
 import { hmacSha256 } from "@/lib/crypto";
@@ -120,7 +120,10 @@ describe("quotes", () => {
     expect(said("Speaker 1: Hi.\nSpeaker 2: I led the migration.")).toBe("unclear");
     expect(said("Rachel Stone: Hi.\nSam: Hi.\nPat Jones: I led the migration.")).toBe("unclear");
     expect(said("Rachel Stone: Hi.\nSam P.: I led the migration.")).toBe("candidate");
-    // A nickname, but the only other person in the call.
+    expect(said("Rachel Stone: Hi.\nSam Patel: I led the migration.\nSam Park: Hi.")).toBe("unclear");
+    // A nickname, but the only other person in the call. The page says that this was assumed.
+    expect(assumedSpeaker(turnsOf("Rachel Stone: Hi.\nsparky99: Hi."), people)).toBe("sparky99");
+    expect(assumedSpeaker(turnsOf("Rachel Stone: Hi.\nSam: Hi."), people)).toBeNull();
     expect(said("Rachel Stone: Hi.\nsparky99: I led the migration.")).toBe("candidate");
     expect(said("Interviewer: Hi.\nCandidate: I led the migration.")).toBe("candidate");
     // Both are called Sam.
@@ -474,6 +477,51 @@ describe("feedback", () => {
     expect(fairNotes(await current())).toBe("Good at SQL. [left out] [left out]");
   });
 
+  it("does not let a longer personal remark hide behind the one that was kept", async () => {
+    await startsIn(-50);
+    await send("Good at SQL. She is pregnant.");
+    const { i } = await current();
+    const notes = "Good at SQL. She is pregnant and her strong accent is a problem.";
+    expect(await settleFeedback(db, i.interviewer_token, { notes, reason: "Relevant for the start date" })).toMatchObject({ final: false });
+    expect(await settleFeedback(db, i.interviewer_token, { notes, reason: "Same" })).toMatchObject({ final: true });
+    expect(fairNotes(await current())).toBe("Good at SQL. [left out]");
+  });
+
+  it("does not bring back a comparison with a transcript that was withdrawn while Claude was reading", async () => {
+    await recorded();
+    await startsIn(-50);
+    await saveNotes(db, (await current()).i.id, real(), "fireflies");
+    await send("Good at SQL. He is young and energetic.");
+    const { i } = await current();
+    const contradiction = { kind: "contradicted", quote: "Has never used SQL", concern: "c", suggestion: "s", transcript_quote: "I write joins most days" };
+    const answer = generateObject.getMockImplementation()!;
+    generateObject.mockImplementationOnce(async (input) => {
+      await setRecording(db, i.id, false);
+      claude.check = { summary: "", flags: [contradiction] };
+      return answer(input);
+    });
+    await expect(settleFeedback(db, i.interviewer_token, { notes: "Has never used SQL, sadly for us.", reason: "" })).rejects.toThrow("Something changed");
+    expect(JSON.stringify((await current()).feedback?.bias_check)).not.toContain("I write joins");
+  });
+
+  it("never saves the analysis of an old transcript against its correction", async () => {
+    await startsIn(-50);
+    const { i } = await current();
+    await saveNotes(db, i.id, real(), "pasted");
+    const answer = generateObject.getMockImplementation()!;
+    generateObject.mockImplementationOnce(async (input) => {
+      await saveNotes(db, i.id, real("Rachel Stone: SQL?\nSam: Never used it."), "pasted");
+      claude.analysis = { summary: "Old.", requirements: [], open_questions: [], addressed_to_ai: false };
+      return answer(input);
+    });
+    await advance(i.id);
+    expect((await current()).transcript?.analysis).toBeNull();
+    claude.analysis = { summary: "New.", requirements: [], open_questions: [], addressed_to_ai: false };
+    await advance(i.id);
+    expect((await current()).transcript?.analysis?.summary).toBe("New.");
+    expect(calls("analysis").at(-1)![0].prompt).toContain("Never used it");
+  });
+
   it("leaves a sample analysis of a real transcript out, and replaces it once there is a key", async () => {
     await startsIn(-50);
     await saveNotes(db, (await current()).i.id, real(), "pasted");
@@ -563,6 +611,22 @@ describe("other ways an interview ends", () => {
     expect(await panel()).toMatch(/has not been started by itself[\s\S]*SQL is disputed/);
   });
 
+  it("waits with round 2's summary until round 1's feedback is final", async () => {
+    const { i } = await startsIn(-50);
+    await submitFeedback(db, i.interviewer_token, { recommendation: "unsure", notes: "Good at SQL. He is young and energetic." });
+    await advance(i.id);
+    const [two] = await db.query<{ id: string }>(
+      `insert into interviews (application_id, interviewer_id, round, status, candidate_token, interviewer_token)
+       values ($1, $2, 2, 'completed', 'c2', 'i2') returning id`, [i.application_id, i.interviewer_id]);
+    await submitFeedback(db, "i2", { recommendation: "hire", notes: GOOD });
+    await advance(two.id);
+    expect(calls("summary")).toHaveLength(0);
+    expect(await panel()).toMatch(/Waiting for [\w ]+ to edit or keep/);
+    await settleFeedback(db, i.interviewer_token, { notes: "Good at SQL, with clear examples.", reason: "" });
+    await advance(two.id);
+    expect((await loadRound(db, two.id))!.decision_summary).toBeTruthy();
+  });
+
   it("drops the summaries of later rounds when an earlier round changes", async () => {
     const { i } = await startsIn(-50);
     await db.query(
@@ -599,8 +663,14 @@ describe("plain disagreements", () => {
     expect(plain([round(1, "hire", "none"), round(2, "hire")], none)).toEqual([]);
     expect(plain([round(1, null)], none)[0]).toContain("no feedback");
     // Something that was not shown yet does not stop the next round. A disagreement does.
-    expect(whyPaused(plainDisagreements([round(1, "hire", "none")], none), null)).toBeNull();
-    expect(whyPaused(plainDisagreements([round(1, "hire"), round(2, "no_hire")], none), null)).toContain("disagree");
+    const summary = { action: "another_interview" as const, action_reason: "", disagreements: [], is_mock: false };
+    const rounds = [round(1, "hire", "none")];
+    expect(whyPaused(rounds, plainDisagreements(rounds, none), summary)).toBeNull();
+    expect(whyPaused([], plainDisagreements([round(1, "hire"), round(2, "no_hire")], none), summary)).toContain("disagree");
+    expect(whyPaused([], [], { ...summary, disagreements: [{ text: "Dates differ.", sources: [] }] })).toBe("Dates differ.");
+    expect(whyPaused([], [], { ...summary, action: "discuss" })).toBeTruthy(); // Also without a reason.
+    const uncompared = { ...round(1, "hire"), feedback: { bias_check: { compared: "nothing", flags: [] } } } as unknown as Round;
+    expect(whyPaused([uncompared], [], summary)).toContain("could not be compared");
   });
 });
 
@@ -610,6 +680,14 @@ it("claims a step for one run only, and does not repeat finished work", async ()
   expect((await Promise.all([1, 2, 3].map(() => runStep(db, i.id, "guide", work)))).filter(Boolean)).toHaveLength(1);
   expect(work).toHaveBeenCalledTimes(1);
   expect(byWords("Solid answers about SQL.")).toEqual([]);
+});
+
+it("does not give up on a last try that is still running", () => {
+  const steps = (error: string | null, minutes: number) =>
+    ({ notes: { step: "notes", tries: 18, tried_at: new Date(Date.now() - minutes * 60_000), done_at: null, error } }) as Steps;
+  expect(givenUp(steps(null, 1), "notes")).toBe(false);
+  expect(givenUp(steps(null, 11), "notes")).toBe(true); // The app stopped.
+  expect(givenUp(steps("no", 1), "notes")).toBe(true);
 });
 
 it("throws away the result of an attempt whose input changed meanwhile", async () => {

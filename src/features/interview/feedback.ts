@@ -91,18 +91,26 @@ export async function settleFeedback(db: Db, token: string, input: { notes: stri
   if (unexplained.length && !reason) throw new FeedbackError(`Edit “${unexplained[0].quote}”, or write why you want to keep it.`);
 
   let check: FeedbackCheck = saved.check;
+  let transcriptUsed: string | null | undefined;
   if (notes !== saved.notes) {
     const [round, job] = await Promise.all([loadRound(db, i.id), jobOf(db, i.application_id)]);
     // Outside the transaction, because Claude takes a few seconds.
-    const again = await checkFeedback({ notes, recommendation: saved.recommendation, requirements: job.requirements, transcript: round && realTranscript(round) });
-    // What was kept stays on record, also when Claude does not flag it a second time.
-    check = { ...again, flags: [...left, ...again.flags.filter((flag) => !left.some((l) => contains(l.quote, flag.quote) || contains(flag.quote, l.quote)))] };
+    const transcript = round && realTranscript(round);
+    transcriptUsed = transcript?.content ?? null;
+    const again = await checkFeedback({ notes, recommendation: saved.recommendation, requirements: job.requirements, transcript });
+    // What was kept stays on record, also when Claude does not flag it a second time. A longer passage is a new one.
+    check = { ...again, flags: [...left, ...again.flags.filter((flag) => !left.some((l) => contains(l.quote, flag.quote)))] };
   }
   check = { ...check, kept: left.map((flag) => flag.quote) };
   const final = openFlags(check).length === 0;
   await db.tx(async (t) => {
     await lockByToken(t, token);
-    if ((await load(t, i.id)).notes !== saved.notes) throw new FeedbackError("Your feedback was changed in another window. Please look at it again.");
+    const now = await load(t, i.id);
+    // The candidate may have refused recording, or a transcript may have arrived, while Claude was reading.
+    const [transcript] = await t.query<{ content: string }>("select content from transcripts where interview_id = $1 and not is_mock", [i.id]);
+    const moved = transcriptUsed !== undefined && (transcript?.content ?? null) !== transcriptUsed;
+    if (moved || now.notes !== saved.notes || JSON.stringify(now.check) !== JSON.stringify(saved.check))
+      throw new FeedbackError("Something changed while your feedback was being checked. Please look at it again and save once more.");
     await t.query(
       `update feedback set original_notes = case when notes = $2 then original_notes else coalesce(original_notes, notes) end, notes = $2,
               kept_reason = case when $3::text <> '' then concat_ws(' / ', kept_reason, $3::text) else kept_reason end,
@@ -110,6 +118,7 @@ export async function settleFeedback(db: Db, token: string, input: { notes: stri
       [i.id, notes, unexplained.length ? reason : "", dbJson(check), final]);
     // The text changed, so an earlier comparison with a late transcript is out of date.
     await resetSteps(t, i.id, ["compare"]);
+    if (final) await dropSummary(t, i.id);
   });
   return { id: i.id, final };
 }

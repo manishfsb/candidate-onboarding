@@ -26,7 +26,7 @@ export async function InterviewPanel({ applicationId }: { applicationId: string 
   return (
     <Panel title="Interview and feedback">
       <div className={s.panel}>
-        {latest && <Decision round={latest} disagreements={disagreements} moreRounds={Boolean(moreRounds)} />}
+        {latest && <Decision round={latest} finished={finished} disagreements={disagreements} moreRounds={Boolean(moreRounds)} />}
         {rounds.toReversed().map((round) => <RoundCard key={round.i.id} round={round} />)}
       </div>
     </Panel>
@@ -45,12 +45,12 @@ function Failed({ round, step, text }: { round: Round; step: StepName; text: str
   );
 }
 
-function Decision({ round, disagreements, moreRounds }: { round: Round; disagreements: Disagreement[]; moreRounds: boolean }) {
+function Decision({ round, finished, disagreements, moreRounds }: { round: Round; finished: Round[]; disagreements: Disagreement[]; moreRounds: boolean }) {
   const { decision_summary: summary, feedback, i, steps } = round;
   const all = [...disagreements.map(({ text }) => ({ text, sources: [] as string[] })), ...(summary?.disagreements ?? [])];
   const paused = moreRounds && summary && feedback && i.application_status === "in_interview"
-    ? feedback.recommendation === "hire" ? whyPaused(disagreements, summary) : `${feedback.author} did not clearly recommend hiring.` : null;
-  const unsettled = feedback && !feedback.settled_at;
+    ? feedback.recommendation === "hire" ? whyPaused(finished, disagreements, summary) : `${feedback.author} did not clearly recommend hiring.` : null;
+  const unsettled = finished.map((r) => r.feedback).find((f) => f && !f.settled_at);
   const working = i.application_status === "in_interview" && !summary && !steps.summary?.error && !unsettled;
   return (
     <section className={s.decision}>
@@ -58,7 +58,7 @@ function Decision({ round, disagreements, moreRounds }: { round: Round; disagree
       {summary && <p className={s.headline}>{summary.headline}</p>}
       {all.length > 0 && <><h4>Where the evidence disagrees</h4><Points points={all} warn /></>}
       {summary && <SummaryBody summary={summary} />}
-      {unsettled && <p className={s.sub}>Waiting for {feedback.author} to {feedback.bias_check ? "edit or keep the flagged passages" : "get the wording check"}.</p>}
+      {unsettled && <p className={s.sub}>Waiting for {unsettled.author} to {unsettled.bias_check ? "edit or keep the flagged passages" : "get the wording check"}.</p>}
       {working && <p role="status" className={s.sub}>The summary is written once the transcript has been analysed. <AutoRefresh /></p>}
       <Failed round={round} step="summary" text="The summary could not be written." />
       {paused && <p className={s.warning}><strong>The next round has not been started by itself.</strong> {paused} To go ahead, use “Send interview times” under Scheduling.</p>}
@@ -103,10 +103,10 @@ function RoundCard({ round }: { round: Round }) {
         {i.status === "confirmed" && steps.notetaker?.done_at && " · Notetaker asked to join"}
       </p>
       {isLate(round) && <p role="alert" className={s.warning}><strong>Needs you.</strong> {i.interviewer_name} has not {feedback ? "answered the wording check" : "sent feedback"} after a reminder. Suggested: ask them directly.</p>}
-      <Failed round={round} step="guide" text="The guide could not be written." />
-      <Failed round={round} step="guide_email" text="The guide was not emailed." />
-      <Failed round={round} step="ask" text="The feedback request was not sent." />
-      <Failed round={round} step="remind" text="The reminder was not sent." />
+      {!over && <Failed round={round} step="guide" text="The guide could not be written." />}
+      {!over && !live && <Failed round={round} step="guide_email" text="The guide was not emailed." />}
+      {!feedback && <Failed round={round} step="ask" text="The feedback request was not sent." />}
+      {!feedback?.settled_at && <Failed round={round} step="remind" text="The reminder was not sent." />}
       <Failed round={round} step="check" text="The feedback could not be checked." />
       <Failed round={round} step="compare" text="The feedback could not be compared with the transcript." />
       {live && <Failed round={round} step="notetaker" text="The notetaker could not join." />}
@@ -124,6 +124,7 @@ function RoundCard({ round }: { round: Round }) {
           <p>{transcript.summary || "The summary is being written."}</p>
           {transcript.analysis ? <Evidence analysis={transcript.analysis} /> : <p className={s.sub}>Comparing the transcript with the job.{!steps.analysis?.error && <AutoRefresh />}</p>}
           <Failed round={round} step="analysis" text="The transcript could not be analysed." />
+          <Failed round={round} step="analysis_again" text="The sample analysis could not be replaced." />
           <details><summary>Full transcript ({transcript.source === "pasted" ? "pasted by a recruiter" : transcript.is_mock ? "sample" : "from Fireflies"})</summary><pre>{transcript.content}</pre></details>
         </>
       )}

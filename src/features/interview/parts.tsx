@@ -29,6 +29,7 @@ export function Evidence({ analysis }: { analysis: Analysis }) {
   return (
     <>
       {analysis.addressed_to_ai && <p className={s.warning}>Something in this conversation was aimed at an AI. It was not followed. Read the transcript yourself.</p>}
+      {analysis.assumed_speaker && <p className={s.warning}>“{analysis.assumed_speaker}” is not the name on the application. They were taken for the candidate, because only one other person was in the call.</p>}
       <ul className={s.evidence}>
         {analysis.requirements.map((r) => (
           <li key={r.requirement}>

@@ -31,10 +31,11 @@ export function contains(text: string, quote: string): boolean {
 
 export interface People { candidate: string; interviewer: string }
 
-/** "Sam" and "Sam P." are Sam Park. "Sam Lee" is not. */
+/** "Sam" and "Sam P." are Sam Park. "Sam Patel" is not. */
 function isNamed(speaker: string, name: string): boolean {
   const [said, full] = [plain(speaker).split(" "), plain(name).split(" ")];
-  return said[0] === full[0] && (said.length === 1 || full.length === 1 || said.at(-1)![0] === full.at(-1)![0]);
+  const [last, surname] = [said.at(-1)!, full.at(-1)!];
+  return said[0] === full[0] && (said.length === 1 || full.length === 1 || last === surname || last.replace(".", "") === surname[0]);
 }
 
 /** The speakers who are certainly the candidate. When nobody can be told apart, this is empty. */
@@ -47,6 +48,12 @@ export function candidateSpeakers(turns: Turn[], { candidate, interviewer }: Peo
   // A display name can differ from the application. In a call of two, the other person is the candidate.
   const others = speakers.filter((s) => !asks.includes(s));
   return asks.length === 1 && others.length === 1 && !/^(unknown|speaker\b)/i.test(others[0]) ? others : [];
+}
+
+/** The display name that was taken for the candidate only because nobody else was in the call. */
+export function assumedSpeaker(turns: Turn[], people: People): string | null {
+  const [speaker] = candidateSpeakers(turns, people);
+  return speaker && !/^candidate\b/i.test(speaker) && !isNamed(speaker, people.candidate) ? speaker : null;
 }
 
 /** Only what the candidate said counts as evidence. "unclear" = the words are real, but the speaker is not certain. */

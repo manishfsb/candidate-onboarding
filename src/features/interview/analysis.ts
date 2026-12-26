@@ -2,7 +2,7 @@ import { z } from "zod";
 import { generateObject } from "@/lib/adapters/ai";
 import type { TranscriptAnalysis } from "@/lib/contracts";
 import { untrusted } from "@/features/screening/prompt";
-import { turnsOf, whoSaid, type People } from "./quotes";
+import { assumedSpeaker, turnsOf, whoSaid, type People } from "./quotes";
 
 /** What the candidate showed for each job requirement, with their own words as proof. */
 
@@ -11,6 +11,8 @@ export type Analysis = Omit<TranscriptAnalysis, "requirements"> & {
   requirements: (TranscriptAnalysis["requirements"][number] & { note: string; unproven?: boolean })[];
   /** Something in the transcript tries to instruct an AI. */
   addressed_to_ai: boolean;
+  /** A speaker whose name does not match the application, taken for the candidate in a call of two. */
+  assumed_speaker?: string | null;
   model: string;
   is_mock: boolean;
 };
@@ -67,6 +69,7 @@ export function checkAnalysis(data: z.infer<typeof Answer>, requirements: string
     summary: data.summary,
     open_questions: data.open_questions.slice(0, 4),
     addressed_to_ai: data.addressed_to_ai,
+    assumed_speaker: assumedSpeaker(turns, people),
     requirements: requirements.map((requirement, n) => {
       const found = data.requirements.find((r) => r.id.trim() === `R${n + 1}`);
       if (!found) return { requirement, evidence: "none" as const, quote: null, note: "Claude did not assess this. Read the transcript.", unproven: true };
