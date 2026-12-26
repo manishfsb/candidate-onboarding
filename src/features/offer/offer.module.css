@@ -98,5 +98,4 @@
 }
 .panel:has(> details[open]) .review form { display: none; }
 .panel > details > p { margin-bottom: 14px; }
-section:has(> div > .panel) { border-radius: 16px; border: 1px solid var(--line); }
 @media(max-width: 980px) { .panel { scroll-margin-top: 116px; } }

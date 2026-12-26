@@ -96,7 +96,7 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
             <p>{expired ? "Signing closed" : "Sign before"} {utc(new Date(signBy))}. {expired && "Withdraw this offer to prepare a new one."}</p>}
           <p className={s.muted}>Approved by {offer.reviewed_by} · {utc(offer.sent_at)}</p>
           <p>{signed ? "Manager alert" : "Signing link"} · {signed ? offer.terms.manager_email : review?.recipient ?? person.email} · {offer.delivery ?? "not delivered"}
-             {offer.mocked && <MockLabel/>} · <Link href="/admin/outbox">View outbox</Link></p>
+            {" "}{offer.mocked && <MockLabel/>} · <Link href="/admin/outbox">View outbox</Link></p>
           {offer.mocked && !signed && !expired && <a href={`/offer/${offer.sign_token}`} target="_blank" rel="noreferrer">Open mock signing link ↗</a>}
           {!expired && (!offer.delivery || offer.delivery === "failed") &&
             <OfferForm intent="retry" label="Retry email" busy="Retrying…" action={action}/>}
