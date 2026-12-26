@@ -7,7 +7,7 @@ import { getDb, type Db } from "@/lib/db";
 import { closeInterview, resetOptions, resolveNotice } from "./cancel";
 import { checkInterview } from "./jobs";
 import { beginScheduling } from "./offer";
-import { approveTime, askForTime, declineTimes, pickTime, ScheduleError } from "./respond";
+import { approveTime, askForTime, declineTimes, pickOpenTime, pickTime, ScheduleError } from "./respond";
 import { settle } from "./settle";
 
 export interface FormState {
@@ -16,6 +16,7 @@ export interface FormState {
   text?: string;
 }
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const field = (form: FormData, name: string) => {
   const value = form.get(name);
   return typeof value === "string" ? value : "";
@@ -37,7 +38,9 @@ async function respond(form: FormData, change: (db: Db) => Promise<string>): Pro
 
 export async function chooseTime(token: string, _state: FormState, form: FormData): Promise<FormState> {
   if (!field(form, "slot")) return { error: "Choose a time first." };
-  return respond(form, (db) => pickTime(db, String(token), field(form, "slot"), field(form, "timezone") || null));
+  const [slot, timezone] = [field(form, "slot"), field(form, "timezone") || null];
+  // A suggested time has an id because it is held. Any other free time is sent as its start.
+  return respond(form, (db) => (UUID.test(slot) ? pickTime : pickOpenTime)(db, String(token), slot, timezone));
 }
 
 export async function requestTime(token: string, _state: FormState, form: FormData): Promise<FormState> {
@@ -55,7 +58,6 @@ export async function decline(token: string, _state: FormState, form: FormData):
 
 // For recruiters, from the candidate profile.
 
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 function checkId(id: string) {
   if (!UUID.test(String(id))) throw new Error("Invalid id");
   return id;

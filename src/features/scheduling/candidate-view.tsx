@@ -1,16 +1,22 @@
 import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { config } from "@/lib/config";
 import { chooseTime, requestTime } from "./actions";
-import { MessageForm, PickForm } from "./forms";
+import { ChooseForm } from "./choose-form";
+import { MessageForm } from "./forms";
 import { When } from "./local-times";
 import { MAX_MESSAGE } from "./reading";
 import { isPlaced } from "./events";
+import type { OpenTimes } from "./open-times";
 import { PERSON_WILL_ANSWER } from "./requests";
 import { RETRYING, type Interview, type Slot } from "./store";
 import s from "./scheduling.module.css";
 
 /** Only what the candidate may see. Never pass the interview itself to a client component. */
-export function CandidateView({ interview: i, slots }: { interview: Interview; slots: Slot[] }) {
+export function CandidateView({ interview: i, slots, open: free }: {
+  interview: Interview; slots: Slot[];
+  /** Null when there is nothing to choose, or when Google did not answer. */
+  open: OpenTimes | null;
+}) {
   const zone = i.candidate_timezone ?? i.interviewer_timezone;
   const intro = `${config.scheduling.slotMinutes}-minute video interview with ${i.interviewer_name} for the ${i.job_title} role.`;
   const booked = slots.find((slot) => slot.status === "confirmed");
@@ -60,37 +66,53 @@ export function CandidateView({ interview: i, slots }: { interview: Interview; s
 
   const held = slots.filter((slot) => slot.status === "held" && slot.starts_at > new Date());
   const waiting = i.status === "awaiting_interviewer" && !working;
-  return (
-    <div className={s.page}>
-      {working && <AutoRefresh />}
-      <h1>{held.length ? "Choose your interview time" : "Your interview"}</h1>
-      <p className={s.intro}>{intro}</p>
-      {working ? (
-        <p role="status" className={s.notice}>We are looking for a time that matches your message. This takes a few seconds.</p>
-      ) : waiting ? (
-        <p role="status" className={s.notice}>
-          We asked {i.interviewer_name} about the time you requested. You will get a calendar invite when they approve it.
-          {held.length > 0 && " You can still choose one of the times below instead."}
-        </p>
-      ) : (
-        last?.outcome && <p role="status" className={s.notice}>{last.outcome}</p>
-      )}
-      <div className={s.section}>
-        {held.length > 0 ? (
-          <PickForm action={chooseTime.bind(null, i.candidate_token)} label="Confirm this time" fallbackZone={zone}
-            options={held.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString(), end: slot.ends_at.toISOString() }))} />
-        ) : (
-          !waiting && !working && <p>We are finding times for you. We will email you when they are ready.</p>
-        )}
+  const canWrite = !working && !waiting && (i.offered_at || held.length > 0);
+  const writeForm = canWrite && (
+    <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Send" title="Something else?"
+      hint="Tell us if you need other days or hours, or anything else for the interview. Add your city if you are travelling."
+      placeholder="For example: Thursday after 3 PM, or any morning next week. I'm in London." required
+      fallbackZone={zone} maxLength={MAX_MESSAGE} />
+  );
+  const starts = (times: OpenTimes["soon"] = []) => times.map((time) => time.start.toISOString());
+  const [soon, later] = [starts(free?.soon), starts(free?.later)];
+  const choices = held.length + soon.length + later.length > 0;
+  const status = working ? (
+    <p role="status" className={s.notice}>We are looking for a time that matches your message. This takes a few seconds.</p>
+  ) : waiting ? (
+    <p role="status" className={s.notice}>
+      {last?.invite ? last.outcome : `We asked ${i.interviewer_name} about the time you requested. You will get a calendar invite when they approve it.`}
+      {choices && " You can still choose a different time instead."}
+    </p>
+  ) : (
+    last?.outcome && <p role="status" className={s.notice}>{last.outcome}</p>
+  );
+
+  if (!choices)
+    return (
+      <div className={s.page}>
+        {working && <AutoRefresh />}
+        <h1>Your interview</h1>
+        <p className={s.intro}>{intro}</p>
+        {status}
+        {!waiting && !working && <p className={s.section}>We are finding times for you. We will email you when they are ready.</p>}
+        {writeForm && <div className={s.divided}>{writeForm}</div>}
       </div>
-      {!working && !waiting && (i.offered_at || held.length > 0) && (
-        <div className={s.divided}>
-          <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Ask for another time" title="None of these work?"
-            hint="Tell us which days and hours suit you, and your city if you are travelling."
-            placeholder="For example: Thursday after 3 PM, or any morning next week. I'm in London." required
-            fallbackZone={zone} maxLength={MAX_MESSAGE} />
-        </div>
-      )}
-    </div>
+    );
+
+  return (
+    <>
+      {working && <AutoRefresh />}
+      <ChooseForm action={chooseTime.bind(null, i.candidate_token)} candidate={i.candidate_name} interviewer={i.interviewer_name}
+        job={i.job_title} minutes={config.scheduling.slotMinutes} fallbackZone={zone} soon={soon} later={later}
+        suggested={held.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString() }))}
+        status={
+          <>
+            {status}
+            {!free && !working && <p className={s.notice}>We can only show the suggested times right now. Reload the page to see more.</p>}
+          </>
+        }>
+        {writeForm}
+      </ChooseForm>
+    </>
   );
 }

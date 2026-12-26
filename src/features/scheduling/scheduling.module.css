@@ -18,6 +18,70 @@
 .options input { width: 17px; height: 17px; accent-color: #4b3bd1; }
 .options span { flex: 1; min-width: 170px; }
 .options strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.scheduler { display: grid; grid-template-columns: 330px minmax(0, 1fr); border: 1px solid #e1deec; border-radius: 16px; overflow: clip; color: #171631; font-size: 14px; line-height: 1.5; background: white; box-shadow: 0 12px 34px rgb(23 22 49 / 7%); }
+.schedulerHead { grid-column: 1 / -1; border-bottom: 1px solid #e9e7f1; padding: 16px 24px; }
+.schedulerHead h1 { font-size: 18px; font-weight: 650; }
+.details { padding: 22px 24px; }
+.details dt { color: #64627a; font-size: 12px; }
+.details dd { margin: 4px 0 14px; border-radius: 9px; padding: 9px 12px; background: #f4f3f7; overflow-wrap: anywhere; }
+.details dd > span { display: block; color: #64627a; font-size: 13px; }
+.details .people { display: grid; gap: 8px; padding: 0; background: none; }
+.details .people > span { border: 1px solid #dcd9ea; border-bottom: 2px solid #4b3bd1; border-radius: 9px; padding: 8px 12px; color: #171631; }
+.details .people > span + span { border-bottom-color: #1c7a58; background: #ecf8f2; }
+.weekBar small { display: block; color: #64627a; font-size: 12px; font-weight: 400; }
+.people small { display: block; color: #64627a; font-size: 12px; }
+.schedulerHead .notice { margin-top: 12px; }
+.details .message label { font-size: 14px; }
+.details .message p:not(.error) { font-size: 13px; }
+.calendar { --gutter: 52px; min-width: 0; border-left: 1px solid #e9e7f1; }
+.weekBar { display: flex; align-items: center; gap: 8px; padding: 14px 18px; }
+.weekBar h2 { flex: 1; font-size: 15px; font-weight: 600; }
+.weekBar button { width: 38px; height: 34px; border: 1px solid #dcd9ea; border-radius: 9px; background: white; }
+.weekBar button:hover:not(:disabled) { border-color: #4b3bd1; }
+.weekBar button:disabled { color: #b9b6c9; }
+.week { display: grid; border-top: 1px solid #e9e7f1; }
+.dayName { border-left: 1px solid #e9e7f1; border-bottom: 1px solid #e9e7f1; padding: 9px 4px; text-align: center; font-size: 13px; background: #faf9fc; }
+.dayName span { color: #64627a; }
+.hours { position: relative; color: #64627a; font-size: 11px; }
+.hours span { position: absolute; right: 8px; transform: translateY(-50%); white-space: nowrap; }
+.hours span:first-child { transform: none; }
+.day { position: relative; border-left: 1px solid #e9e7f1; background: #f1f0f4 linear-gradient(#dfdde7 1px, transparent 1px); }
+.day label { position: absolute; inset-inline: 2px; height: var(--short); border-radius: 6px; padding: 5px 4px; font-size: 12px; line-height: 1.35; text-align: center; font-variant-numeric: tabular-nums; cursor: pointer; }
+.day label span { white-space: nowrap; }
+.day label small { font-size: inherit; }
+.jump { position: absolute; inset-inline: 0; border-top: 2px dashed #b9b4d6; }
+.day label input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.day .soon, .day .later { margin: 0; border-radius: 4px; border-bottom: 1px solid #dcefe5; background: white; color: #17654a; }
+.day .later { border-bottom-color: #f3e3bd; color: #7a4f00; }
+.day .suggested { background: #dcd7fb; color: #2f2399; font-weight: 600; }
+.day label:hover { z-index: 1; height: var(--full); border-radius: 6px; box-shadow: 0 0 0 2px #a79ff0, 0 6px 16px rgb(23 22 49 / 18%); }
+.day label:has(input:checked) { z-index: 2; height: var(--full); border-radius: 6px; background: #4b3bd1; color: white; font-weight: 600; }
+.day label:has(input:focus-visible) { z-index: 3; outline: 2px solid #4b3bd1; outline-offset: 2px; }
+.key { display: flex; flex-wrap: wrap; gap: 6px 18px; border-top: 1px solid #e9e7f1; padding: 12px 18px; color: #55536b; font-size: 13px; }
+.key li::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 7px; border: 1px solid #cfccdd; border-radius: 3px; vertical-align: -1px; background: white; }
+.key .keySuggested::before { background: #dcd7fb; }
+.key .keyFree::before { border-color: #1c7a58; }
+.key .keyBusy::before { background: #e9e7ee; }
+.key .keyLater::before { border-color: #b07a10; }
+.calendar > .later { border-top: 1px solid #e9e7f1; padding: 16px 18px; }
+.calendar > .later label { display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; }
+.calendar > .later input { width: 17px; height: 17px; accent-color: #4b3bd1; }
+.calendar > .later p { margin-top: 5px; padding-left: 27px; color: #55536b; font-size: 13px; }
+.foot { position: sticky; bottom: 0; z-index: 4; grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; border-top: 1px solid #e9e7f1; padding: 13px 24px; background: white; }
+.foot p { flex: 1; min-width: 200px; color: #55536b; }
+.foot strong { color: #171631; }
+.foot button { margin-top: 0; }
+.footError { color: #8c1c2c; }
+@media (max-width: 820px) {
+  .scheduler { grid-template-columns: minmax(0, 1fr); }
+  .calendar { --gutter: 44px; grid-row: 2; border-left: 0; border-bottom: 1px solid #e9e7f1; }
+  .day label { padding-inline: 0; }
+  .day label small { display: none; }
+  .foot p { flex-basis: 100%; }
+  .foot .primary { flex: 1; }
+  .foot, .details, .schedulerHead { padding-inline: 16px; }
+}
+
 .message label { display: block; font-size: 17px; font-weight: 650; }
 .message p:not(.error) { margin-top: 4px; color: #55536b; font-size: 14px; }
 .message textarea { display: block; width: 100%; margin-top: 12px; border: 1px solid #bdb9d3; border-radius: 10px; padding: 10px 12px; }

@@ -13,9 +13,10 @@ import { beginScheduling, cancelInterviews } from "@/features/scheduling";
 import { googleId, pendingId } from "@/features/scheduling/events";
 import { InterviewerView } from "@/features/scheduling/interviewer-view";
 import { runSchedulingJobs } from "@/features/scheduling/jobs";
+import { openTimes } from "@/features/scheduling/open-times";
 import { SchedulingPanel } from "@/features/scheduling/panel";
 import { check } from "@/features/scheduling/reading";
-import { approveTime, askForTime, declineTimes, pickTime, ScheduleError } from "@/features/scheduling/respond";
+import { approveTime, askForTime, declineTimes, pickOpenTime, pickTime, ScheduleError } from "@/features/scheduling/respond";
 import { settle } from "@/features/scheduling/settle";
 import { findInterview, interviewsOf, needPerson, slotsOf, type Interview } from "@/features/scheduling/store";
 import { migrate, openLocal, type Db } from "@/lib/db";
@@ -33,12 +34,14 @@ const generateObject = vi.mocked(aiAdapter.generateObject);
 
 /** Behaves like Google: holds and interviews make the time busy, and any call can fail. */
 const google = vi.hoisted(() => ({
-  events: new Map<string, { start: Date; end: Date; title: string; attendees: string[]; calendarId: string | null }>(),
+  events: new Map<string, { start: Date; end: Date; title: string; attendees: string[]; accepted?: string[]; calendarId: string | null }>(),
   /** Every event Google was asked to make, including repeats. */
   created: [] as string[],
   meetings: [] as { start: Date; end: Date }[],
   notified: [] as string[],
   answer: "needs_action" as string,
+  /** What the interviewer pressed in the invite for a later time. */
+  interviewer: "needs_action" as string,
   fail: null as null | ((call: string) => boolean),
   /** Runs while a hold is being created. */
   onHold: null as null | (() => Promise<void>),
@@ -70,17 +73,31 @@ vi.mock("@/lib/adapters/calendar", async () => {
     },
     async createInterview(calendarId, { key, title, start, end, attendees }) {
       step("interview");
-      return { eventId: create("interview", key, { start, end, title, attendees, calendarId }), meetLink: "https://meet.example.com/x" };
+      return { eventId: create("interview", key, {
+        start, end, title, calendarId,
+        attendees: attendees.map((g) => g.email), accepted: attendees.filter((g) => g.accepted).map((g) => g.email),
+      }), meetLink: "https://meet.example.com/x" };
     },
-    async deleteEvent(_calendarId, eventId, notify) {
+    async addGuest(calendarId, eventId, { email, title }) {
+      step("guest");
+      const event = google.events.get(eventId);
+      if (!event || event.calendarId !== calendarId) throw new Error("No such event on this calendar");
+      google.events.set(eventId, { ...event, title, attendees: [...new Set([...event.attendees, email])] });
+      if (google.loseAnswer === "guest") throw new Error("Google Calendar timed out");
+      return { meetLink: "https://meet.example.com/x" };
+    },
+    async deleteEvent(calendarId, eventId, notify) {
       step("delete");
+      const event = google.events.get(eventId);
+      // Google answers 404 on the wrong calendar, which the app reads as already deleted.
+      if (event && event.calendarId !== calendarId) return;
       if (google.events.delete(eventId) && notify) google.notified.push(eventId);
     },
     async rsvp(calendarId, eventId, email) {
       step("rsvp");
       const event = google.events.get(eventId);
       if (!event || event.calendarId !== calendarId || !event.attendees.includes(email)) throw new Error("Asked about the wrong event or guest");
-      return google.answer as Rsvp;
+      return (/^(rachel|marcus)/.test(email) ? google.interviewer : google.answer) as Rsvp;
     },
   };
   return { calendar: () => fake };
@@ -103,7 +120,7 @@ beforeEach(async () => {
   auth.set("authorization", `Basic ${Buffer.from("admin:test-password").toString("base64")}`);
   vi.spyOn(console, "error").mockImplementation(() => {});
   google.events.clear();
-  Object.assign(google, { meetings: [], notified: [], created: [], answer: "needs_action", fail: null, loseAnswer: null, onHold: null });
+  Object.assign(google, { meetings: [], notified: [], created: [], answer: "needs_action", interviewer: "needs_action", fail: null, loseAnswer: null, onHold: null });
   vi.stubEnv("GOOGLE_CALENDAR_ID", "");
   generateObject.mockReset();
   await db.query("truncate interviewers, candidates cascade");
@@ -670,7 +687,9 @@ describe("cancelling", () => {
 
 describe("pages", () => {
   const candidatePage = async (i: Interview) =>
-    renderToStaticMarkup(createElement(CandidateView, { interview: (await findInterview(db, "id", i.id))!, slots: await slotsOf(db, i.id) }));
+    renderToStaticMarkup(createElement(CandidateView, {
+      interview: (await findInterview(db, "id", i.id))!, slots: await slotsOf(db, i.id), open: await openTimes(db, (await findInterview(db, "id", i.id))!),
+    }));
   const interviewerPage = async (i: Interview) =>
     renderToStaticMarkup(createElement(InterviewerView, { interview: (await findInterview(db, "id", i.id))!, slots: await slotsOf(db, i.id) }));
   const panel = async (n: number) => renderToStaticMarkup(await SchedulingPanel({ applicationId: app(n) }));
@@ -678,7 +697,7 @@ describe("pages", () => {
   it("shows each step to the right person", async () => {
     expect(await panel(3)).toContain("Send interview times");
     const i = await offered();
-    expect((await candidatePage(i)).match(/type="radio"/g)).toHaveLength((await active(i)).length);
+    expect((await candidatePage(i)).match(/type="radio"/g)!.length).toBeGreaterThan(10);
     expect(await interviewerPage(i)).toContain("Nothing is waiting");
     claudeSays({ quote: "<b>10 to 12</b>", ok: [w({ from: day(8), to: day(8), start: "10:00", end: "12:00" })] });
     await asks(i, "<b>10 to 12</b> please");
@@ -696,7 +715,7 @@ describe("pages", () => {
     claudeSays({ kind: "withdraw", quote: "hi" });
     await asks(i, "hi");
     const html = await candidatePage(i);
-    expect(html).not.toMatch(/Suggested|withdraw/);
+    expect(html).not.toMatch(/Suggested:|withdraw/);
     expect(html).not.toContain(i.interviewer_token);
   });
 
@@ -868,7 +887,7 @@ describe("review findings", () => {
     expect(now.every((s) => s.starts_at > new Date())).toBe(true);
     const [mail, ...more] = await mails("offer:%");
     expect(more).toEqual([]);
-    expect(mail.body.match(/^- /gm)).toHaveLength(now.length);
+    expect(mail.body).toContain(`/interview/${i.candidate_token}`);
     expect(google.events.size).toBe(now.length);
   });
 
@@ -992,11 +1011,11 @@ describe("review findings", () => {
     };
     google.onHold = passFirst;
     const i = await offered();
-    const [mail] = await mails("offer:%");
+    expect(await mails("offer:%")).toHaveLength(1);
     const held = await active(i);
     expect(done).toBe(true);
     expect(held.every((s) => s.starts_at > new Date())).toBe(true);
-    expect(mail.body.match(/^- /gm)).toHaveLength(held.length);
+    expect(held.length).toBeGreaterThanOrEqual(3);
   });
 
   it("F9: sends a vague reason from an interviewer to a recruiter, even with high confidence", async () => {
@@ -1048,7 +1067,7 @@ describe("review findings", () => {
       `update interview_slots s set starts_at = now() - make_interval(hours => 2 * n.n::int), ends_at = now() - make_interval(hours => 2 * n.n::int, mins => -45)
        from (select id, row_number() over (order by starts_at) as n from interview_slots where interview_id = $1) n where n.id = s.id`, [i.id]);
     await runSchedulingJobs();
-    expect((await current(3)).attention).toMatch(/Every time offered/);
+    expect((await current(3)).attention).toMatch(/Every suggested time/);
     expect(await active(i)).toEqual([]);
     await markHandled(i.id);
     await runSchedulingJobs();
@@ -1069,7 +1088,7 @@ describe("review findings", () => {
   it("F14: refreshes the booked page while an open request waits, and shows a failure next to it", async () => {
     const page = async () => {
       const i = await current(3);
-      return renderToStaticMarkup(createElement(CandidateView, { interview: i, slots: await slotsOf(db, i.id) }));
+      return renderToStaticMarkup(createElement(CandidateView, { interview: i, slots: await slotsOf(db, i.id), open: null }));
     };
     const i = await offered();
     claudeSays({ kind: "accommodation", quote: "interpreter" });
@@ -1087,4 +1106,248 @@ describe("review findings", () => {
   });
 
   const panelText = async (n: number) => renderToStaticMarkup(await SchedulingPanel({ applicationId: app(n) }));
+});
+
+describe("free times beyond the suggested ones", () => {
+  const list = async (i: Interview) => openTimes(db, (await findInterview(db, "id", i.id))!);
+  const daysAfter = (i: Interview, at: Date) =>
+    (Date.parse(clock(at, NY).day) - Date.parse(clock(i.offered_at!, NY).day)) / 86_400_000;
+  const pick = async (i: Interview, start: Date, zone: string | null = null) => {
+    await pickOpenTime(db, i.candidate_token, start.toISOString(), zone);
+    await settle(i.id);
+    return current(3);
+  };
+  const event = () => [...google.events.values()].find((e) => e.calendarId === null && e.attendees.length > 0);
+  /** Rachel has her own calendar, as in the live setup. */
+  const separate = () => db.query("update interviewers set calendar_id = email where email like 'rachel%'");
+  const later = async () => {
+    await separate();
+    const i = await offered();
+    const time = (await list(i)).later[3];
+    return { i, time, asked: await pick(i, time.start, "Europe/London") };
+  };
+
+  it("sends an email with a link and no list of times", async () => {
+    const i = await offered();
+    const [mail] = await mails("offer:%");
+    expect(mail.body).toContain(`/interview/${i.candidate_token}`);
+    expect(mail.body).not.toMatch(/\d:\d\d|^- /m);
+  });
+
+  it("lists two weeks and then two more, without busy, held or other candidates' times", async () => {
+    google.meetings = [{ start: atClock(day(1), 9 * 60, NY)!, end: atClock(day(1), 12 * 60, NY)! }];
+    const [i, other] = [await offered(3), await offered(4)];
+    const { soon, later } = await list(i);
+    expect(soon.length).toBeGreaterThan(20);
+    expect(later.length).toBeGreaterThan(20);
+    for (const t of soon) expect(daysAfter(i, t.start)).toBeLessThanOrEqual(14);
+    for (const t of later) {
+      expect(daysAfter(i, t.start)).toBeGreaterThan(14);
+      expect(daysAfter(i, t.start)).toBeLessThanOrEqual(28);
+    }
+    const taken = [...google.meetings, ...[...(await active(i)), ...(await active(other))].map((x) => ({ start: x.starts_at, end: x.ends_at }))];
+    for (const t of [...soon, ...later]) expect(taken.some((b) => overlaps(t, b))).toBe(false);
+    // Also in the moment before the holds reach Google.
+    google.events.clear();
+    for (const t of (await list(i)).soon) expect(taken.some((b) => overlaps(t, b))).toBe(false);
+  });
+
+  it("counts the two weeks from the email and leaves out days that have passed", async () => {
+    const i = await offered();
+    await age(i, "offered_at", 24 * 10);
+    const { soon, later } = await list(i);
+    const today = clock(new Date(), NY).day;
+    for (const t of [...soon, ...later]) expect(clock(t.start, NY).day > today).toBe(true);
+    const sent = await current(3);
+    for (const t of soon) expect(daysAfter(sent, t.start)).toBeLessThanOrEqual(14);
+    await age(i, "offered_at", 24 * 40);
+    expect(await list(i)).toEqual({ soon: [], later: [] });
+  });
+
+  it("books a time in the first two weeks at once, with the interviewer down as Yes", async () => {
+    const i = await offered();
+    const { soon } = await list(i);
+    const after = await pick(i, soon[7].start, "Europe/London");
+    expect(after).toMatchObject({ status: "confirmed", candidate_timezone: "Europe/London", meet_link: expect.any(String) });
+    expect([...google.events.values()]).toEqual([expect.objectContaining({
+      start: soon[7].start, attendees: ["priya.nair@example.com", "rachel.stone@example.com"], accepted: ["rachel.stone@example.com"],
+    })]);
+    expect(await statusOf(3)).toBe("in_interview");
+    expect(await mails("approve:%")).toEqual([]);
+    // A second click, then a different choice.
+    await expect(pickOpenTime(db, i.candidate_token, soon[7].start.toISOString(), null)).resolves.toBe(i.id);
+    await expect(pickOpenTime(db, i.candidate_token, soon[20].start.toISOString(), null)).rejects.toThrow(/already confirmed/);
+  });
+
+  it("gives one time to only one of two candidates who click together", async () => {
+    const [a, b] = [await offered(3), await offered(4)];
+    const free = (await list(b)).soon.map((t) => t.start.getTime());
+    const time = (await list(a)).soon.find((t) => free.includes(t.start.getTime()))!;
+    const results = await Promise.allSettled([a, b].map((i) => pickOpenTime(db, i.candidate_token, time.start.toISOString(), null)));
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const loser = results[0].status === "rejected" ? a : b;
+    expect((await active(loser)).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("checks the calendar again when a time is picked", async () => {
+    const i = await offered();
+    const { soon, later } = await list(i);
+    google.meetings = [soon[5], later[5]];
+    for (const t of [soon[5], later[5]]) await expect(pickOpenTime(db, i.candidate_token, t.start.toISOString(), null)).rejects.toThrow(/no longer available/);
+    google.fail = (call) => call === "busy";
+    await expect(pickOpenTime(db, i.candidate_token, soon[9].start.toISOString(), null)).rejects.toThrow(/try again/);
+    google.fail = null;
+    const odd = [new Date(soon[9].start.getTime() + 5 * 60_000).toISOString(), atClock(day(1), 6 * 60, NY)!.toISOString(), "2020-01-06T15:00:00Z", "nonsense", ""];
+    for (const start of odd) await expect(pickOpenTime(db, i.candidate_token, start, null)).rejects.toThrow(/no longer available/);
+    await expect(pickOpenTime(db, i.interviewer_token, soon[9].start.toISOString(), null)).rejects.toThrow(/no longer open/);
+    expect((await current(3)).status).toBe("awaiting_candidate");
+  });
+
+  it("asks the interviewer by calendar invite for a later time, and keeps the suggested ones held", async () => {
+    const { i, time, asked } = await later();
+    expect(asked).toMatchObject({ status: "awaiting_interviewer", calendar_event_id: null, attention: null });
+    expect(event()).toMatchObject({ start: time.start, attendees: ["rachel.stone@example.com"], accepted: [] });
+    expect((await active(i)).length).toBeGreaterThanOrEqual(3);
+    expect(await mails("approve:%")).toEqual([]);
+    expect(await statusOf(3)).toBe("shortlisted");
+    // Nothing changes until she answers, and a repeat click sends no second invite.
+    google.interviewer = "tentative";
+    await runSchedulingJobs();
+    await pick(i, time.start);
+    expect((await current(3)).status).toBe("awaiting_interviewer");
+    expect(google.created.filter((key) => key.startsWith("confirm:"))).toHaveLength(1);
+  });
+
+  it("books it on the interviewer's Yes, in the same event", async () => {
+    const { time } = await later();
+    google.interviewer = "accepted";
+    await runSchedulingJobs();
+    const after = await current(3);
+    expect(after).toMatchObject({ status: "confirmed", meet_link: expect.any(String), attention: null });
+    expect([...google.events.entries()]).toEqual([[after.calendar_event_id, expect.objectContaining({
+      start: time.start, title: expect.stringMatching(/^Niural interview/), attendees: ["rachel.stone@example.com", "priya.nair@example.com"],
+    })]]);
+    expect(await statusOf(3)).toBe("in_interview");
+    google.answer = "accepted";
+    await runSchedulingJobs();
+    expect((await current(3)).candidate_rsvp).toBe("accepted");
+    await transition(db, { applicationId: app(3), to: "rejected", actor: human, reason: "Not a fit" });
+    await cancelInterviews(app(3));
+    expect(google.events.size).toBe(0);
+    expect(google.notified).toHaveLength(1);
+  });
+
+  it.each(["guest", "lost answer"])("finishes the booking later when adding the candidate fails: %s", async (kind) => {
+    const { i } = await later();
+    google.interviewer = "accepted";
+    if (kind === "guest") google.fail = (call) => call === "guest";
+    else google.loseAnswer = "guest";
+    await runSchedulingJobs();
+    expect(await current(3)).toMatchObject({ status: "confirmed", calendar_event_id: null, attention: expect.stringMatching(/try again/) });
+    Object.assign(google, { fail: null, loseAnswer: null });
+    await runSchedulingJobs();
+    expect(await current(3)).toMatchObject({ calendar_event_id: expect.any(String), attention: null });
+    expect([...google.events.values()].map((e) => e.attendees)).toEqual([["rachel.stone@example.com", "priya.nair@example.com"]]);
+    expect(await active(i, "confirmed")).toHaveLength(1);
+  });
+
+  it.each(["declined", "cancelled"])("tells the candidate once when the interviewer's answer is %s, and never shows that time again", async (answer) => {
+    const { i, time } = await later();
+    google.interviewer = answer;
+    await runSchedulingJobs();
+    await runSchedulingJobs();
+    expect(await current(3)).toMatchObject({ status: "awaiting_candidate", attention: null, nudge_sent_at: null });
+    const [mail, ...more] = await mails("refused:%");
+    expect(more).toEqual([]);
+    expect(mail).toMatchObject({ recipient: "priya.nair@example.com", body: expect.stringContaining(`/interview/${i.candidate_token}`) });
+    expect(event()).toBeUndefined();
+    const free = await list(i);
+    expect([...free.soon, ...free.later].some((t) => overlaps(t, time))).toBe(false);
+    // Another choice still works.
+    google.interviewer = "needs_action";
+    expect((await pick(i, free.later[0].start)).status).toBe("awaiting_interviewer");
+  });
+
+  it("tells a recruiter after three refusals and after 48 hours of silence", async () => {
+    const { i } = await later();
+    const old = (await current(3)).requests.map((r) => ({ ...r, at: new Date(Date.now() - 50 * 3_600_000).toISOString() }));
+    await db.query("update interviews set requests = $2 where id = $1", [i.id, JSON.stringify(old)]);
+    await runSchedulingJobs();
+    expect((await current(3)).attention).toMatch(/has not answered/);
+    for (let n = 0; n < 3; n++) {
+      google.interviewer = "declined";
+      await runSchedulingJobs();
+      if (n < 2) await pick(i, (await list(i)).later[n * 5].start);
+    }
+    expect(await current(3)).toMatchObject({ status: "awaiting_candidate", attention: expect.stringMatching(/said no to 3 times/) });
+  });
+
+  it("tells the candidate when the time passes without an answer", async () => {
+    const { i } = await later();
+    await db.query("update interview_slots set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where interview_id = $1 and status = 'awaiting_interviewer'", [i.id]);
+    await runSchedulingJobs();
+    expect(await current(3)).toMatchObject({ status: "awaiting_candidate", attention: expect.stringMatching(/did not answer before/) });
+    expect(await mails("refused:%")).toHaveLength(1);
+    expect(event()).toBeUndefined();
+  });
+
+  it.each(["suggested", "soon", "later"])("withdraws the invite when the candidate changes to another time: %s", async (kind) => {
+    const { i } = await later();
+    const free = await list(i);
+    if (kind === "suggested") {
+      await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+      await settle(i.id);
+    } else await pick(i, (kind === "soon" ? free.soon : free.later)[10].start);
+    const after = await current(3);
+    expect(after.status).toBe(kind === "later" ? "awaiting_interviewer" : "confirmed");
+    // The old invite is gone and she was told.
+    expect(google.notified).toHaveLength(1);
+    expect([...google.events.values()].filter((e) => e.attendees.length)).toHaveLength(1);
+    expect(await active(i, "awaiting_interviewer")).toHaveLength(kind === "later" ? 1 : 0);
+  });
+
+  it("removes the invite when the candidate is rejected while waiting", async () => {
+    await later();
+    await transition(db, { applicationId: app(3), to: "rejected", actor: human, reason: "Not a fit" });
+    await cancelInterviews(app(3));
+    expect(google.events.size).toBe(0);
+  });
+
+  it("answers a later time only through the invite, not the approval page", async () => {
+    const { i } = await later();
+    const [slot] = await active(i, "awaiting_interviewer");
+    await expect(approveTime(db, i.interviewer_token, slot.id)).rejects.toThrow(/calendar invite/);
+    await expect(refuse(i, "no")).rejects.toThrow(/calendar invite/);
+    expect(renderToStaticMarkup(createElement(InterviewerView, { interview: await current(3), slots: await slotsOf(db, i.id) }))).toMatch(/answer the calendar invite/);
+  });
+
+  it("limits how many invites one link can cause", async () => {
+    const { i } = await later();
+    const times = (await list(i)).later;
+    for (let n = 0; n < 5; n++) await pick(i, times[n * 6].start);
+    await expect(pickOpenTime(db, i.candidate_token, times[40].start.toISOString(), null)).rejects.toThrow(/contact the recruiting team/);
+  });
+
+  it("does not send the reminder right after a refusal", async () => {
+    const { i } = await later();
+    await age(i, "offered_at", 60);
+    google.interviewer = "declined";
+    await runSchedulingJobs();
+    expect(await mails("refused:%")).toHaveLength(1);
+    expect(await mails("nudge:%")).toEqual([]);
+  });
+
+  it("shows later weeks only behind the checkbox, and still works without Google", async () => {
+    const i = await offered();
+    const html = (open: Awaited<ReturnType<typeof list>> | null, slots: Awaited<ReturnType<typeof slotsOf>>) =>
+      renderToStaticMarkup(createElement(CandidateView, { interview: i, slots, open }));
+    const free = await list(i);
+    const page = html(free, await slotsOf(db, i.id));
+    expect(page).toContain("Suggested");
+    expect(page).toContain(free.soon[0].start.toISOString());
+    expect(page).toMatch(/find a time that works for you\?/);
+    expect(page).not.toContain(free.later[0].start.toISOString());
+    expect(html(null, await slotsOf(db, i.id))).toMatch(/only show the suggested times/);
+    expect(await renderToStaticMarkup(await SchedulingPanel({ applicationId: app(3) }))).toContain("Waiting for");
+  });
 });

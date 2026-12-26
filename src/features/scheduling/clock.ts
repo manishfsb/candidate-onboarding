@@ -1,0 +1,27 @@
+/** Dates and clock times. No settings in here, because the browser uses it too. */
+
+export const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function formatter(timezone: string) {
+  let found = formatters.get(timezone);
+  if (!found) {
+    found = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone, hourCycle: "h23",
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+    });
+    formatters.set(timezone, found);
+  }
+  return found;
+}
+
+/** The date and the minutes after midnight that a clock in this time zone shows. */
+export function clock(at: Date, timezone: string): { day: string; minutes: number } {
+  const p = Object.fromEntries(formatter(timezone).formatToParts(at).map((part) => [part.type, part.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, minutes: Number(p.hour) * 60 + Number(p.minute) };
+}
+
+export const addDays = (day: string, n: number) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+export const weekdayOf = (day: string): Weekday => WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()];

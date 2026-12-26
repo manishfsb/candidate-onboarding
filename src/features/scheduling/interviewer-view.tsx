@@ -1,4 +1,5 @@
 import { approve, decline } from "./actions";
+import { isInvited } from "./events";
 import { MessageForm, PickForm } from "./forms";
 import { When } from "./local-times";
 import { MAX_MESSAGE } from "./reading";
@@ -21,6 +22,14 @@ export function InterviewerView({ interview: i, slots }: { interview: Interview;
           <strong><When start={booked.starts_at.toISOString()} end={booked.ends_at.toISOString()} fallback={zone} /></strong>
           <p>The invite is on your calendar and was sent to {i.candidate_name}.</p>
         </div>
+      </div>
+    );
+
+  if (open && asked.some((slot) => isInvited(i, slot.id)))
+    return (
+      <div className={s.page}>
+        <h1>Please answer the calendar invite</h1>
+        <p className={s.intro}>{i.candidate_name} chose a time and it is in your Google Calendar. Answer Yes to book it, or No and they will choose again.</p>
       </div>
     );
 

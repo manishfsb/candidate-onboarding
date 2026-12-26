@@ -41,28 +41,35 @@ const interviewerLink = (i: Interview) => `${config.appUrl()}/interview/review/$
 const roundName = (i: Interview) => (i.round > 1 ? `interview (round ${i.round})` : "interview");
 const minutes = config.scheduling.slotMinutes;
 
-export function offerEmail(i: Interview, times: Date[]) {
+export function offerEmail(i: Interview) {
   return compose({
     subject: `Choose a time for your ${i.job_title} interview`,
     name: i.candidate_name,
     before: [
       `We would like to invite you to a ${minutes}-minute video ${roundName(i)} with ${i.interviewer_name} for the ${i.job_title} role.`,
-      "These times are held for you:",
+      `Please choose a time that suits you. The page shows when ${i.interviewer_name} is free over the next two weeks, in your own time zone.`,
     ],
-    times: times.map((t) => formatTime(t, i.candidate_timezone ?? i.interviewer_timezone)),
     button: { label: "Choose a time", url: candidateLink(i) },
-    after: ["The page shows each time in your own time zone. If none of them work, you can ask for another time there."],
+    after: ["As soon as you choose, we will send you a calendar invite with the video link."],
   });
 }
 
-export function nudgeEmail(i: Interview, times: Date[]) {
+export function refusedEmail(i: Interview, time: string) {
+  return compose({
+    subject: `Please choose another time for your ${i.job_title} interview`,
+    name: i.candidate_name,
+    before: [`${i.interviewer_name} cannot make ${time}. We are sorry about that.`, "The page shows the times that are free now."],
+    button: { label: "Choose another time", url: candidateLink(i) },
+  });
+}
+
+export function nudgeEmail(i: Interview) {
   return compose({
     subject: `Reminder: choose a time for your ${i.job_title} interview`,
     name: i.candidate_name,
-    before: [`We are still holding these times for your ${roundName(i)} with ${i.interviewer_name}:`],
-    times: times.map((t) => formatTime(t, i.candidate_timezone ?? i.interviewer_timezone)),
+    before: [`You have not chosen a time for your ${roundName(i)} with ${i.interviewer_name} yet. It takes less than a minute.`],
     button: { label: "Choose a time", url: candidateLink(i) },
-    after: ["If none of them work, you can ask for another time on the same page."],
+    after: ["If none of the times work, you can ask for another one on the same page."],
   });
 }
 

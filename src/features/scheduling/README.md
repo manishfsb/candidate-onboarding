@@ -6,15 +6,17 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
 
 1. A shortlist, by Claude or a person, calls `beginScheduling()`.
 2. Code finds free 45-minute times on the interviewer's Google Calendar in the next 5 business days and holds 3 to 5 of them.
-3. The candidate gets an email with a private link and picks a time, or writes what suits them.
-4. A picked time becomes a Google Calendar event with a Meet link. Google emails the invite. The other holds are removed.
-5. For another time, Claude reads the message, code finds matching free times, and the interviewer approves or declines by link. A declined reason limits the next search.
-6. A timed job sends the reminder, reads the Yes from Google Calendar, and finishes anything that failed.
+3. The candidate gets an email with a "Choose a time" button. The page is a week calendar with the held times as suggestions and every other free time in the two weeks after the email. It never shows what the interviewer is doing.
+4. A picked time is booked at once. It becomes a Google Calendar event with a Meet link, the interviewer is down as Yes, and Google emails the candidate an invite. The holds are removed.
+5. If nothing fits, a checkbox opens two more weeks. A time there sends the interviewer a calendar invite. Their Yes books it and adds the candidate to the same event. After a No, the candidate gets an email to choose again, and that time is not offered to them again.
+6. For anything else there is a text box. Claude reads the message, code finds matching free times, and the interviewer approves or declines by link. A declined reason limits the next search.
+7. A timed job sends the reminder, reads the answers from Google Calendar, and finishes anything that failed.
 
 ## Two candidates can never get the same time
 
 - **Postgres decides.** The `no_overlapping_slots` rule refuses any two active times that overlap for one interviewer, even when two requests arrive in the same instant. The app then tries the next free time.
-- **Times stay held until the final choice.** All offered times are held in the database and shown as tentative events in Google Calendar, so people who book the interviewer directly see them as busy.
+- **Free times that are not held are checked twice.** The page reads the calendar when it opens, and again when someone picks a time. If two candidates pick the same one, Postgres accepts the first and the other is asked to choose again.
+- **Suggested times stay held until the final choice.** They are held in the database and shown as tentative events in Google Calendar, so people who book the interviewer directly see them as busy.
 - **Interviewers who share one calendar** also wait for each other and check each other's times.
 - **Google is updated after the database.** If Google fails, the booking is kept and the step is retried. The same time always gets the same Google event id, so a retry cannot create a second event. The id is saved as `pending:...` before the call, so an event whose answer was lost can still be removed. Use `isPlaced()` in `events.ts` to check that Google confirmed it.
 
@@ -23,6 +25,8 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
 | Step | Done by | A person decides |
 |---|---|---|
 | Find free times, hold them, send them | Rule | - |
+| Book a free time in the first two weeks | Rule | - |
+| Ask about a later time, read the answer, tell the candidate | Rule | Interviewer answers the invite |
 | Read "Thursday after 3, I'm in London" | Claude. Code checks the quote, dates, hours and time zone | Interviewer approves the time |
 | Read why an interviewer declined | Claude, checked the same way | Interviewer |
 | Withdrawal, question, adjustment or unclear message | Claude sorts it | Recruiter replies |
@@ -45,4 +49,7 @@ If Claude fails, the message goes to a recruiter and the first times stay availa
 - Holidays are US federal holidays for every interviewer.
 - A meeting added to the interviewer's calendar on top of a held time is not noticed when the candidate picks it.
 - After booking, a change request goes to the recruiter.
+- An interviewer who changes their own answer to No after the booking is not noticed.
+- Google may still ask a guest to answer when they were added as Yes. That depends on their calendar settings.
+- Links in emails use `APP_URL`, so they open for other people only when the app is deployed.
 - Two interviewers on one calendar are recognised by an empty setting, `GOOGLE_CALENDAR_ID` or the same address. The word `primary` and the address of that same account are not recognised as one calendar, so leave the interviewer's `calendar_id` empty for the default one.

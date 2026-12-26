@@ -50,7 +50,7 @@ export async function SchedulingPanel({ applicationId }: { applicationId: string
 function headline(i: Interview) {
   switch (i.status) {
     case "awaiting_candidate": return i.offered_at ? `Waiting for ${i.candidate_name} to choose a time` : i.flagged_at ? "The invitation may not have arrived" : "Finding times";
-    case "awaiting_interviewer": return `Waiting for ${i.interviewer_name} to approve a new time`;
+    case "awaiting_interviewer": return `Waiting for ${i.interviewer_name} to confirm a time`;
     case "confirmed": return "Booked";
     case "completed": return "Interview finished";
     case "cancelled": return "Cancelled";
@@ -75,7 +75,7 @@ function InterviewCard({ i, slots }: { i: Interview; slots: Awaited<ReturnType<t
             <li key={slot.id}>
               <LocalTime at={slot.starts_at} />{" "}
               <span className={s.sub}>
-                {slot.status === "held" ? "held for the candidate" : slot.status === "awaiting_interviewer" ? "waiting for approval" : "confirmed"}
+                {slot.status === "held" ? "held for the candidate" : slot.status === "awaiting_interviewer" ? "waiting for the interviewer" : "confirmed"}
               </span>
             </li>
           ))}
@@ -125,7 +125,7 @@ function Message({ r, i }: { r: TimeRequest; i: Interview }) {
     <div className={s.request}>
       <p>
         <strong>{r.from === "candidate" ? i.candidate_name : i.interviewer_name}</strong>{" "}
-        {r.from === "candidate" ? "wrote" : r.text ? "declined" : "declined without a reason"}{" "}
+        {r.invite ? "chose a later time" : r.from === "candidate" ? "wrote" : r.text ? "declined" : "declined without a reason"}{" "}
         <span className={s.sub}><LocalTime at={new Date(r.at)} /></span>
       </p>
       {r.text && <blockquote className={s.quote}>{r.text}</blockquote>}
@@ -138,7 +138,10 @@ function Message({ r, i }: { r: TimeRequest; i: Interview }) {
           </span> {r.is_mock && <MockLabel />}
         </p>
       )}
-      <p className={s.sub}>{r.done ? r.outcome : "Being answered"}</p>
+      <p className={s.sub}>
+        {r.invite && <><LocalTime at={new Date(r.proposed[0])} />. </>}
+        {r.done ? r.outcome : "Being answered"}
+      </p>
     </div>
   );
 }

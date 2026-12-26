@@ -27,6 +27,12 @@ export interface TimeRequest {
   before_booking?: boolean;
   /** A recruiter was told that the interviewer has not answered this. */
   flagged?: boolean;
+  /** The slot, when the candidate picked a later time and the interviewer answers by calendar invite. */
+  invite?: string;
+  /** When the interviewer said no to that invite, or let the time pass. */
+  refused_at?: string;
+  /** The candidate was emailed about the no. */
+  told?: boolean;
   /** Start times the interviewer was asked about. Never suggested again for this request. */
   proposed: string[];
 }

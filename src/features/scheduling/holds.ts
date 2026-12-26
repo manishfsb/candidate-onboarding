@@ -21,6 +21,16 @@ const calendarOf = (i: Interview) => {
   return [standard, (i.calendar_id || standard).toLowerCase()];
 };
 
+/** Times that are held or booked on this calendar, for any candidate. */
+export async function takenTimes(db: Db, i: Interview): Promise<TimeRange[]> {
+  const rows = await db.query<{ starts_at: Date; ends_at: Date }>(
+    `select s.starts_at, s.ends_at from interview_slots s join interviewers v on v.id = s.interviewer_id
+     where ${CALENDAR} = $2 and s.status <> 'released' and s.ends_at > now()`,
+    calendarOf(i),
+  );
+  return rows.map((s) => ({ start: s.starts_at, end: s.ends_at }));
+}
+
 /**
  * Reserves up to `count` of these times. Postgres refuses a time that overlaps another active
  * booking for the interviewer; the next best time is then tried.
@@ -37,12 +47,8 @@ export async function holdTimes(
     `select 1 from interviewers v where ${CALENDAR} = $2 order by v.id for no key update`,
     calendarOf(i),
   );
-  const taken = await t.query<{ starts_at: Date; ends_at: Date }>(
-    `select s.starts_at, s.ends_at from interview_slots s join interviewers v on v.id = s.interviewer_id
-     where ${CALENDAR} = $2 and s.status <> 'released' and s.ends_at > now()`,
-    calendarOf(i),
-  );
-  let free = times.filter((time) => !taken.some((s) => overlaps(time, { start: s.starts_at, end: s.ends_at })));
+  const taken = await takenTimes(t, i);
+  let free = times.filter((time) => !taken.some((s) => overlaps(time, s)));
   const held: TimeRange[] = [];
   while (held.length < count) {
     const picks = spread(free, count - held.length, i.interviewer_timezone);
