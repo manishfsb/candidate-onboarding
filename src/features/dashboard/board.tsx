@@ -128,7 +128,7 @@ export function CandidateBoard({ rows, filters, hasCandidates, url }: Props) {
   const size = useSyncExternalStore(listen, columns, () => 4);
   const matches = rows.filter(row => row.full_name.toLowerCase().includes(query.trim().toLowerCase()));
   const buckets = stageKeys.map(stage => ({stage, rows: matches.filter(r => r.stage === stage)}));
-  const filtered = !!(filters.stage || filters.from || filters.to || filters.status);
+  const filtered = !!(filters.stage || filters.from || filters.to);
   const visible = query.trim() || filtered ? buckets.filter(bucket => bucket.rows.length) : buckets;
   const current = Math.max(0, Math.floor(visible.findIndex(bucket => bucket.stage === focusStage) / size));
   const start = current * size;

@@ -4,7 +4,7 @@ import { useActionState, useEffect, useRef, useState } from "react";
 import { changeStatus } from "./actions";
 import type { BoardData } from "./candidates";
 import { Avatar, Icon } from "./icons";
-import { boardMoves } from "./overrides";
+import { boardMoves, MAX_NOTE } from "./overrides";
 import { stages, type Stage } from "./stages";
 import s from "./moves.module.css";
 
@@ -58,7 +58,7 @@ export function MoveDialog({ row, destination, onCancel, onSaved }: Props) {
           </select>}
       </div>
       <label>Decision note
-        <textarea name="note" required rows={3} readOnly={pending} value={note}
+        <textarea name="note" required maxLength={MAX_NOTE} rows={3} readOnly={pending} value={note}
           onChange={e => setNote(e.target.value)} placeholder="Explain your decision…"/>
       </label>
       {rejecting && <p>Reject this application? No email will be sent.</p>}

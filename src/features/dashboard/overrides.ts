@@ -3,6 +3,8 @@ import { boardStage, type Stage } from "./stages";
 
 const rejectable: Status[] = ["applied", "screened", "shortlisted", "in_interview"];
 
+export const MAX_NOTE = 2000;
+
 // Only label actions owned by this dashboard. Offer and interview controls belong to later phases.
 function labelFor(from: Status, to: Status) {
   if (to === "rejected" && rejectable.includes(from)) return "Reject";

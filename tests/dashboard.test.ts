@@ -123,6 +123,13 @@ describe("dashboard navigation", () => {
       .rejects.toThrow("redirect /admin/candidates?role=" + id(11) + "&from=2024-05-01");
   });
 
+  it("shows the filter from an older status link", async () => {
+    const html = await page({ status: "offer" });
+    expect(html).toContain('value="offer" selected="">Offer</option>');
+    expect(html).not.toMatch(/<form[^>]*hidden/);
+    expect((await listCandidates({ status: "offer", stage: "applied" })).filters.stage).toBe("applied");
+  });
+
   it("keeps search and list view when filtering shortlisted candidates with scores", async () => {
     const html = await page({ q: "Priya", stage: "shortlisted", view: "list" });
     expect(html).toContain("<table");
@@ -375,6 +382,11 @@ describe("job creation", () => {
     for (let i=0;i<2;i++) await expect(publishJob(null,form)).rejects.toThrow("redirect /admin/candidates");
     expect(await db.query("select title, responsibilities, interview_rounds from jobs where id = $1",[id(800)]))
       .toEqual([{ title:"Test job", responsibilities:["Design","Build"], interview_rounds:2 }]);
+    form.set("requirements", "SQL\nPython");
+    expect(await publishJob(null, form)).toMatchObject({
+      error: expect.stringMatching(/already used/), fields: { requirements: "SQL\nPython" },
+    });
+    expect(await db.query("select requirements from jobs where id = $1", [id(800)])).toEqual([{ requirements: ["SQL"] }]);
   });
 });
 
@@ -488,7 +500,10 @@ describe("status changes", () => {
     for (const note of [null, "  ", ""]) {
       expect(await submit(202, "screened", "shortlisted", note)).toMatchObject({ error: expect.stringMatching(/note/) });
     }
+    expect(await submit(202, "screened", "shortlisted", "x".repeat(2001))).toMatchObject({ error: expect.stringMatching(/2,000/) });
     expect(await decisions()).toEqual([]);
+    // Line breaks arrive as two characters each. The text box counts them as one.
+    expect(await submit(202, "screened", "shortlisted", "x\r\n".repeat(1000))).toHaveProperty("message");
   });
 
   it("refuses a malformed application ID before querying Postgres", async () => {

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { STATUS_LABELS, STATUSES, transition, type Status } from "@/lib/status";
-import { dashboardChoices } from "./overrides";
+import { dashboardChoices, MAX_NOTE } from "./overrides";
 
 const change = z.object({
   applicationId: z.uuid(),
@@ -27,6 +27,8 @@ export async function changeStatus(form: FormData) {
   if (typeof reason !== "string" || !reason.trim() || reason.includes("\0")) {
     return { error: "Enter a note explaining this change." };
   }
+  // Browsers send each line break as two characters but count it as one in the text box.
+  if (reason.replace(/\r\n/g, "\n").length > MAX_NOTE) return { error: `Shorten the note to ${MAX_NOTE.toLocaleString("en-US")} characters.` };
 
   const db = await getDb();
   const result = await db.tx(async (tx) => {
@@ -70,16 +72,25 @@ export async function publishJob(_: PublishError | null, form: FormData): Promis
   const base = job.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "job";
   const lines = (s: string) => s.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const slug = base + "-" + job.requestId.slice(0, 8);
+  const values = [
+    job.requestId, slug, job.title, job.team, job.location, job.experience_level, job.interviewer_id,
+    job.interview_rounds, job.summary, lines(job.responsibilities), lines(job.requirements),
+  ];
   try {
     const db = await getDb();
     await db.query(
       `insert into jobs (id, slug, title, team, location, experience_level, interviewer_id,
                          interview_rounds, summary, responsibilities, requirements)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-       on conflict (id) do nothing`,
-      [job.requestId, slug, job.title, job.team, job.location, job.experience_level, job.interviewer_id,
-       job.interview_rounds, job.summary, lines(job.responsibilities), lines(job.requirements)],
+       on conflict (id) do nothing`, values,
     );
+    // A double click sends the same job twice. Going back and editing a published form is a different job.
+    const [same] = await db.query(
+      `select 1 from jobs where id = $1 and slug = $2 and title = $3 and team = $4 and location = $5
+         and experience_level = $6 and interviewer_id = $7 and interview_rounds = $8 and summary = $9
+         and responsibilities = $10 and requirements = $11`, values,
+    );
+    if (!same) return { error: "This form was already used to publish a job. Open a new job form to publish another.", fields };
   } catch {
     return { error: "Could not publish this job. Check the interviewer and try again.", fields };
   }
