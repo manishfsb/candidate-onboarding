@@ -1,4 +1,5 @@
 import { MockLabel } from "@/components/panel";
+import { Icon } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
 import { getDb } from "@/lib/db";
 import { researchNow, screenNow } from "./actions";
@@ -6,7 +7,7 @@ import { AutoRefresh } from "./auto-refresh";
 import { experienceWarning } from "./experience";
 import { isConfirmed, STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
 import { RunButton } from "./run-button";
-import { isOptional, MAIN_WORK, MISSING_REQUIREMENT_CAP, type Level } from "./rubric";
+import { heldAtCap, isOptional, MAIN_WORK, MISSING_REQUIREMENT_CAP, pointsLost, scoreOf, shortName, waysToPass, type Level } from "./rubric";
 import type { StoredScreening } from "./score";
 import s from "./screening.module.css";
 
@@ -31,12 +32,14 @@ interface ResearchRow {
 
 const PLATFORMS = { linkedin: "LinkedIn", x: "X", github: "GitHub", portfolio: "Portfolio" };
 const LEVEL_LABELS: Record<Level, string> = {
-  strong: "Strong evidence",
-  solid: "Solid evidence",
-  partial: "Partly met",
+  strong: "Clearly shown",
+  solid: "Shown",
+  partial: "Partly shown",
   weak: "Only listed or implied",
-  none: "No evidence",
+  none: "Not on the resume",
 };
+/** Above this many missing items, a low score is not close. */
+const CLOSE_ITEMS = 2;
 const CONFIDENCE = {
   high: "High confidence",
   medium: "Medium confidence",
@@ -95,22 +98,24 @@ function NotScreened({ application, action }: { application: Application; action
   );
 }
 
+type Requirement = NonNullable<StoredScreening["requirements"]>[number];
+const nameOf = (r: Requirement) => (r.requirement === MAIN_WORK ? shortName(r.requirement) : r.label ?? shortName(r.requirement));
+
 function Screening({ row }: { row: ScreeningRow }) {
   const { result, score, threshold } = row;
   const [low, high] = result.score_range ?? [score, score];
   // The separate ratings disagree about whether this candidate passes.
   const borderline = low < threshold && high >= threshold;
   const experience = result.experience && experienceWarning(result.experience);
-  const missing = (result.requirements ?? []).filter(
-    (r) => r.level === "none" && !isOptional(r.requirement) && r.requirement !== MAIN_WORK,
-  );
+  const ratings = result.requirements ?? [];
+  const missing = ratings.filter((r) => r.level === "none" && !isOptional(r.requirement) && r.requirement !== MAIN_WORK);
   const passed = score >= threshold;
   return (
     <>
       <div className={s.score}>
         <strong>{score}</strong>
         <div>
-          <b>{passed ? "Meets" : "Below"}</b> the shortlist threshold of {threshold}
+          <b>{passed ? "Meets" : `${threshold - score} below`}</b> the threshold of {threshold}
           <div className={s.track} data-passed={passed} aria-hidden="true">
             <i style={{ width: `${score}%` }} />
             <u style={{ left: `${threshold}%` }} />
@@ -118,15 +123,10 @@ function Screening({ row }: { row: ScreeningRow }) {
         </div>
       </div>
       <p className={s.text}>{result.rationale}</p>
-      {borderline && (
+      {borderline && <Warning>Borderline: separate ratings gave {low} to {high}. Read the resume yourself.</Warning>}
+      {heldAtCap(ratings) && (
         <Warning>
-          Borderline: separate ratings gave {low} to {high}, on both sides of the threshold. Read the resume yourself.
-        </Warning>
-      )}
-      {missing.length > 0 && (
-        <Warning>
-          No evidence for a required item, so the score cannot go above {MISSING_REQUIREMENT_CAP}:{" "}
-          {missing.map((r) => r.requirement.replace(/\.$/, "")).join("; ")}.
+          Held at {MISSING_REQUIREMENT_CAP}, because the resume does not show: {missing.map(nameOf).join(", ")}.
         </Warning>
       )}
       {experience && !row.is_mock && <Warning>{experience}</Warning>}
@@ -138,50 +138,113 @@ function Screening({ row }: { row: ScreeningRow }) {
       {result.addressed_to_ai && (
         <Warning>This resume contains text aimed at an AI screener. It was ignored. Read the resume yourself.</Warning>
       )}
-      <div className={s.columns}>
-        <div>
-          <h3>Strengths</h3>
-          <Bullets items={result.strengths} kind="strengths" />
+      {ratings.length > 0 ? (
+        <Ratings ratings={ratings} score={score} threshold={threshold} />
+      ) : (
+        <div className={s.columns}>
+          <div>
+            <h3>Strengths</h3>
+            <Bullets items={result.strengths} kind="strengths" />
+          </div>
+          <div>
+            <h3>Gaps</h3>
+            <Bullets items={result.gaps} kind="gaps" />
+          </div>
         </div>
-        <div>
-          <h3>Gaps</h3>
-          <Bullets items={result.gaps} kind="gaps" />
-        </div>
-      </div>
-      {result.requirements && <Reasons requirements={result.requirements} />}
+      )}
       <p className={s.note}>
-        Scored <LocalTime at={row.created_at} />. AI advice only. A person makes every rejection and offer decision.
+        Scored <LocalTime at={row.created_at} />. AI advice only. A person decides.
       </p>
     </>
   );
 }
 
-function Reasons({ requirements }: { requirements: NonNullable<StoredScreening["requirements"]> }) {
-  const groups = [
-    { title: "Required", items: requirements.filter((r) => !isOptional(r.requirement)) },
-    { title: "Nice to have", items: requirements.filter((r) => isOptional(r.requirement)) },
-  ];
-  return (
-    <details className={s.reasons}>
-      <summary>How the score was reached</summary>
-      {groups.map(({ title, items }) => items.length > 0 && (
-        <div key={title}>
-          <h3>{title}</h3>
-          <ul>
-            {items.map((r, i) => (
-              <li key={i}>
-                <span>{r.requirement.replace(/^nice to have:\s*/i, "").replace(/\.$/, "")}</span>
-                <span className={s.level} data-level={r.level}>{LEVEL_LABELS[r.level]}</span>
-                <p>
-                  {r.reason}
-                  {r.evidence.length > 0 && <span> Evidence: {r.evidence.join("; ")}.</span>}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
+/** Every requirement once, the ones that decided a low score first. Opening one shows the evidence. */
+function Ratings({ ratings, score, threshold }: { ratings: Requirement[]; score: number; threshold: number }) {
+  const passed = score >= threshold;
+  const required = ratings.filter((r) => !isOptional(r.requirement));
+  const extra = ratings.filter((r) => isOptional(r.requirement));
+  const fits = (r: Requirement) => r.level === "strong" || r.level === "solid";
+  const missing = (r: Requirement) => (r.level === "none" || r.level === "weak") && r.requirement !== MAIN_WORK;
+  const shown = <Group title="Shown" items={required.filter(fits)} />;
+  const nice = extra.length > 0 && (
+    <details className={s.extra}>
+      <summary>Nice to have: {extra.filter(fits).length} of {extra.length} shown</summary>
+      <Rows items={extra} />
     </details>
+  );
+  if (passed) return <>{shown}<Group title="Weaker or missing" items={required.filter((r) => !fits(r))} />{nice}</>;
+
+  // Older scores may follow other rules, and then the points would be wrong.
+  const exact = scoreOf(ratings) === score;
+  const lost = (r: Requirement) => pointsLost(r, ratings);
+  const lowest = [...required].sort((a, b) => lost(b) - lost(a));
+  const gaps = lowest.filter(missing);
+  const ways = exact ? waysToPass(ratings, threshold) : null;
+  const close = ways !== null && ways.count <= CLOSE_ITEMS;
+  const need = ways && (ways.count === gaps.length ? (gaps.length === 1 ? "this" : `all ${gaps.length}`) : `any ${ways.count}`);
+  return (
+    <>
+      <div className={close ? s.close : undefined}>
+        <Group title={close ? "Worth asking" : "Missing from the resume"} items={gaps} lost={exact ? lost : undefined} reasons
+          note={ways ? `${close ? "" : "Not close. "}Confirming ${need} would lift the score to ${threshold} or more.` : undefined} />
+      </div>
+      <Group title="Weaker points" items={lowest.filter((r) => !fits(r) && !missing(r))} lost={exact ? lost : undefined} reasons />
+      {shown}
+      {nice}
+    </>
+  );
+}
+
+interface RowsProps {
+  items: Requirement[];
+  /** Points taken off the score. */
+  lost?: (r: Requirement) => number;
+  /** Shows each reason without opening the row. */
+  reasons?: boolean;
+}
+
+function Group({ title, note, ...rows }: RowsProps & { title: string; note?: string }) {
+  if (!rows.items.length) return null;
+  return (
+    <div className={s.group}>
+      <h3>{title} {note && <span>{note}</span>}</h3>
+      <Rows {...rows} />
+    </div>
+  );
+}
+
+function Rows({ items, lost, reasons }: RowsProps) {
+  return (
+    <ul className={s.ratings}>
+      {items.map((r, i) => {
+        // The mark already says that nothing was found.
+        const reason = reasons && r.level !== "none";
+        return (
+          <li key={i}>
+            <details>
+              <summary>
+                <span className={s.mark} data-level={r.level} title={LEVEL_LABELS[r.level]}>
+                  {(r.level === "strong" || r.level === "solid") && <Icon name="check" size={12} />}
+                  {r.level === "none" && <Icon name="x" size={11} />}
+                </span>
+                <span>
+                  <span className="sr-only">{LEVEL_LABELS[r.level]}: </span>
+                  <span className={s.name}>{nameOf(r)}</span>
+                </span>
+                {lost && <span className={s.lost} title="Points taken off the score">−{Math.round(lost(r))}</span>}
+                {reason && <span className={s.reason}>{r.reason}</span>}
+              </summary>
+              <div className={s.proof}>
+                {!reason && <p>{r.reason}</p>}
+                {r.requirement !== MAIN_WORK && <p><b>Asked for:</b> {r.requirement.replace(/^nice to have:\s*/i, "")}</p>}
+                {r.evidence.length > 0 && <Bullets items={r.evidence} />}
+              </div>
+            </details>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -230,39 +293,46 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
 
 function Findings({ row }: { row: ResearchRow }) {
   const { brief, profiles, discrepancies } = row.result;
-  const confirmed = profiles.some(isConfirmed);
+  const found = profiles.filter((p) => p.confidence !== "no_match");
+  const absent = profiles.filter((p) => p.confidence === "no_match");
   return (
     <>
       <p className={s.text}>{brief}</p>
-      <ul className={s.profiles}>
-        {profiles.map((profile, i) => (
-          <li key={i}>
-            <header>
+      {discrepancies.length > 0 && (
+        <>
+          <h3 className={s.differs}>Differences from the resume</h3>
+          <ul className={s.conflicts}>
+            {discrepancies.map((d, i) => (
+              <li key={i} data-severity={d.severity}>
+                <strong>{d.severity === "major" ? "Major" : "Minor"}</strong>: the resume says “{d.resume_says}”, online says
+                “{d.online_says}”. <Source url={d.source_url} label="Source" />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <div className={s.profiles}>
+        {found.map((profile, i) => (
+          <details key={i} open={isConfirmed(profile)}>
+            <summary>
               {PLATFORMS[profile.platform]}
               <span className={s.level} data-level={profile.confidence}>{CONFIDENCE[profile.confidence]}</span>
-              <Source url={profile.url} label="Open profile" />
-            </header>
-            <p>{profile.match_reason}</p>
+            </summary>
+            <p>{profile.match_reason} <Source url={profile.url} label="Open profile" /></p>
             {profile.findings.length > 0 && <Bullets items={profile.findings} />}
-          </li>
+          </details>
         ))}
-      </ul>
-      {(confirmed || discrepancies.length > 0) && <h3>Differences from the resume</h3>}
-      {confirmed && !discrepancies.length && <p className={s.text}>None found.</p>}
-      {discrepancies.length > 0 && (
-        <ul className={s.conflicts}>
-          {discrepancies.map((d, i) => (
-            <li key={i} data-severity={d.severity}>
-              <strong>{d.severity === "major" ? "Major" : "Minor"}</strong>: the resume says “{d.resume_says}”, online says
-              “{d.online_says}”. <Source url={d.source_url} label="Source" />
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className={s.note}>
-        Researched <LocalTime at={row.created_at} />
-        {!confirmed && ". No profile was confirmed, so nothing could be compared with the resume"}.
-      </p>
+        {absent.length > 0 && (
+          <details>
+            <summary>
+              {absent.map((p) => PLATFORMS[p.platform]).join(", ")}
+              <span className={s.level}>{CONFIDENCE.no_match}</span>
+            </summary>
+            {absent.map((p, i) => <p key={i}>{PLATFORMS[p.platform]}: {p.match_reason}</p>)}
+          </details>
+        )}
+      </div>
+      <p className={s.note}>Researched <LocalTime at={row.created_at} /></p>
     </>
   );
 }

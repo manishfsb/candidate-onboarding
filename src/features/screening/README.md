@@ -5,15 +5,17 @@
 `startScreening(applicationId)` in `src/lib` claims the work and calls `screenApplication`.
 
 1. **Read.** Claude sees each PDF page, so columns and scans work. `mammoth` turns DOCX files into text. Clickable links are collected from both. Pictures (JPEG, PNG) are refused with a message asking for a PDF.
-2. **Extract.** Claude lists facts only: skills, education, jobs with dates, achievements, and any total years the candidate claims. Code adds up the years from the job dates (`experience.ts`), counting overlaps once.
+2. **Extract.** Claude lists facts only: skills, education, jobs with dates and what was done in each, achievements, and any total years the candidate claims. Code adds up the years from the job dates (`experience.ts`), counting overlaps once.
 3. **Remove.** Code removes the name, contact details, graduation years and job dates. Each job keeps its length, such as "2.3 years".
 4. **Score.** Claude rates each job requirement three separate times and must name the facts behind each rating. Code takes the middle rating of each and calculates the score, so the same ratings always give the same score. A requirement about years cannot be rated higher than the job dates allow, and a claim without dates counts as weak. The points are in `rubric.ts`. An identical resume for an identical job reuses its earlier score.
-5. **Explain.** A last request writes the strengths, gaps and rationale from the checked ratings. Code drops a strength or gap that its rating does not support. If this request fails, the score is kept and the reasons for each rating are shown instead.
+5. **Explain.** A last request writes the strengths, gaps, a rationale of at most 30 words and a short name for each requirement, from the checked ratings. Code drops a strength or gap that its rating does not support. If this request fails, the score is kept and the reasons for each rating are shown instead.
 6. **Save.** The score and the status change are saved in one transaction. A score at or above the job's `shortlist_threshold` moves the candidate to Shortlisted. A lower score stays in Screened. AI never rejects anyone. The default threshold is 60.
 
 After the points or a job's threshold change, run `npm run scores:recalculate`. It uses the saved ratings, so it makes no AI calls. It can shortlist someone who now passes, but never moves anyone back or changes a person's decision. It starts no research. Add `-- --research` to research everyone who is shortlisted and has none.
 
 `npm run eval:screening` checks the scoring against the real model. It needs `ANTHROPIC_API_KEY` and costs money.
+
+The panel shows each requirement once, with the points it took off a low score. Opening a row shows the full requirement and the evidence. Below the threshold, code works out how many of the items missing from the resume would have to be confirmed to pass (`waysToPass` in `rubric.ts`). If that is one or two, they appear under "Worth asking". Otherwise the panel says "Not close".
 
 The panel warns the recruiter when the claimed years are at least one year above the job dates, or when dates are missing.
 
@@ -35,6 +37,7 @@ Research starts by itself when a candidate is shortlisted, by AI or by a person.
 - Private, new or rarely indexed profiles are not found.
 - Confidence levels are Claude's judgment. A recruiter should open the link before relying on it.
 - School and employer names still reach the scoring step and can carry bias.
+- Two readings of the same resume can differ. In one comparison the same candidate scored 61 and 74, because Claude noted different details from the resume. "Borderline" compares only the three ratings of one reading, so it does not catch this.
 - Claude's ratings can still differ between runs. The panel marks a candidate as borderline when the three ratings fall on both sides of the threshold.
 - Year-only dates such as "2020 - 2024" can be off by about half a year.
 - Internships and part-time jobs count at full length in the total. Claude judges which jobs are relevant.
@@ -42,7 +45,7 @@ Research starts by itself when a candidate is shortlisted, by AI or by a person.
 
 ## Model
 
-Every request uses `claudeModel` in `src/lib/config.ts`, now Claude Haiku 5.5 because of its low price. It passed all 10 checks in `npm run eval:screening` on 2026-12-25, for about 3 cents. `npm run eval:research` checks identity matching with invented people and pages: the right person, a namesake, an uncertain match, a conflict in dates, instructions on a page and a link that cannot be opened. All 6 passed, after one check was corrected. The search step itself is not covered. Real research ran on three invented candidates and correctly confirmed no profile, for about 5 cents each. No larger model has been compared. To compare, change that line and run `npm run eval:screening` again. Haiku cannot pass a declined request to another model, so a declined resume goes to a person.
+Every request uses `claudeModel` in `src/lib/config.ts`, now Claude Haiku 5.5 because of its low price. It passed all 11 checks in `npm run eval:screening` on 2026-12-27, for about 4 cents. One of them checks that work described only as a job duty counts as evidence. `npm run eval:research` checks identity matching with invented people and pages: the right person, a namesake, an uncertain match, a conflict in dates, instructions on a page and a link that cannot be opened. All 6 passed, after one check was corrected. The search step itself is not covered. Real research ran on three invented candidates and correctly confirmed no profile, for about 5 cents each. No larger model has been compared. To compare, change that line and run `npm run eval:screening` again. Haiku cannot pass a declined request to another model, so a declined resume goes to a person.
 
 ## Mocks
 

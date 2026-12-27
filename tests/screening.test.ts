@@ -11,7 +11,7 @@ import { recalculate } from "@/features/screening/recalculate";
 import { asksForYears, experienceWarning, highestLevelForYears, measureExperience } from "@/features/screening/experience";
 import { BRIEF_SYSTEM, checkResearch, joinBrief, webUrl } from "@/features/screening/research";
 import { parseResume } from "@/features/screening/resume";
-import { computeScore, criteriaFor, middleLevel, type Level } from "@/features/screening/rubric";
+import { computeScore, criteriaFor, heldAtCap, MAIN_WORK, middleLevel, pointsLost, scoreOf, shortName, waysToPass, type Level } from "@/features/screening/rubric";
 import { extractFacts, factsForScoring, fingerprint, RATING_RUNS, resumeLinks, scoreResume, SUMMARY_SYSTEM, type Facts } from "@/features/screening/score";
 import * as aiAdapter from "@/lib/adapters/ai";
 import { saveFile } from "@/lib/adapters/storage";
@@ -69,7 +69,7 @@ const facts = (over: Partial<Facts> = {}): Facts => ({
   name_on_resume: "Sam Rivera",
   links: [],
   education: ["BA, Example State University, 2016"],
-  roles: [{ employer: "Fernhill Labs", title: "Operations Lead", dates: "2020 - present", start: "2020", end: "present" }],
+  roles: [{ employer: "Fernhill Labs", title: "Operations Lead", dates: "2020 - present", start: "2020", end: "present", work: [] }],
   achievements: ["Cut reply time from 9 hours to 2"],
   ...over,
 });
@@ -91,6 +91,7 @@ const summary = {
   strengths: [{ requirement: 1, text: "Strong SQL" }],
   gaps: [{ requirement: 5, text: "No payroll experience" }],
   rationale: "The candidate fits.",
+  labels: [{ requirement: 1, text: "Years in operations" }, { requirement: 2, text: "Shipped AI workflow" }],
 };
 /** One answer for each of the three rating runs, then the explanation. */
 const assess = (levels: string, evidence?: string[]) => [
@@ -281,7 +282,7 @@ describe("scoring", () => {
     expect(text).not.toMatch(/sam\s+rivera|sam\.rivera|555|7946|https|linkedin|20\d\d - |201[1268]|present/i);
     expect(visible.education[0]).toBe("BA Economics, Example State University");
     expect(visible.achievements[1]).toBe("Samantha at Ernst & Young saved $2,000,000");
-    expect(visible.roles[0]).toEqual({ employer: "Fernhill Labs", title: "Operations Lead", length: expect.stringMatching(/^[\d.]+ years$/) });
+    expect(visible.roles[0]).toEqual({ employer: "Fernhill Labs", title: "Operations Lead", length: expect.stringMatching(/^[\d.]+ years$/), work: [] });
   });
 
   it("gives step 2 the job and the cleaned facts, and not the resume, name or threshold", async () => {
@@ -295,6 +296,32 @@ describe("scoring", () => {
     expect(score.prompt).not.toMatch(/Sam Rivera|threshold|2016/);
     // Untrusted text cannot close its own tag.
     expect(score.prompt.match(/<\/candidate_facts>/g)).toHaveLength(1);
+  });
+
+  it("rates work that the resume describes only as a duty of a job", async () => {
+    const id = await newApplication();
+    const role = facts().roles[0];
+    answers(
+      facts({ roles: [{ ...role, work: ["Sam Rivera integrated CodeLlama models"] }, { ...role, employer: "Not stated", work: ["Kept the website up to date"] }] }),
+      assess("solid solid solid solid solid", ["R1.1"]), report(),
+    );
+    await startScreening(id);
+    const { prompt } = generateObject.mock.calls[1][0];
+    expect(prompt).toContain('"R1.1": "Fernhill Labs: the candidate integrated CodeLlama models"');
+    expect(prompt).toContain('"R2.1": "Operations Lead: Kept the website up to date"');
+    const { screenings: [{ score, result }] } = await stateOf(id);
+    expect(score).toBe(80); // A duty counts as evidence, unlike a skill that is only listed.
+    expect(JSON.stringify(result.requirements)).toContain("CodeLlama");
+  });
+
+  it("tells the recruiter which missing items would change a low score", async () => {
+    const id = await newApplication();
+    answers(facts(), assess("strong none solid solid solid"));
+    await startScreening(id);
+    const html = await panel(id);
+    expect(html).toContain("7 below");
+    expect(html).toContain("Worth asking <span>Confirming this would lift the score to 75 or more.</span>");
+    expect(html).toContain("−20");
   });
 
   it("keeps resume text out of the system prompt and inside its tag", async () => {
@@ -329,7 +356,7 @@ describe("scoring", () => {
 describe("years of experience", () => {
   const NOW = new Date("2026-12-25T00:00:00Z");
   const job = (dates: string | null, start: string | null, end: string | null, employer = "Fernhill Labs") => ({
-    employer, title: "Operations Lead", dates, start, end,
+    employer, title: "Operations Lead", dates, start, end, work: [],
   });
   const total = (...roles: ReturnType<typeof job>[]) => measureExperience(roles, null, NOW).experience.calculated;
 
@@ -442,6 +469,43 @@ describe("score arithmetic", () => {
     expect(score("none none none none")).toBe(0);
   });
 
+  describe("explaining a low score", () => {
+    const rated = (levels: string) => {
+      const names = ["A", "B", "C", "Nice to have: D", MAIN_WORK];
+      return (levels.split(" ") as Level[]).map((level, i) => ({ requirement: names[i], level }));
+    };
+
+    it("counts the items that would have to be confirmed, for any choice of them", () => {
+      expect(waysToPass(rated("solid none solid none partial"), 60)).toMatchObject({ count: 1, items: [{ requirement: "B" }] });
+      // B alone would pass from "none", but C adds less, so one of them is not always enough.
+      expect(scoreOf(rated("solid solid weak none partial"))).toBeGreaterThanOrEqual(58);
+      expect(waysToPass(rated("solid none weak none partial"), 58)).toMatchObject({ count: 2 });
+      expect(waysToPass(rated("solid none weak none partial"), 53)).toMatchObject({ count: 1, items: [{ requirement: "B" }, { requirement: "C" }] });
+    });
+
+    it("promises nothing when missing items are not the problem", () => {
+      expect(waysToPass(rated("partial partial partial none partial"), 60)).toBeNull();
+      expect(waysToPass(rated("none partial partial none none"), 90)).toBeNull();
+    });
+
+    it("takes the lost points from the same formula as the score", () => {
+      const ratings = rated("strong none weak none partial");
+      const lost = ratings.filter((r) => !r.requirement.startsWith("Nice")).reduce((sum, r) => sum + pointsLost(r, ratings), 0);
+      expect(100 - lost).toBeCloseTo(scoreOf(ratings), 0);
+    });
+
+    it("mentions the cap only when it holds the score down", () => {
+      expect(heldAtCap(rated("strong strong none none strong"))).toBe(true);
+      expect(heldAtCap(rated("solid none none none partial"))).toBe(false);
+      expect(heldAtCap(rated("solid solid solid none solid"))).toBe(false);
+    });
+
+    it("shortens a requirement that has no written name", () => {
+      expect(shortName("Nice to have: Experience with agentic frameworks (LangGraph, CrewAI)")).toBe("Experience with agentic frameworks");
+      expect(shortName(`Ability to ${"work ".repeat(30)}`).length).toBeLessThanOrEqual(61);
+    });
+  });
+
   it("uses the middle of three ratings", () => {
     expect(middleLevel(["none", "strong", "solid"])).toBe("solid");
     expect(middleLevel(["partial", "none", "partial"])).toBe("partial");
@@ -529,13 +593,12 @@ describe("score arithmetic", () => {
     await startScreening(id);
     const html = await panel(id);
     expect(html).toContain("Lowered, because no job, project or result on the resume shows it.");
-    expect(html).toContain("Evidence: Lists the skill: SQL.");
+    expect(html).toContain("<li>Lists the skill: SQL</li>");
     // The explanation is written from the lowered ratings, never from the original ones.
     const { prompt } = generateObject.mock.calls.find(([input]) => input.system === SUMMARY_SYSTEM)![0];
     expect(prompt.match(/"level": "weak"/g)).toHaveLength(4);
     expect(prompt).not.toContain('"level": "strong"');
     expect(html).not.toContain("Strong SQL"); // Claude still praised it, and the rating does not support that
-    expect(html).toContain("No evidence for a required item, so the score cannot go above 70");
   });
 });
 
@@ -1084,7 +1147,7 @@ describe("panel", () => {
     answers(facts({ name_on_resume: "Alex Chen" }), ...assessment(74).slice(0, 2), ratings(LEVELS_FOR[90]), summary);
     await startScreening(id);
     const html = await panel(id);
-    for (const text of ["Solid evidence", "Reason 1.", "Borderline", "74 to 90", "Alex Chen"]) expect(html).toContain(text);
+    for (const text of ["Shown: ", "Reason 1.", "Borderline", "74 to 90", "Alex Chen", "1 below", "Weaker points"]) expect(html).toContain(text);
   });
 
   it("saves text that contains a null character", async () => {
@@ -1107,7 +1170,7 @@ describe("panel", () => {
     );
     await startScreening(id);
     const html = await panel(id);
-    for (const text of ["90", "Strong SQL", "No payroll experience", "aimed at an AI screener", "High confidence", "since 2022", `href="${url}"`, "UTC"])
+    for (const text of ["90", "The candidate fits.", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "High confidence", "since 2022", `href="${url}"`, "UTC"])
       expect(html).toContain(text);
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("Mocked");

@@ -70,3 +70,46 @@ export function middleLevel(levels: Level[]): Level {
   const sorted = [...levels].sort((a, b) => LEVELS.indexOf(a) - LEVELS.indexOf(b));
   return sorted[Math.floor(sorted.length / 2)];
 }
+
+/** A saved rating. Its text shows which kind of criterion it was. */
+export interface Rating {
+  requirement: string;
+  level: Level;
+}
+const savedCriterion = ({ requirement: text }: Rating): Criterion => ({
+  text, kind: text === MAIN_WORK ? "responsibilities" : isOptional(text) ? "bonus" : "required",
+});
+export const scoreOf = (ratings: Rating[]) => computeScore(ratings.map(savedCriterion), ratings.map((r) => r.level));
+
+/** How many points a rating takes off the score. Nice-to-have items only add points. */
+export function pointsLost({ level }: Rating, ratings: Rating[]): number {
+  return (100 - POINTS[level]) / ratings.filter((r) => savedCriterion(r).kind !== "bonus").length;
+}
+
+/** True if one missing item, and nothing else, keeps the score at the cap. */
+export function heldAtCap(ratings: Rating[]): boolean {
+  const lifted = ratings.map((r) => (r.level === "none" && savedCriterion(r).kind === "required" ? { ...r, level: "weak" as const } : r));
+  return scoreOf(ratings) === MISSING_REQUIREMENT_CAP && scoreOf(lifted) > MISSING_REQUIREMENT_CAP;
+}
+
+/**
+ * A resume often leaves things out. This says how many of the items that it does not show would have to
+ * turn out solid for the candidate to pass. Any `count` of `items` is enough. Null if none would do it.
+ */
+export function waysToPass<T extends Rating>(ratings: T[], threshold: number): { count: number; items: T[] } | null {
+  const items = ratings.filter((r) => savedCriterion(r).kind === "required" && (r.level === "none" || r.level === "weak"));
+  // The items that add the least come first, so the count holds for any choice.
+  const leastFirst = [...items].sort((a, b) => POINTS[b.level] - POINTS[a.level]);
+  for (let count = 1; count <= items.length; count++) {
+    const shown = new Set<Rating>(leastFirst.slice(0, count));
+    if (scoreOf(ratings.map((r) => (shown.has(r) ? { ...r, level: "solid" as const } : r))) >= threshold) return { count, items };
+  }
+  return null;
+}
+
+/** A short name for a requirement that has no written one. */
+export function shortName(requirement: string): string {
+  if (requirement === MAIN_WORK) return "Core work of this role";
+  const text = requirement.replace(/^nice to have:\s*/i, "").replace(/\s*\([^)]*\)/g, "").replace(/[.;,]$/, "");
+  return text.length <= 60 ? text : `${text.slice(0, 60).replace(/\W+\w*$/, "")}…`;
+}

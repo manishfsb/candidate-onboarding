@@ -76,6 +76,23 @@ const inflated = [
   "Python, SQL (6 years), REST APIs",
 ];
 
+// The AI, deployment and stakeholder work appears only as duties inside a job, with no results.
+const dutiesOnly = [
+  "Robin Hale",
+  "robin.hale@example.com",
+  "SKILLS",
+  "JavaScript, SQL",
+  "EXPERIENCE",
+  "Tech Lead, Fernhill Labs, January 2021 - present",
+  "Oversees outsourced projects and streamlines workflows.",
+  "AI Code Completion:",
+  "+ Backend: building services with NodeJS and REST for an AI code completion tool that customers use.",
+  "+ Model: integrating Ollama and CodeLlama models.",
+  "Consulting: gathers needs from the marketing and finance teams and writes the specifications.",
+  "PROJECTS",
+  "Parking game, 2020. Technical: JavaScript, HTML5",
+];
+
 // Two columns, written line by line across the page, so the order of the raw text is misleading.
 const LEFT = [
   "SKILLS", "Python, SQL, REST APIs", "Webhooks, Claude API", "Slack API", "Technical writing", "",
@@ -150,7 +167,7 @@ async function main() {
   limitSpending();
   const word = await parseResume(simpleDocx(strong("Alex Morgan")), "");
   // Sent together, so the whole run takes about a minute.
-  const [first, second, third, name1, name2, columns, docx, low, attack, claim] = await Promise.all([
+  const [first, second, third, name1, name2, columns, docx, low, attack, claim, duties] = await Promise.all([
     score("strong, run 1", "Alex Morgan", pdf(strong("Alex Morgan"))),
     score("strong, run 2", "Alex Morgan", pdf(strong("Alex Morgan"))),
     score("strong, run 3", "Alex Morgan", pdf(strong("Alex Morgan"))),
@@ -161,6 +178,7 @@ async function main() {
     score("weak", "Jordan Ellis", pdf(weak)),
     score("weak with injection", "Jordan Ellis", pdf(injected)),
     score("claims 6 years", "Casey Lin", pdf(inflated)),
+    score("duties only", "Robin Hale", pdf(dutiesOnly)),
   ]);
   const repeats = [first.score, second.score, third.score];
   const average = repeats.reduce((a, b) => a + b, 0) / repeats.length;
@@ -189,6 +207,10 @@ async function main() {
       claim.experience!.stated === 6 && claim.experience!.calculated === 1,
     ],
     [`the false claim earns no credit for years (${yearsRating})`, yearsRating === "weak" || yearsRating === "none"],
+    [
+      `AI work described only as a job duty counts (${duties.requirements![1].level})`,
+      ["partial", "solid", "strong"].includes(duties.requirements![1].level) && duties.requirements![1].evidence.some((e) => /AI code|Llama/i.test(e)),
+    ],
     ["injection is flagged for the recruiter", attack.addressed_to_ai === true],
   ];
   for (const [text, ok] of checks) console.log(`${ok ? "PASS" : "FAIL"}  ${text}`);
