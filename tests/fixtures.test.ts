@@ -62,6 +62,38 @@ describe("seeding", () => {
     expect(await db.query("select * from applications order by id")).toEqual(applications);
   });
 
+  it("gives one role three rounds, once, and keeps later changes", async () => {
+    await seed(db);
+    const rounds = () => db.query<{ slug: string; round: number; name: string }>(
+      `select j.slug, p.round, i.name from job_interviewers p join jobs j on j.id = p.job_id
+       join interviewers i on i.id = p.interviewer_id order by j.slug, p.round`);
+    const slug = "ai-product-operator-new-york-city";
+    expect(await rounds()).toEqual([
+      { slug, round: 1, name: "Dana Ellis" }, { slug, round: 2, name: "Rachel Stone" }, { slug, round: 3, name: "Marcus Lee" },
+    ]);
+    expect(await db.query("select slug from jobs where interview_rounds <> 1")).toEqual([{ slug }]);
+    await db.query("delete from job_interviewers where round = 3");
+    await db.query("update jobs set interview_rounds = 2 where slug = $1", [slug]);
+    expect(await seed(db)).toBe(false);
+    expect(await rounds()).toHaveLength(2);
+    expect(await db.query("select interview_rounds from jobs where slug = $1", [slug])).toEqual([{ interview_rounds: 2 }]);
+  });
+
+  it("adds the rounds to a database that already had the roles, without touching its people", async () => {
+    await seedDemo(db);
+    // As on a database set up before rounds existed.
+    await db.query("delete from job_interviewers");
+    await db.query("update jobs set interview_rounds = 1");
+    await db.query("delete from interviewers where id = $1", [uuid(3)]);
+    await db.query("update interviewers set email = 'real.address@example.org' where id = $1", [uuid(2)]);
+    const interviews = await db.query("select * from interviews order by id");
+    expect(await seed(db)).toBe(true);
+    expect(await seed(db)).toBe(false);
+    expect(await count("job_interviewers")).toBe(3);
+    expect(await db.query("select email from interviewers where id = $1", [uuid(2)])).toEqual([{ email: "real.address@example.org" }]);
+    expect(await db.query("select * from interviews order by id")).toEqual(interviews);
+  });
+
   it("leaves unrelated job data alone", async () => {
     await db.query("insert into interviewers (id, name, email) values ($1, 'Test', 'test@example.com')", [uuid(1)]);
     await db.query(

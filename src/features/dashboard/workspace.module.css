@@ -195,8 +195,9 @@ a.event:hover, a.rank:hover { background:#f8faff; }
 }
 .lane [data-stage=screened] { --tone:#4176ec; --fill:18%; }
 .lane [data-stage=shortlisted] { --tone:#078294; --fill:32%; }
-.lane [data-stage=first] { --tone:#9760dc; --fill:45%; }
-.lane [data-stage=second] { --tone:#e89732; --fill:65%; }
+.lane [data-stage=first] { --tone:#9760dc; --fill:42%; }
+.lane [data-stage=second] { --tone:#e89732; --fill:54%; }
+.lane [data-stage=third] { --tone:#c651a8; --fill:65%; }
 .lane [data-stage=offer] { --tone:#188d9a; --fill:75%; }
 .lane [data-stage=offer_signed] { --tone:#00a582; --fill:88%; }
 .lane [data-stage=onboarded] { --tone:#12a56c; --fill:100%; }
@@ -208,6 +209,7 @@ a.event:hover, a.rank:hover { background:#f8faff; }
   margin-left: auto; padding: 3px 8px; border-radius: 8px;
   color: #7052bb; background: #f3efff; font-size: 13px;
 }
+.person .age, .list .age { display: flex; align-items: center; gap: 4px; }
 .person:hover { border-color:#a5b9fa; box-shadow:0 4px 14px #163b9110; }
 .subtitle { display:block; margin-top:11px; font-size:12px; color:var(--sub); }
 .score { border-top:1px solid var(--line); margin-top:13px; padding-top:10px; display:flex; flex-wrap:wrap; align-items:center; gap:6px; color:var(--sub); font-size:12px; }

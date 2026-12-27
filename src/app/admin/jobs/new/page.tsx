@@ -11,7 +11,10 @@ export default async function NewJob({ searchParams }: { searchParams: Promise<S
   const people = await db.query<{id: string; name: string}>("select id, name from interviewers order by name");
   const source = roles.find(j => j.id === template);
   const [defaults] = source ? await db.query<JobFields>(
-    `select title, team, location, experience_level, summary, responsibilities, requirements, interviewer_id, interview_rounds
+    `select title, team, location, experience_level, summary, responsibilities, requirements, interview_rounds,
+       array(select coalesce((select p.interviewer_id from job_interviewers p
+                              where p.job_id = jobs.id and p.round = n order by p.position limit 1), jobs.interviewer_id)
+             from generate_series(1, interview_rounds) n order by n) as interviewers
      from jobs where id = $1`, [source.id],
   ) : [];
 

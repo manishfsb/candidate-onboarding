@@ -2,6 +2,7 @@ import { cache } from "react";
 import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { STATUSES, type Status } from "@/lib/status";
+import { boardInterviews } from "./interviews";
 import { boardStage, scoreStatuses, stageKeys } from "./stages";
 
 export type SearchParams = Record<string, string | string[] | undefined>;
@@ -26,6 +27,8 @@ interface Application {
   submitted_at: Date;
   status: Status;
   round: number | null;
+  /** See `boardStage`. */
+  cleared: boolean;
   days: number;
   score: number | null;
   screening_state: "pending" | "running" | "failed" | "done";
@@ -77,20 +80,29 @@ function parseFilters(params: SearchParams, roles: Role[]) {
 }
 
 // Reuse the same stage clock for the board and the candidate review.
-// Each status change starts a new clock. Round two has its own start time.
-export const stageFields = `i.round, greatest(0, floor(extract(epoch from (now() - greatest(
+// Each status change starts a new clock. Later rounds and the last "strong yes" have their own start time.
+export const stageFields = `i.round, won.at is not null as cleared, greatest(0, floor(extract(epoch from (now() - greatest(
          coalesce(h.created_at, a.submitted_at),
-         case when i.round >= 2 then i.created_at end))) / 86400))::int as days`;
+         case when i.round >= 2 then i.created_at end, won.at))) / 86400))::int as days`;
 export const stageJoins = `
      left join lateral (
-       select created_at from status_history
+       select created_at, from_status from status_history
        where application_id = a.id and to_status = a.status
        order by id desc limit 1
      ) h on true
      left join lateral (
        select round, created_at from interviews
        where application_id = a.id and status <> 'cancelled' order by round desc limit 1
-     ) i on a.status = 'in_interview'`;
+     ) i on a.status = 'in_interview'
+     left join lateral (
+       -- A vote counts once its wording check is settled. to_jsonb also works before the Phase 4 changes to the database.
+       select max((to_jsonb(f)->>'settled_at')::timestamptz) as at
+       from interviews x left join feedback f on f.interview_id = x.id
+       where x.application_id = a.id and x.status <> 'cancelled'
+       having count(distinct x.round) >= (select interview_rounds from jobs where id = a.job_id)
+         and bool_and(x.status = 'completed' and coalesce(f.recommendation = 'hire'
+           and (to_jsonb(f)->>'strong')::boolean and to_jsonb(f)->>'settled_at' is not null, false))
+     ) won on a.status = 'in_interview' and h.from_status is distinct from 'offer' -- a person withdrew the offer`;
 
 export async function listCandidates(params: SearchParams = {}) {
   const db = await getDb();
@@ -112,11 +124,13 @@ export async function listCandidates(params: SearchParams = {}) {
      order by a.submitted_at desc, a.id`,
     [role ?? null, from ?? null, to ?? null, zone, scoreStatuses],
   );
+  const interviews = await boardInterviews(db,
+    applications.filter((a) => ["shortlisted", "in_interview", "offer"].includes(a.status)).map((a) => a.id));
   const listDate = filters.list && new Intl.DateTimeFormat("en-US", {
     timeZone: zone, month: "short", day: "numeric", year: "numeric",
   });
   const rows = applications.map(row => ({
-    ...row, stage: boardStage(row.status, row.round),
+    ...row, stage: boardStage(row.status, row.round, row.cleared), interviews: interviews.get(row.id) ?? [],
     initialDate: listDate ? listDate.format(row.submitted_at) : undefined,
   }))
     .filter(row => !filters.stage || row.stage === filters.stage);

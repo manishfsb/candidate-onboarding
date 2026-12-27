@@ -19,6 +19,7 @@ interface Profile {
   status: Status;
   days: number;
   round: number | null;
+  cleared: boolean;
   linkedin_url: string;
   portfolio_url: string | null;
   resume_mime: string;
@@ -186,7 +187,7 @@ export async function ProfilePanel({ applicationId, screening, research }: Slots
       <aside id="application-review" className={s.review} aria-label="Application review">
         <h2>Application review</h2>
         <div className={s.stage}>
-          <StatusBadge status={boardStage(profile.status, profile.round)}/>
+          <StatusBadge status={boardStage(profile.status, profile.round, profile.cleared)}/>
           <span>{profile.days} {profile.days === 1 ? "day" : "days"} in stage</span>
         </div>
         <p><Icon name="calendar" size={16}/><span>Submitted <LocalTime at={profile.submitted_at}/></span></p>

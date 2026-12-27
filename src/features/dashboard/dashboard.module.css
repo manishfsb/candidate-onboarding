@@ -150,6 +150,7 @@
 .badge[data-status=shortlisted]::before { background: #55d8e6; }
 .badge[data-status=first]::before { background: #c696ff; }
 .badge[data-status=second]::before { background: #ffbb54; }
+.badge[data-status=third]::before { background: #ff9be0; }
 .badge:is([data-status=offer],[data-status=onboarded],[data-status=offer_signed])::before { background: #5ce7c3; }
 .badge[data-status=rejected]::before { background: #ff97a0; }
 .review > p { display: flex; align-items: baseline; gap: 9px; color: #dae3f6; font-size: 13px; margin-top: 9px; }

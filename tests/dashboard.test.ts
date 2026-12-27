@@ -6,6 +6,7 @@ import OutboxPage from "@/app/admin/outbox/page";
 import AdminPage from "@/app/admin/candidates/page";
 import Home from "@/app/admin/page";
 import Insights from "@/app/admin/insights/page";
+import NewJob from "@/app/admin/jobs/new/page";
 import { upcomingEvents } from "@/features/dashboard/activity";
 import { stageKeys, stages } from "@/features/dashboard/stages";
 import { GET } from "@/app/api/admin/resumes/[id]/route";
@@ -191,7 +192,7 @@ describe("candidate list", () => {
   it("offers and filters every pipeline status", async () => {
     const html = await page();
     for (const key of stageKeys) expect(html).toContain(`value="${key}">${stages[key]}</option>`);
-    expect(stageKeys.slice(0, 4)).toEqual(["applied", "screened", "shortlisted", "first"]);
+    expect(stageKeys.slice(0, 6)).toEqual(["applied", "screened", "shortlisted", "first", "second", "third"]);
     for (const status of STATUSES) {
       const { rows } = await listCandidates({ status });
       expect(rows.length).toBeGreaterThan(0);
@@ -215,7 +216,7 @@ describe("candidate list", () => {
     const query = { from, to, role: id(11), status: "in_interview" };
     expect(await ids(query)).toEqual([id(205)]);
     const html = await page(query);
-    for (const text of ["Submitted", "First Interview", "UTC", "in stage", "Grace Kim"]) {
+    for (const text of ["Submitted", "First Interview", "UTC", "Time in this stage", "Grace Kim"]) {
       expect(html).toContain(text);
     }
     expect(html).toContain('href="/admin/candidates?role=');
@@ -240,7 +241,7 @@ describe("candidate list", () => {
     const html = await page(query);
     const listing = await page({ ...query, view: "list" });
     expect(listing.split(label)).toHaveLength(3);
-    expect(html).toContain("in stage");
+    expect(html).toContain("Time in this stage");
     expect(html).toContain(tz === "America/New_York" ? "Dates in Eastern Time" : "Dates in Nepal Time");
   });
 
@@ -366,13 +367,29 @@ describe("board stages", () => {
     await db.query(`insert into interviews (application_id, interviewer_id, round, candidate_token, interviewer_token, created_at)
       values ($1, $2, 2, 'round-two-candidate', 'round-two-interviewer', now() - interval '2 days')`, [id(205),id(1)]);
     expect((await listCandidates({stage: "second"})).rows).toMatchObject([{id:id(205),days:2}]);
-    await db.query("update interviews set status = 'cancelled' where round = 2");
+    await db.query("update interviews set round = 3 where round = 2");
+    expect((await listCandidates({stage: "third"})).rows).toMatchObject([{id:id(205),days:2}]);
     expect(await ids({stage: "second"})).toEqual([]);
+    expect(await profile(205)).toContain('data-status="third"');
+    await db.query("update interviews set status = 'cancelled' where round = 3");
+    expect(await ids({stage: "third"})).toEqual([]);
     expect(await ids({stage: "first"})).toContain(id(205));
   });
 });
 
 describe("job creation", () => {
+  it("copies every round's interviewer from a template, and the job's own when none was chosen", async () => {
+    const form = async (slug: string) => {
+      const [{ id: template }] = await db.query<{ id: string }>("select id from jobs where slug = $1", [slug]);
+      return renderToStaticMarkup(await NewJob({ searchParams: Promise.resolve({ template }) }));
+    };
+    const chosen = (html: string) => Array.from(html.matchAll(/<option value="[^"]+" selected="">([^<]+)</g), (m) => m[1]);
+    expect(chosen(await form("ai-product-operator-new-york-city"))).toEqual(["3", "Dana Ellis", "Rachel Stone", "Marcus Lee"]);
+    const single = await form("account-executive-new-york-city");
+    expect(chosen(single)).toEqual(["1", "Rachel Stone"]);
+    expect(single).not.toContain("Second interviewer");
+  });
+
   it("requires admin access, validates fields, and publishes at most once per submission", async () => {
     const form = new FormData();
     auth.delete("authorization");
@@ -381,11 +398,20 @@ describe("job creation", () => {
     expect(await publishJob(null, form)).toHaveProperty("error");
     for (const [key, value] of Object.entries({
       requestId: id(800), title: "Test job", team: "Engineering", location: "Remote", summary: "Build tools",
-      experience_level: "Senior", responsibilities: "Design\nBuild", requirements: "SQL", interviewer_id: id(1), interview_rounds: "2",
+      experience_level: "Senior", responsibilities: "Design\nBuild", requirements: "SQL", interviewer_1: id(3), interview_rounds: "2",
+      interviewer_3: id(2),
     })) form.set(key,value);
+    expect(await publishJob(null, form)).toMatchObject({ error: "Choose an interviewer for every round." });
+    form.set("interviewer_2", id(1));
     for (let i=0;i<2;i++) await expect(publishJob(null,form)).rejects.toThrow("redirect /admin/candidates");
     expect(await db.query("select title, responsibilities, interview_rounds from jobs where id = $1",[id(800)]))
       .toEqual([{ title:"Test job", responsibilities:["Design","Build"], interview_rounds:2 }]);
+    // The third interviewer was left over from a round that is not used.
+    expect(await db.query("select round, interviewer_id from job_interviewers where job_id = $1 order by round", [id(800)]))
+      .toEqual([{ round: 1, interviewer_id: id(3) }, { round: 2, interviewer_id: id(1) }]);
+    form.set("interviewer_2", id(2));
+    expect(await publishJob(null, form)).toMatchObject({ error: expect.stringMatching(/already used/) });
+    form.set("interviewer_2", id(1));
     form.set("requirements", "SQL\nPython");
     expect(await publishJob(null, form)).toMatchObject({
       error: expect.stringMatching(/already used/), fields: { requirements: "SQL\nPython" },

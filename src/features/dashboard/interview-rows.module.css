@@ -1,0 +1,37 @@
+.rows { container-type: inline-size; border-top: 1px solid var(--line); margin-top: 13px; padding-top: 12px; display: grid; gap: 10px; color: var(--sub); font-size: 12px; }
+.row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; }
+.row > span[role=img] { display: grid; }
+.row[data-earlier] { border-top: 1px dashed var(--line); padding-top: 10px; }
+.row[data-earlier], .row[data-earlier] .faces { gap: 6px; }
+.row[data-earlier] .face > svg { width: 20px; height: 20px; border-radius: 6px; }
+.row time { white-space: nowrap; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.row time span { display: block; }
+.faces { margin-left: auto; display: flex; flex: none; align-items: center; gap: 9px; }
+.face { position: relative; display: block; flex: none; }
+.face svg { display: block; }
+.face > svg { width: 26px; height: 26px; border-radius: 8px; }
+.small svg { display: block; width: 20px; height: 20px; border-radius: 6px; }
+.face i {
+  position: absolute; right: -5px; bottom: -4px; display: grid; place-items: center;
+  width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid white; color: white;
+}
+.face i svg { stroke-width: 3.5; }
+.face [data-mark=yes] { background: #12865f; }
+.face [data-mark=no] { background: #c3364c; }
+.face [data-mark=waiting] { background: #b06a00; }
+.name { color: var(--ink); min-width: 0; }
+.vote, .row > .pending, .faces .pending {
+  display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: auto;
+  padding: 3px 8px; border-radius: 8px; font-weight: 550; white-space: nowrap;
+}
+.vote[data-vote=yes] { color: #0c6b4d; background: #e2f6ef; }
+.vote[data-vote=strong_yes] { color: white; background: #12805b; }
+.vote[data-vote=unsure], .row > .pending, .faces .pending { color: #855000; background: #fff1d6; }
+.vote[data-vote=no] { color: #ab2437; background: #fdeaed; }
+.vote[data-vote=strong_no] { color: white; background: #ba3048; }
+
+/* A narrow tile shows the icon. The words stay for screen readers and in the tooltip. */
+@container (max-width: 220px) {
+  .vote { position: relative; padding: 5px 8px; }
+  .vote span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}

@@ -20,8 +20,8 @@ export async function beginScheduling(applicationId: string): Promise<void> {
 /** Creates the interview for the next round, or returns the one that is already open. */
 async function openInterview(db: Db, applicationId: string): Promise<string | null> {
   return db.tx(async (t) => {
-    const [application] = await t.query<{ status: Status; rounds: number; interviewer_id: string }>(
-      `select a.status, j.interview_rounds as rounds, j.interviewer_id
+    const [application] = await t.query<{ status: Status; rounds: number }>(
+      `select a.status, j.interview_rounds as rounds
        from applications a join jobs j on j.id = a.job_id where a.id = $1 for update of a`,
       [applicationId],
     );
@@ -38,8 +38,10 @@ async function openInterview(db: Db, applicationId: string): Promise<string | nu
     if (round > application.rounds) return null;
     const [created] = await t.query<{ id: string }>(
       `insert into interviews (application_id, interviewer_id, round, candidate_token, interviewer_token)
-       values ($1, $2, $3, $4, $5) returning id`,
-      [applicationId, application.interviewer_id, round, newToken(), newToken()],
+       select a.id, coalesce((select p.interviewer_id from job_interviewers p
+                              where p.job_id = j.id and p.round = $2 order by p.position limit 1), j.interviewer_id), $2, $3, $4
+       from applications a join jobs j on j.id = a.job_id where a.id = $1 returning id`,
+      [applicationId, round, newToken(), newToken()],
     );
     return created.id;
   });
