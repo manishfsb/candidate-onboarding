@@ -233,10 +233,10 @@ function Rows({ items, lost, reasons }: RowsProps) {
                   <span className={s.name}>{nameOf(r)}</span>
                 </span>
                 {lost && <span className={s.lost} title="Points taken off the score">−{Math.round(lost(r))}</span>}
-                {reason && <span className={s.reason}>{r.reason}</span>}
+                {reason && <span className={s.reason}>{r.note ?? r.reason}</span>}
               </summary>
               <div className={s.proof}>
-                {!reason && <p>{r.reason}</p>}
+                {(!reason || r.note) && <p>{r.reason}</p>}
                 {r.requirement !== MAIN_WORK && <p><b>Asked for:</b> {r.requirement.replace(/^nice to have:\s*/i, "")}</p>}
                 {r.evidence.length > 0 && <Bullets items={r.evidence} />}
               </div>

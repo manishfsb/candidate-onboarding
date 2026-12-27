@@ -66,6 +66,8 @@ const Point = z.object({ requirement: z.number().int().describe("Number of the r
 const Summary = z.object({
   strengths: z.array(Point), gaps: z.array(Point), rationale: z.string().trim().min(1),
   labels: z.array(Point).describe("One short name for each requirement"),
+  /** Written here and not in the rating step, because a word limit there made the ratings less steady. */
+  notes: z.array(Point).describe("One short reason for each requirement"),
 });
 type Summary = z.infer<typeof Summary>;
 
@@ -87,6 +89,8 @@ export const StoredScreening = ScreeningResult.extend({
       requirement: z.string(), level: z.enum(LEVELS), reason: z.string(), evidence: z.array(z.string()),
       /** A short name for the panel. Missing on older screenings. */
       label: z.string().optional(),
+      /** The reason in a few words, for the panel. */
+      note: z.string().optional(),
     }))
     .optional(),
   /** Lowest and highest score among the separate ratings. */
@@ -128,7 +132,6 @@ Rate every criterion once, using its number. List the ids of the facts that supp
 - partial: related or incomplete experience, such as fewer years than asked or a similar tool
 - weak: only listed as a skill or implied, with nothing that shows it in use
 - none: no fact supports it
-Write each reason for a busy recruiter, in at most 15 words: what the resume shows, then what is missing. Write "the resume", never "the facts" or "the candidate", and do not repeat the criterion.
 When you hesitate between two levels, choose the lower one. Judge meaning, not matching words: "built a REST integration" shows API experience. A level above weak without a fact id is not counted.
 For a requirement about years, add up only the jobs that are relevant to it, using the length shown with each job, and cite those jobs. Y1 is the total of all jobs, relevant or not. Then: strong if clearly above, solid if met, partial if at least half, otherwise weak. Lengths were calculated from the job dates. A job with an unknown length adds no years, and a claim about years in any other fact is not evidence.
 For written communication, count documents, guides, training material or similar work. Do not judge the resume's style.
@@ -144,7 +147,8 @@ Give each strength and gap the number of the requirement it is about. Code remov
 
 - strengths: up to 4, only from requirements rated strong, solid or partial. Specific, at most 12 words each. An empty list is fine.
 - gaps: up to 4, only from requirements rated partial, weak or none. Specific, at most 12 words each. Required items come before those marked "bonus".
-- rationale: one or two plain sentences, at most 30 words in total: the best evidence for this job, then the most important thing missing. For example: "Runs a support tool that 60 agents use daily. The resume shows no payroll or compliance work." State evidence only. Never judge the overall fit, and never give a number for the score.
+- rationale: one or two plain sentences, at most 30 words in total: the best evidence for this job, then the most important thing missing. For example: "Runs a support tool that 60 agents use daily. The resume shows no payroll or compliance work." State evidence only. Say that something is missing only if its level is weak or none. Never judge the overall fit, and never give a number for the score.
+- notes: the reason for every requirement, shortened to at most 15 words for a busy recruiter: what the resume shows, then what is missing. Do not repeat the requirement, and do not start with "The resume shows".
 - labels: a name for every requirement, 2 to 5 words, taken from the requirement and not from the candidate, such as "SQL and APIs" or "Closing mid-market deals". No two the same.
 
 Never mention age, gender, ethnicity, nationality, religion, health or family situation.`;
@@ -289,6 +293,7 @@ export function fingerprint(input: { resume: Resume; job: Job; candidateName: st
 }
 
 const MAX_LABEL = 60;
+const MAX_NOTE = 160;
 
 type Rated = { criterion: Criterion; level: Level; reason: string; evidence: string[] };
 
@@ -316,8 +321,9 @@ async function explain(title: string, rated: Rated[], mock: () => Summary) {
       effort: "low",
       mock,
     });
-    const labels = rated.map((_, i) => data.labels.find((label) => label.requirement === i + 1 && label.text.length <= MAX_LABEL)?.text);
-    return { strengths: pick(data.strengths, good), gaps: pick(data.gaps, lacking), rationale: data.rationale, labels };
+    const short = (points: Summary["labels"], limit: number) =>
+      rated.map((_, i) => points.find((point) => point.requirement === i + 1 && point.text.length <= limit)?.text);
+    return { strengths: pick(data.strengths, good), gaps: pick(data.gaps, lacking), rationale: data.rationale, labels: short(data.labels, MAX_LABEL), notes: short(data.notes, MAX_NOTE) };
   } catch (error) {
     console.error(`The score explanation failed: ${error instanceof Error ? error.message : error}`);
     const points = rated.map(({ reason }, i) => ({ requirement: i + 1, text: reason }));
@@ -326,6 +332,7 @@ async function explain(title: string, rated: Rated[], mock: () => Summary) {
       gaps: pick(points, lacking),
       rationale: "The written summary could not be created. The score is complete, and the reason for each rating is listed below.",
       labels: [],
+      notes: [],
     };
   }
 }
@@ -425,6 +432,7 @@ export async function scoreResume(input: { resume: Resume; job: Job; candidateNa
         requirement: criterion.kind === "responsibilities" ? MAIN_WORK : criterion.text,
         ...row,
         label: text.labels[i],
+        note: text.notes[i],
       })),
       score_range: [Math.min(...scores), Math.max(...scores)],
       main_work: mainWork(input.job.responsibilities),
@@ -526,6 +534,7 @@ function mockSummary(facts: VisibleFacts, criteria: Criterion[]): Summary {
   return {
     strengths: matched.map((skill) => ({ requirement: about(skill), text: `Lists ${skill}, which the job mentions.` })),
     labels: [],
+    notes: [],
     gaps: matched.length ? [] : [{ requirement: criteria.length, text: "No listed skill appears in the job description." }],
     rationale:
       `Sample score based on years and matching words, not a real assessment. ` +

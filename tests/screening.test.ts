@@ -92,6 +92,7 @@ const summary = {
   gaps: [{ requirement: 5, text: "No payroll experience" }],
   rationale: "The candidate fits.",
   labels: [{ requirement: 1, text: "Years in operations" }, { requirement: 2, text: "Shipped AI workflow" }],
+  notes: [{ requirement: 2, text: "One tool, no users named." }],
 };
 /** One answer for each of the three rating runs, then the explanation. */
 const assess = (levels: string, evidence?: string[]) => [
@@ -326,6 +327,13 @@ describe("scoring", () => {
     expect(html).toContain("7 below");
     expect(html).toContain("Worth asking <span>Confirming this would lift the score to 75 or more.</span>");
     expect(html).toContain("−20");
+    // A row shows the short note, or the full reason when there is none.
+    const partial = await newApplication();
+    answers(facts(), assess("strong partial partial solid solid"));
+    await startScreening(partial);
+    const rows = [...(await panel(partial)).matchAll(/<span class="_reason[^"]*">([^<]*)/g)].map((m) => m[1]);
+    expect(rows).toEqual(["One tool, no users named.", "Reason 3."]);
+    expect(await panel(partial)).toContain("<p>Reason 2.</p>");
   });
 
   it("keeps resume text out of the system prompt and inside its tag", async () => {
