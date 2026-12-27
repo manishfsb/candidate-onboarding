@@ -117,11 +117,13 @@ export async function revokeRequest(db: Db, id: string, revision: string) {
 
 /** What the PDF needs. The version in the address changes with each draft and status, so a browser never shows an old one. */
 export const pdfVersion = (offer: Pick<Offer, "id" | "status">) => `?v=${offer.id}-${offer.status}`;
-export function letterOf(offer: Offer | undefined, person: Profile): Letter | null {
+/** `record` adds the IP address and fingerprint. They settle a dispute about who signed, so only the candidate and the recruiter get them. */
+export function letterOf(offer: Offer | undefined, person: Profile, record = false): Letter | null {
   if (!offer?.letter_text) return null;
   return {
-    text: offer.letter_text, candidate: offer.terms.review?.candidate ?? person.full_name, region: offer.terms.region, hash: offer.letter_hash,
-    signature: offer.status === "signed" ? { name: offer.signature_name, at: offer.signed_at, ip: offer.signer_ip } : undefined,
+    text: offer.letter_text, candidate: offer.terms.review?.candidate ?? person.full_name, region: offer.terms.region,
+    signature: offer.status === "signed" ? { name: offer.signature_name, at: offer.signed_at } : undefined,
+    record: record && offer.status === "signed" ? { ip: offer.signer_ip, hash: offer.letter_hash } : undefined,
   };
 }
 
@@ -229,7 +231,7 @@ export async function releaseStuck(db: Db, id: string, revision: string, email: 
 
 /** Nothing when the PDF fonts cannot draw a name, or when it cannot be created. The email then holds the letter as text. */
 async function signedPdf(offer: Offer, person: Profile) {
-  const letter = letterOf(offer, person);
+  const letter = letterOf(offer, person, true);
   if (!letter || !fitsPdf(letter.text + offer.signature_name)) return undefined;
   try {
     // Loaded only here, so the other offer pages do not load the PDF library.

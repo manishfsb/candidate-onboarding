@@ -83,7 +83,7 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
             <AskManager suggested={lastInterviewer} action={action}/>
           </details>}
         </> : <div className={s.stack}>
-          {signed ? <p className={s.success}>Signed by <strong>{offer.signature_name}</strong> · {utc(offer.signed_at)} · IP {offer.signer_ip}</p> :
+          {signed ? <p className={s.success}>Signed by <strong>{offer.signature_name}</strong> · {utc(offer.signed_at)}</p> :
             <p>{expired ? "Signing closed" : "Sign before"} {utc(new Date(signBy))}. {expired && "Withdraw this offer to prepare a new one."}</p>}
           <p className={s.muted}>Approved by {offer.reviewed_by} · {utc(offer.sent_at)}</p>
           <p>{signed ? "Manager alert" : "Signing link"} · {signed ? offer.terms.manager_email : candidateEmail} · {offer.delivery ?? "not delivered"}
@@ -100,7 +100,7 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
             </OfferForm>)}
           <details className={s.details}><summary>View {signed ? "signed" : "sent"} letter</summary>
             <LetterView text={offer.letter_text ?? ""} pdf={pdf} signature={signed ? { name: offer.signature_name, at: offer.signed_at } : undefined}/>
-            <p className={s.muted}>SHA-256 · {offer.letter_hash}</p>
+            <p className={s.muted}>{signed && <>Signing record, in case a signature is disputed<br/>IP address · {offer.signer_ip}<br/></>}SHA-256 · {offer.letter_hash}</p>
           </details>
           {!signed && <details className={s.details}><summary>Withdraw offer</summary>
             <OfferForm action={action} intent="withdraw" label="Withdraw and disable link" busy="Withdrawing…" danger>
