@@ -20,6 +20,8 @@ type Offer = {
   letter_text: string; letter_hash: string; sign_token: string;
   reviewed_by: string; sent_at: Date; signed_at: Date; signature_name: string; signer_ip: string;
   delivery: string | null; mocked: boolean | null;
+  /** The candidate's own copy, sent after signing. */
+  copy: string | null;
 };
 
 // Take the application lock before the offer lock for every state change.
@@ -32,8 +34,9 @@ export async function lookup(db: Db, id: string, lock = false) {
      where a.id=$1 ${lock ? "for update of a, c, j" : ""}`, [id]);
   if (!person) throw new OfferError("Application unavailable.");
   const [offer] = await db.query<Offer>(
-    `select o.*, m.status as delivery, m.is_mock as mocked from offers o
+    `select o.*, m.status as delivery, m.is_mock as mocked, copy.status as copy from offers o
      left join messages m on m.dedupe_key=(case when o.status='signed' then 'signed:' else 'offer:' end) || o.id
+     left join messages copy on copy.dedupe_key='signed-copy:' || o.id
      where o.application_id=$1 and o.status <> 'withdrawn' ${lock ? "for update of o" : ""}`, [id]);
   return { person, offer };
 }
@@ -110,15 +113,40 @@ export async function deliver(db: Db, id: string, revision: string) {
   const { signBy } = deadlines(offer.sent_at, offer.terms.start_date);
   if (!signed && (person.status !== "offer" || Date.now() >= signBy)) throw new OfferError(unavailable);
   const candidate = offer.terms.review?.candidate ?? person.full_name;
-  await sendEmail({
-    applicationId: id,
-    dedupeKey: (signed ? "signed:" : "offer:") + revision,
-    to: signed ? offer.terms.manager_email : offer.terms.review?.recipient ?? person.email,
-    subject: signed ? `Offer signed by ${candidate}` : "Your offer from Niural",
-    text: signed
-      ? `${candidate} signed the offer for ${offer.terms.job_title} at ${utc(offer.signed_at)}.\n\nView the signed record: ${config.appUrl()}/admin/candidates/${id}#offer`
-      : `Dear ${candidate},\n\nWe’re pleased to offer you the role of ${offer.terms.job_title} at Niural. Please review and sign before ${utc(new Date(signBy))}. Keep this link private.\n\n${config.appUrl()}/offer/${offer.sign_token}\n\nNiural Hiring Team`,
-  });
+  const recipient = offer.terms.review?.recipient ?? person.email;
+  if (!signed) {
+    await sendEmail({
+      applicationId: id, dedupeKey: "offer:" + revision, to: recipient, subject: "Your offer from Niural",
+      text: `Dear ${candidate},\n\nWe’re pleased to offer you the role of ${offer.terms.job_title} at Niural. Please review and sign before ${utc(new Date(signBy))}. Keep this link private.\n\n${config.appUrl()}/offer/${offer.sign_token}\n\nNiural Hiring Team`,
+    });
+    return;
+  }
+  // One failed email must not stop the other. A retry sends only what failed.
+  const results = await Promise.allSettled([
+    sendEmail({
+      applicationId: id, dedupeKey: "signed:" + revision, to: offer.terms.manager_email, subject: `Offer signed by ${candidate}`,
+      text: `${candidate} signed the offer for ${offer.terms.job_title} at ${utc(offer.signed_at)}.\n\nView the signed record: ${config.appUrl()}/admin/candidates/${id}#offer`,
+    }),
+    sendEmail({
+      applicationId: id, dedupeKey: "signed-copy:" + revision, to: recipient, subject: "Your signed offer from Niural",
+      text: signedCopy(offer, candidate),
+    }),
+  ]);
+  const failed = results.find(result => result.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
+/** The candidate keeps this after the link closes, so it holds the whole letter and the signing record. */
+function signedCopy(offer: Offer, candidate: string) {
+  return [
+    `Dear ${candidate},`,
+    "Thank you for signing. Keep this email. It is your copy of the signed offer.",
+    `Signed by: ${offer.signature_name}\nSigned at: ${utc(offer.signed_at)}\nIP address: ${offer.signer_ip}\nLetter fingerprint (SHA-256): ${offer.letter_hash}`,
+    "The letter you signed:",
+    "----------",
+    offer.letter_text,
+    "----------",
+  ].join("\n\n");
 }
 
 export async function readLink(db: Db, token: string, lock = false) {

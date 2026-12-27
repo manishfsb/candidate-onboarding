@@ -83,7 +83,15 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   await expect(signAction(token, hash, form({ signature: person.full_name, consent: "on" }))).resolves.toMatch(/network address/);
   const attempts = await Promise.all([accept(), accept()]);
   assert.equal(attempts.filter(Boolean).length, 1);
+  // The manager alert fails. The candidate still gets a copy, and a retry sends only the alert.
+  vi.spyOn(messages, "sendEmail").mockRejectedValueOnce(new Error("Offline"));
+  await assert.rejects(deliver(db, id, final), /Offline/);
+  expect((await lookup(db, id)).offer).toMatchObject({ delivery: null, copy: "sent" });
   await deliver(db, id, final);
+  await deliver(db, id, final);
+  expect((await lookup(db, id)).offer).toMatchObject({ delivery: "sent", copy: "sent" });
+  const [copy] = await db.query<{ body: string }>("select body from messages where dedupe_key=$1", ["signed-copy:" + final]);
+  for (const part of [letter, hash, "203.0.113.9", `Signed by: ${person.full_name}`]) expect(copy.body).toContain(part);
   const signed = (await readLink(db, token))!.offer;
   assert.equal(signed.status, "signed");
   assert.equal(signed.letter_text, letter);
@@ -92,7 +100,7 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   assert.equal(signed.signer_ip, "203.0.113.9");
   assert.ok(signed.signed_at);
   assert.equal((await lookup(db, id)).person.status, "offer_signed");
-  assert.equal((await db.query("select id from messages where application_id=$1 and is_mock", [id])).length, 2);
+  assert.equal((await db.query("select id from messages where application_id=$1 and is_mock", [id])).length, 3);
   assert.equal((await db.query("select id from status_history where application_id=$1 and to_status='offer_signed'", [id])).length, 1);
   await assert.rejects(db.query("update offers set letter_text='changed' where id=$1", [final]), /cannot be changed/);
 });
@@ -151,3 +159,28 @@ test.each(["flagged", "unverified quote", "unavailable", "low confidence"])(
     expect(event.reason).toContain(reason);
   },
 );
+
+test.each([
+  ["Vercel's own header, never the one a visitor can set", "1", { "x-vercel-forwarded-for": "198.51.100.7", "x-forwarded-for": "203.0.113.50" }, "198.51.100.7"],
+  ["the address added last by the nearest proxy", "", { "x-forwarded-for": "203.0.113.50, 198.51.100.8" }, "198.51.100.8"],
+  ["an IPv6 address", "1", { "x-vercel-forwarded-for": "2001:db8::7" }, "2001:db8::7"],
+])("record %s", async (_, vercel, sent, expected) => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "");
+  vi.stubEnv("GOOGLE_CLIENT_ID", "");
+  vi.stubEnv("VERCEL", vercel);
+  const db = await openLocal();
+  vi.stubGlobal("__db", Promise.resolve(db));
+  await migrate(db);
+  await seedDemo(db);
+  const { person } = await lookup(db, id);
+  const revision = await saveDraft(db, id, "", terms, true);
+  await approve(db, id, revision, form({ reviewer: "A Reviewer", confirmed: "on" }));
+  const { sign_token, letter_hash } = (await lookup(db, id)).offer;
+  vi.mocked(headers).mockResolvedValue(new Headers({ ...sent, "user-agent": "Mock browser" } as Record<string, string>));
+  const before = Date.now();
+  await expect(signAction(sign_token, letter_hash, form({ signature: person.full_name, consent: "on" }))).resolves.toBe("");
+  const [row] = await db.query<{ signer_ip: string; signer_user_agent: string; signed_at: Date }>(
+    "select signer_ip, signer_user_agent, signed_at from offers where id=$1", [revision]);
+  expect(row).toMatchObject({ signer_ip: expected, signer_user_agent: "Mock browser" });
+  expect(Math.abs(row.signed_at.getTime() - before)).toBeLessThan(60_000);
+});

@@ -8,7 +8,7 @@ async function run() {
   const db = await openLocal(".data/postgres");
   await migrate(db);
   await seed(db);
-  for (const fullName of ["Mira Reed", "Jules Dean", "Anika Bell"]) {
+  for (const fullName of ["Riley Demo", "Morgan Demo", "Casey Demo"]) {
     const id = randomUUID();
     await db.tx(async t => {
       await t.query("insert into candidates (id,full_name,email) values ($1,$2,$3)",
@@ -24,7 +24,7 @@ async function run() {
         [id,newToken(),newToken()]);
       await t.query(
         `insert into feedback (interview_id,author,recommendation,notes)
-         select id,'Demo interviewer','hire','Strong work sample.' from interviews where application_id=$1`, [id]);
+         select id,'Rachel Stone','hire','Strong work sample.' from interviews where application_id=$1`, [id]);
     });
     console.log(fullName, `/admin/candidates/${id}#offer`);
   }
