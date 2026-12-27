@@ -1,0 +1,73 @@
+import type { Metadata } from "next";
+import { BackLink } from "@/features/portal/job-ui";
+import styles from "@/features/portal/portal.module.css";
+
+export const metadata: Metadata = {
+  title: "Privacy | Careers",
+  description: "What this demo hiring site collects, how it is used, and how to have it deleted.",
+};
+
+const SECTIONS: { heading: string; text?: string; items?: string[] }[] = [
+  {
+    heading: "This is a demonstration",
+    text: "This site is a demo of a hiring pipeline. It is not Niural's official careers site, and applying here does not apply for a real job. Please do not send sensitive information.",
+  },
+  {
+    heading: "What we collect",
+    items: [
+      "Your name, email address, LinkedIn link, optional portfolio link and resume.",
+      "Messages you send us, the interview times you choose and your time zone.",
+      "Your answers to calendar invites, and notes made by the people reviewing your application.",
+    ],
+  },
+  {
+    heading: "How we use it",
+    items: [
+      "To review your application, arrange interviews and write to you about them.",
+      "An AI model, Claude, reads your resume and messages. It scores the resume against the job and helps to schedule interviews.",
+      "For shortlisted applications, Claude may look up public professional information, such as a GitHub profile.",
+      "AI does not reject applicants or make offers. A person decides that.",
+    ],
+  },
+  {
+    heading: "Who processes it",
+    text: "We do not sell your information or use it for advertising. These services process it so that the site can work:",
+    items: [
+      "Supabase stores applications and resumes.",
+      "Anthropic provides Claude.",
+      "Google sends our emails and calendar invites and hosts video calls.",
+      "Vercel hosts this site.",
+    ],
+  },
+  {
+    heading: "Google account access",
+    text: "The site uses one Google account of its own to send email and to manage interview events on the interviewers' calendars. It never asks applicants for access to their Google account.",
+  },
+  {
+    heading: "Deleting your information",
+    text: "Reply to any email you received from us and ask. We will delete your application, resume and messages. Everything is deleted when the demo ends.",
+  },
+];
+
+export default function PrivacyPage() {
+  return (
+    <article className={styles.portal}>
+      <BackLink />
+      <div className="max-w-3xl leading-7 text-slate-700">
+        <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">Privacy</h1>
+        <p className="mt-2 text-sm text-slate-600">Last updated December 26, 2026</p>
+        {SECTIONS.map(({ heading, text, items }) => (
+          <section key={heading} className="mt-7 space-y-3">
+            <h2 className="text-xl font-bold text-slate-900">{heading}</h2>
+            {text && <p>{text}</p>}
+            {items && (
+              <ul className="list-disc space-y-1.5 pl-5 marker:text-blue-600">
+                {items.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            )}
+          </section>
+        ))}
+      </div>
+    </article>
+  );
+}

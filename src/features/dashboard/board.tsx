@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useSyncExternalStore, type DragEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject, useSyncExternalStore, type DragEvent } from "react";
 import type { BoardData } from "./candidates";
 import { Avatar, Icon } from "./icons";
 import { FilterZone, LocalTime } from "./local-time";
@@ -41,11 +41,13 @@ function Age({ days }: { days: number }) {
 type BoardProps = {
   columns: { stage: Stage; rows: Row[] }[];
   size: number;
+  board: RefObject<HTMLDivElement | null>;
+  onScroll: () => void;
   allJobs: boolean;
   showStage: (stage: Stage) => void;
 };
 
-function StageBoard({ columns, size, allJobs, showStage }: BoardProps) {
+function StageBoard({ columns, size, board, onScroll, allJobs, showStage }: BoardProps) {
   const [dragging, setDragging] = useState<Row | null>(null);
   const [hovered, setHovered] = useState<Stage | null>(null);
   const [move, setMove] = useState<{ row: Row; destination?: Stage } | null>(null);
@@ -82,13 +84,16 @@ function StageBoard({ columns, size, allJobs, showStage }: BoardProps) {
       <Icon name="check" size={16}/>{notice}
       <button aria-label="Dismiss update" onClick={() => setNotice("")}><Icon name="x" size={16}/></button>
     </div>}
-    <div className={s.board} style={{ gridTemplateColumns: `repeat(${size}, minmax(0, 1fr))` }}>
+    <div ref={board} className={s.board} onScroll={onScroll}
+      role="region" aria-label="Hiring stages" tabIndex={0}
+      style={{ gridAutoColumns: `calc((100% + var(--gap)) / ${size} - var(--gap))` }}>
       {columns.map(({ stage, rows }) => <section key={stage} className={s.lane} {...dropTarget(stage)}>
         <h2><i data-stage={stage} />{stages[stage]}<span>{rows.length}</span></h2>
         {!rows.length && <p className={s.vacant}>No candidates</p>}
         {rows.map(row => {
           const movable = boardMoves(row.status, row.stage).length > 0;
-          return <div key={row.id} className={m.tile} draggable={movable} data-dragging={dragging?.id === row.id}
+          const scored = scoreStatuses.includes(row.status) && row.screening_state === "done" && row.score !== null;
+          return <div key={row.id} className={m.tile} data-scored={scored} draggable={movable} data-dragging={dragging?.id === row.id}
             onDragStart={event => {
               if (!movable) return event.preventDefault();
               event.dataTransfer.effectAllowed = "move";
@@ -96,12 +101,18 @@ function StageBoard({ columns, size, allJobs, showStage }: BoardProps) {
               setDragging(row);
             }} onDragEnd={endDrag}>
             <Link draggable={false} prefetch={false} className={s.person} href={`/admin/candidates/${row.id}`}>
-              <div className={s.inline}><Avatar id={row.id}/><div><strong>{row.full_name}</strong><Age days={row.days}/></div></div>
+              <div className={s.inline}>
+                <Avatar id={row.id}/>
+                <div><strong>{row.full_name}</strong><Age days={row.days}/></div>
+                {scored && <span className={s.badge} title="AI score">
+                  <Icon name="spark" size={16}/><span className="sr-only">AI score </span><strong>{row.score}</strong>
+                </span>}
+              </div>
               {allJobs && <span className={s.subtitle}>{row.title}</span>}
-              <Score row={row}/>
+              {!scored && <Score row={row}/>}
             </Link>
             {movable && <button className={m.handle} aria-label={`Move ${row.full_name}`}
-              title="Drag or click to move" onClick={() => setMove({ row })}><Icon name="move" size={16}/></button>}
+              onClick={() => setMove({ row })}>Move</button>}
           </div>;
         })}
       </section>)}
@@ -124,20 +135,50 @@ export function CandidateBoard({ rows, filters, hasCandidates, url }: Props) {
   const [query, setQuery] = useState(filters.query);
   const [list, setList] = useState(filters.list);
   const [showFilters, setShowFilters] = useState(!!(filters.from || filters.to || filters.stage || filters.reversed));
-  const [focusStage, setFocusStage] = useState<Stage>("applied");
+  const board = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ start: 0, atStart: true, atEnd: false });
   const size = useSyncExternalStore(listen, columns, () => 4);
   const matches = rows.filter(row => row.full_name.toLowerCase().includes(query.trim().toLowerCase()));
   const buckets = stageKeys.map(stage => ({stage, rows: matches.filter(r => r.stage === stage)}));
   const filtered = !!(filters.stage || filters.from || filters.to);
   const visible = query.trim() || filtered ? buckets.filter(bucket => bucket.rows.length) : buckets;
-  const current = Math.max(0, Math.floor(visible.findIndex(bucket => bucket.stage === focusStage) / size));
-  const start = current * size;
+  const last = Math.max(0, visible.length - size);
+  const { start, atStart, atEnd } = position;
+
+  const syncScroll = useCallback(() => {
+    const el = board.current;
+    if (!el) return;
+    const range = el.scrollWidth - el.clientWidth;
+    // Re-render only when the nearest stage or an arrow's enabled state changes.
+    const left = el.scrollLeft;
+    const atStart = left <= 0;
+    const atEnd = left >= range;
+    const start = range > 0 ? Math.round(Math.max(0, Math.min(1, left / range)) * last) : 0;
+    setPosition(prev => prev.start === start && prev.atStart === atStart && prev.atEnd === atEnd
+      ? prev : { start, atStart, atEnd });
+  }, [last]);
+
+  useEffect(() => {
+    if (!board.current) return;
+    const observer = new ResizeObserver(syncScroll);
+    observer.observe(board.current);
+    return () => observer.disconnect();
+  }, [list, syncScroll]);
+
+  function scrollToStage(index: number) {
+    const el = board.current;
+    if (!el || !last) return;
+    el.scrollTo({ left: (el.scrollWidth - el.clientWidth) * Math.min(last, Math.max(0, index)) / last });
+  }
 
   return <>
     <div className={s.tools}>
       <label className={s.search}><Icon name="search" size={16}/>
         <input type="search" aria-label="Search candidates" placeholder="Search candidates" maxLength={150} value={query}
-          onChange={e => { setQuery(e.target.value); setFocusStage("applied"); }} />
+          onChange={e => {
+            setQuery(e.target.value);
+            board.current?.scrollTo({ left: 0, behavior: "instant" });
+          }} />
       </label>
       <button className={s.outline} onClick={() => setShowFilters(!showFilters)} aria-expanded={showFilters}>
         <Icon name="filter" size={16}/>Filters{filtered && " •"}
@@ -148,8 +189,8 @@ export function CandidateBoard({ rows, filters, hasCandidates, url }: Props) {
       </div>
       {!list && visible.length > size && <div className={s.pager}>
         <span aria-live="polite">Stages {start + 1}–{Math.min(start + size, visible.length)} of {visible.length}</span>
-        <button aria-label="Previous stages" disabled={current === 0} onClick={() => setFocusStage(visible[start - size].stage)}><Icon name="left"/></button>
-        <button aria-label="Next stages" disabled={start + size >= visible.length} onClick={() => setFocusStage(visible[start + size].stage)}><Icon name="right"/></button>
+        <button aria-label="Previous stages" disabled={atStart} onClick={() => scrollToStage(start - size)}><Icon name="left"/></button>
+        <button aria-label="Next stages" disabled={atEnd} onClick={() => scrollToStage(start + size)}><Icon name="right"/></button>
       </div>}
     </div>
     <form id="candidate-filters" method="get" action="/admin/candidates" hidden={!showFilters} className={s.filters}>
@@ -174,7 +215,7 @@ export function CandidateBoard({ rows, filters, hasCandidates, url }: Props) {
           <td>{row.title}</td><td><LocalTime at={row.submitted_at} dateOnly initialDate={row.initialDate}/></td>
           <td>{stages[row.stage]}<Age days={row.days}/></td>
         </tr>)}</tbody>
-      </table> : <StageBoard columns={visible.slice(start, start + size)} size={size}
-        allJobs={!filters.role} showStage={setFocusStage}/>}
+      </table> : <StageBoard columns={visible} size={size} board={board} onScroll={syncScroll}
+        allJobs={!filters.role} showStage={stage => scrollToStage(visible.findIndex(bucket => bucket.stage === stage))}/>}
   </>;
 }

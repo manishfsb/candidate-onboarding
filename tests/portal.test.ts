@@ -2,6 +2,7 @@ import { crc32, deflateRawSync } from "node:zlib";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import CareersPage from "@/app/page";
+import PrivacyPage from "@/app/privacy/page";
 import JobPage, { generateMetadata } from "@/app/jobs/[slug]/page";
 import ApplyPage from "@/app/jobs/[slug]/apply/page";
 import AdminPage from "@/app/admin/page";
@@ -153,6 +154,15 @@ describe("job snapshot", () => {
 });
 
 describe("public pages", () => {
+  it("explains how applicant data is used, and links to it from the careers page", async () => {
+    expect(renderToStaticMarkup(await CareersPage())).toContain('href="/privacy"');
+    const page = renderToStaticMarkup(PrivacyPage());
+    expect(page).toMatch(/not Niural.*official careers site/);
+    expect(page).toMatch(/Claude[\s\S]*AI does not reject applicants/);
+    // The repository and the site are public.
+    expect(page).not.toMatch(/@gmail\.com/);
+  });
+
   it("lists all open jobs with links to the full descriptions and application pages", async () => {
     const jobs = await openJobs();
     expect(new Set(jobs.map((job) => job.title)).size).toBe(31);

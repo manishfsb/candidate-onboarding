@@ -7,6 +7,7 @@ import { seed } from "@/lib/db/seed";
 import { deliverTo, withoutTag } from "@/lib/demo-inbox";
 import { startScreening } from "@/lib/start-screening";
 import { STATUSES, transition, type Status } from "@/lib/status";
+import { sameMeeting } from "@/lib/adapters/notetaker";
 import { handleOnce, verifyFireflies, verifySlack } from "@/lib/webhooks";
 import { seedDemo } from "./helpers/demo";
 
@@ -256,6 +257,9 @@ describe("webhooks", () => {
     vi.stubEnv("SLACK_SIGNING_SECRET", "s");
     expect(verifyFireflies("{}", `sha256=${hmacSha256("s", "{}")}`)).toBe(true);
     expect(verifyFireflies("{ }", `sha256=${hmacSha256("s", "{}")}`)).toBe(false);
+    expect(sameMeeting("https://meet.google.com/abc-defg-hij?authuser=0", "https://meet.google.com/abc-defg-hij")).toBe(true);
+    expect(sameMeeting("https://meet.google.com/abc-defg-hij", "https://meet.google.com/xyz-defg-hij")).toBe(false);
+    expect(sameMeeting(null, null)).toBe(false);
     const now = String(Math.floor(Date.now() / 1000));
     const old = String(Number(now) - 600);
     expect(verifySlack("{}", now, `v0=${hmacSha256("s", `v0:${now}:{}`)}`)).toBe(true);
@@ -275,6 +279,47 @@ describe("start screening", () => {
       [app(1)],
     );
     expect(row.screening_error).toMatch(/could not be opened/);
+  });
+});
+
+describe("calendar guests", () => {
+  const google = async (event: object, call: () => Promise<unknown>) => {
+    const sent: { method: string; url: string; body: Record<string, unknown> }[] = [];
+    for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "x");
+    vi.stubEnv("DEMO_INBOX", "me@gmail.com");
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+      if (String(url).includes("/events") && init.method) sent.push({ method: init.method, url, body: JSON.parse(String(init.body)) });
+      return Response.json({ access_token: "t", expires_in: 3600, id: "e", status: "confirmed", hangoutLink: "https://meet.example.com/x", ...event });
+    }));
+    try {
+      return { result: await call(), sent };
+    } finally {
+      vi.unstubAllGlobals();
+      for (const key of ["DEMO_INBOX", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "");
+      (globalThis as unknown as { __db: Promise<Db> }).__db = Promise.resolve(db);
+    }
+  };
+  const text = { title: "Interview", description: "Hello" };
+
+  it("adds a guest with a Yes only when asked to", async () => {
+    const at = { start: new Date(), end: new Date() };
+    const { sent } = await google({}, () => calendar().createInterview(null, {
+      key: "k", ...text, ...at, attendees: [{ email: "amy@example.com" }, { email: "rachel@work.com", accepted: true }],
+    }));
+    expect(sent[0].body.attendees).toEqual([{ email: "me+amy@gmail.com" }, { email: "rachel@work.com", responseStatus: "accepted" }]);
+  });
+
+  it("adds one more guest once and keeps the other answers", async () => {
+    const rachel = { email: "rachel@work.com", responseStatus: "accepted" };
+    const add = () => calendar().addGuest(null, "e", { email: "amy@example.com", ...text });
+    const first = await google({ attendees: [rachel] }, add);
+    expect(first.result).toEqual({ meetLink: "https://meet.example.com/x" });
+    expect(first.sent).toEqual([expect.objectContaining({
+      method: "PATCH", url: expect.stringContaining("sendUpdates=all"),
+      body: expect.objectContaining({ summary: "Interview", attendees: [rachel, { email: "me+amy@gmail.com" }] }),
+    })]);
+    expect((await google({ attendees: [rachel, { email: "me+amy@gmail.com" }] }, add)).sent).toEqual([]);
+    await expect(google({ status: "cancelled" }, add)).rejects.toThrow(/deleted in Google/);
   });
 });
 

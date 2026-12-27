@@ -1,14 +1,23 @@
 .tile { position: relative; }
 .tile[draggable=true] a { cursor: grab; user-select: none; }
-.tile[draggable=true] a > div:first-child { padding-right: 23px; }
+
 .tile[data-dragging=true] { opacity: .45; }
 .handle {
-  position: absolute; top: 7px; right: 5px; display: grid; place-items: center;
-  width: 32px; height: 32px; color: #697b96; border-radius: 8px;
+  position: absolute; top: 7px; right: 6px; padding: 7px;
+  font-size: 12px; font-weight: 550; color: var(--blue); border-radius: 8px;
+  background: white;
 }
-.tile button.handle { cursor: grab; }
-.handle:hover, .handle:focus-visible { color: var(--blue); background: var(--tint); }
-.tile button.handle:active { cursor: grabbing; }
+.tile[data-scored=true] .handle { top: 44px; right: 20px; padding: 3px 7px; }
+@media (max-width: 1100px) {
+  .tile[data-scored=true] .handle { top: 40px; right: 16px; }
+}
+.handle:hover, .handle:focus-visible { background: var(--tint); }
+@media (hover: hover) and (pointer: fine) {
+  .tile:not(:hover):not(:focus-within) .handle { opacity: 0; pointer-events: none; }
+}
+@media (hover: none), (pointer: coarse) {
+  .tile[draggable=true][data-scored=false] a > div:first-child { padding-right: 42px; }
+}
 
 .targets, .notice {
   display: flex; align-items: center; gap: 10px; font-weight: 550; font-size: 13px;
