@@ -14,7 +14,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <header className="border-b border-stone-200">
           <nav className="mx-auto flex max-w-5xl gap-6 px-4 py-3 text-sm">
-            <Link href="/" className="font-semibold">Careers</Link>
+            <Link href="/careers" className="font-semibold">Careers</Link>
           </nav>
         </header>
         <main className="mx-auto max-w-5xl px-4 py-8">{children}</main>

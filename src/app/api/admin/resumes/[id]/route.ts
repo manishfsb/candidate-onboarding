@@ -11,7 +11,7 @@ function missing() {
 }
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  if (!isAdmin(request.headers.get("authorization"))) {
+  if (!isAdmin(request.headers)) {
     return new Response("Sign in to view resumes.", { status: 401 });
   }
 

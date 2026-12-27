@@ -1,7 +1,7 @@
 import { crc32, deflateRawSync } from "node:zlib";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import CareersPage from "@/app/page";
+import CareersPage from "@/app/careers/page";
 import PrivacyPage from "@/app/privacy/page";
 import JobPage, { generateMetadata } from "@/app/jobs/[slug]/page";
 import ApplyPage from "@/app/jobs/[slug]/apply/page";

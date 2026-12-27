@@ -7,6 +7,8 @@ function numberFromEnv(name: string, fallback: number) {
 
 export const config = {
   appUrl: () => (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, ""),
+  /** How long a dashboard sign-in lasts, without and with "Remember me". */
+  signIn: { hours: 12, rememberedDays: 30 },
   claudeModel: "claude-haiku-5-5",
   resume: {
     maxBytes: 4 * 1024 * 1024, // Vercel rejects request bodies above 4.5 MB
