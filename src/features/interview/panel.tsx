@@ -1,19 +1,213 @@
 import { MockLabel, Panel } from "@/components/panel";
+import { Icon } from "@/features/dashboard/icons";
+import { LocalTime } from "@/features/dashboard/local-time";
+import { interviewType } from "@/features/scheduling/store";
+import { AutoRefresh } from "@/features/screening/auto-refresh";
+import { RunButton } from "@/features/screening/run-button";
+import { isLive } from "@/lib/config";
 import { getDb } from "@/lib/db";
+import { markFinished, pasteTranscript, recordingFor, retry, useSample as loadSampleNotes } from "./actions";
+import { limits } from "./config";
+import { canRecord } from "./notes";
+import { AnswerPill, countEvidence, Evidence, Face, Flags, GuideList, Overview, ReviewView, Transcript } from "./parts";
+import { givenUp, type StepName } from "./steps";
+import { backgroundOf, isLate, jobOf, roundsOf, topicsOf, type Job, type Round } from "./store";
+import { ACTIONS, plainDisagreements, whyPaused, type Disagreement, type Summary } from "./summary";
+import { Glyph } from "./symbols";
+import s from "./interview.module.css";
 
-/** Phase 4 extends this. */
+/** The guide, the notes, the feedback and the decision summary, for recruiters and the hiring manager. */
 export async function InterviewPanel({ applicationId }: { applicationId: string }) {
   const db = await getDb();
-  const [transcript] = await db.query<{ summary: string; is_mock: boolean }>(
-    `select t.summary, t.is_mock from transcripts t
-     join interviews i on i.id = t.interview_id
-     where i.application_id = $1 order by i.round desc limit 1`,
-    [applicationId],
-  );
-  if (!transcript) return null;
+  const rounds = await roundsOf(db, applicationId);
+  if (!rounds.length) return null;
+  const finished = rounds.filter((round) => round.i.status === "completed");
+  const latest = finished.at(-1);
+  const disagreements = finished.length ? plainDisagreements(finished, await backgroundOf(db, applicationId)) : [];
+  const job = await jobOf(db, applicationId);
+  const moreRounds = latest && latest === rounds.at(-1) && latest.i.round < job.rounds;
   return (
-    <Panel title="Interview notes">
-      <p>{transcript.summary} {transcript.is_mock && <MockLabel />}</p>
+    <Panel title="Interview and feedback">
+      <div className={s.panel}>
+        {latest && <Decision round={latest} finished={finished} disagreements={disagreements} moreRounds={Boolean(moreRounds)} />}
+        {rounds.toReversed().map((round) => <RoundCard key={round.i.id} round={round} job={job} />)}
+      </div>
     </Panel>
+  );
+}
+
+function Failed({ round, step, text }: { round: Round; step: StepName; text: string }) {
+  const { error, done_at } = round.steps[step] ?? {};
+  if (!error || done_at || round.i.application_status !== "in_interview") return null;
+  return (
+    <div role="alert" className={s.warning}>
+      <p><strong>{text}</strong> {error}</p>
+      <form action={retry.bind(null, round.i.id, step)}><RunButton label="Try again" busy="Starting..." /></form>
+      <p className={s.sub}>{givenUp(round.steps, step) ? "It is not tried again by itself." : "It is also tried again by itself."}</p>
+    </div>
+  );
+}
+
+function Decision({ round, finished, disagreements, moreRounds }: { round: Round; finished: Round[]; disagreements: Disagreement[]; moreRounds: boolean }) {
+  const { decision_summary: summary, feedback, i, steps } = round;
+  const all = [...disagreements.map(({ text }) => ({ text, sources: [] as string[] })), ...(summary?.disagreements ?? [])];
+  const paused = moreRounds && summary && feedback && i.application_status === "in_interview"
+    ? feedback.recommendation === "hire" ? whyPaused(finished, disagreements, summary) : `${feedback.author} did not clearly recommend hiring.` : null;
+  const unsettled = finished.map((r) => r.feedback).find((f) => f && !f.settled_at);
+  const working = i.application_status === "in_interview" && !summary && !steps.summary?.error && !unsettled;
+  return (
+    <section className={s.decision}>
+      <header className={s.sideHead}>
+        <i><Icon name="spark" size={17} /></i>
+        <div><h3>Decision summary {summary?.is_mock && <MockLabel />}</h3><p>Claude&apos;s advice. A person makes every rejection and offer decision.</p></div>
+      </header>
+      {summary && <p className={s.headline}>{summary.headline}</p>}
+      {summary && <p className={s.suggestion}><Icon name="arrow" size={17} /><span><strong>Suggested: {ACTIONS[summary.action]}.</strong> {summary.action_reason}</span></p>}
+      {all.length > 0 && <><h4>Where the evidence disagrees</h4><Points points={all} kind="warn" /></>}
+      {summary && <SummaryBody summary={summary} />}
+      {unsettled && <p className={s.sub}>Waiting for {unsettled.author} to {unsettled.bias_check ? "edit or keep the flagged passages" : "get the wording check"}.</p>}
+      {working && <p role="status" className={s.sub}>The summary is written once the transcript has been analysed. <AutoRefresh /></p>}
+      <Failed round={round} step="summary" text="The summary could not be written." />
+      {paused && <p className={s.warning}><strong>The next round has not been started by itself.</strong> {paused} To go ahead, use “Send interview times” under Scheduling.</p>}
+    </section>
+  );
+}
+
+function SummaryBody({ summary }: { summary: Summary }) {
+  return (
+    <>
+      <div className={s.columns}>
+        <div data-kind="for"><h4>For</h4><Points points={summary.for} kind="for" /></div>
+        <div data-kind="against"><h4>Against</h4><Points points={summary.against} kind="against" /></div>
+      </div>
+      {summary.open_questions.length > 0 && <div className={s.open}><h4>Still open</h4><ul>{summary.open_questions.map((q) => <li key={q}><Glyph name="ask" size={15} />{q}</li>)}</ul></div>}
+    </>
+  );
+}
+
+function Points({ points, kind }: { points: { text: string; sources: string[] }[]; kind: "for" | "against" | "warn" }) {
+  if (!points.length) return <p className={s.sub}>Nothing found.</p>;
+  return (
+    <ul className={s.points} data-kind={kind}>
+      {points.map(({ text, sources }) => <li key={text}>{text}{sources.length > 0 && <small>{sources.join(" · ")}</small>}</li>)}
+    </ul>
+  );
+}
+
+function RoundCard({ round, job }: { round: Round; job: Job }) {
+  const { i, slot, guide, transcript, feedback, steps, not_held_at } = round;
+  const now = new Date();
+  const live = i.status === "confirmed" && slot && slot.starts_at <= now && slot.ends_at > now;
+  const over = i.status === "completed" || Boolean(slot && slot.ends_at < now);
+  return (
+    <article>
+      <header className={s.roundHead}>
+        <Face id={i.interviewer_id} confirmed={Boolean(feedback)} />
+        <div>
+          <h3>{interviewType(i.round)} with {i.interviewer_name}</h3>
+          <p className={s.sub}>
+            {slot && <LocalTime at={slot.starts_at} />}{slot && " · "}
+            <a href={`/interview/feedback/${i.interviewer_token}`}>Open the interviewer&apos;s page</a>
+            {i.status === "confirmed" && steps.notetaker?.done_at && " · Notetaker asked to join"}
+          </p>
+        </div>
+        {feedback && <AnswerPill feedback={feedback} />}
+      </header>
+      {isLate(round) && <p role="alert" className={s.warning}><strong>Needs you.</strong> {i.interviewer_name} has not {feedback ? "answered the wording check" : "sent feedback"} after a reminder. Suggested: ask them directly.</p>}
+      {!over && !live && <Failed round={round} step="guide" text="The plan could not be drafted." />}
+      {!over && !live && <Failed round={round} step="guide_email" text="The plan was not emailed." />}
+      {!feedback && <Failed round={round} step="ask" text="The feedback request was not sent." />}
+      {!feedback?.settled_at && <Failed round={round} step="remind" text="The reminder was not sent." />}
+      <Failed round={round} step="check" text="The feedback could not be checked." />
+      <Failed round={round} step="compare" text="The feedback could not be compared with the transcript." />
+      {live && <Failed round={round} step="notetaker" text="The notetaker could not join." />}
+      {(!transcript || transcript.is_mock) && givenUp(steps, "notes") && <Failed round={round} step="notes" text="Fireflies did not deliver a transcript." />}
+      {steps.no_recording && <p>The candidate does not want this interview to be recorded.</p>}
+
+      {feedback ? <FeedbackView round={round} job={job} /> : over && !not_held_at && <p>Waiting for feedback from {i.interviewer_name}.</p>}
+
+      {transcript && (
+        <>
+          <h4>Interview notes {(transcript.is_mock || transcript.analysis?.is_mock) && <MockLabel />}</h4>
+          {transcript.is_mock && <p className={s.sub}>A sample, not this conversation. It is left out of the decision summary and the wording check.</p>}
+          {!transcript.is_mock && transcript.analysis?.is_mock && <p className={s.sub}>No AI key was set, so the comparison below is a sample. It is left out of the decision summary.</p>}
+          {transcript.content.length >= limits.maxTranscript && <p className={s.warning}>This transcript was longer than {limits.maxTranscript.toLocaleString("en-US")} characters. The end is missing here and in the summary.</p>}
+          <Overview text={transcript.summary || "The summary is being written."} />
+          {transcript.analysis ? (
+            <details className={s.fold}>
+              <summary><Icon name="spark" size={16} />Planned topics: {countEvidence(transcript.analysis)}<Icon name="down" size={15} /></summary>
+              <Evidence analysis={transcript.analysis} />
+            </details>
+          ) : <p className={s.sub}>Comparing the transcript with the interviewer&apos;s plan.{!steps.analysis?.error && <AutoRefresh />}</p>}
+          <Failed round={round} step="analysis" text="The transcript could not be analysed." />
+          <Failed round={round} step="analysis_again" text="The sample analysis could not be replaced." />
+          <Transcript content={transcript.content} title={`Full transcript (${transcript.source === "pasted" ? "pasted by a recruiter" : transcript.is_mock ? "sample" : "from Fireflies"})`} />
+        </>
+      )}
+      {guide && (
+        <details className={s.fold}>
+          <summary><Glyph name="target" size={16} />Interview plan<Icon name="down" size={15} /></summary>
+          <p className={s.sub}>{guide.edited_at ? `Changed by ${i.interviewer_name}.` : guide.model === "template" ? `The topics ${i.interviewer_name} uses for everyone in this job.` : "Drafted by Claude."} {guide.is_mock && <MockLabel />}</p>
+          {guide.words_only && <p className={s.warning}>Claude was not available when {i.interviewer_name} saved this, so only a word list looked for personal questions.</p>}
+          <GuideList guide={guide} />
+        </details>
+      )}
+
+      {i.application_status === "in_interview" && (
+        <>
+          {over && (!transcript || transcript.is_mock || transcript.source === "pasted") && (
+            <details>
+              <summary>{!transcript ? "Add a transcript" : transcript.is_mock ? "Replace the sample with a real transcript" : "Replace the pasted transcript"}</summary>
+              {!isLive.notetaker() && <p className={s.sub}><MockLabel /> No Fireflies key, so calls are not recorded.</p>}
+              {canRecord(round) && transcript?.source !== "pasted" && <p className={s.sub}>Fireflies has not sent one yet{steps.notes?.error && `: ${steps.notes.error}`}.</p>}
+              <form action={pasteTranscript.bind(null, i.id)} className={s.form}>
+                <label htmlFor={`t-${i.id}`}>Paste the transcript, one line per speaker</label>
+                <textarea id={`t-${i.id}`} name="transcript" required minLength={50} maxLength={limits.maxTranscript} rows={5} placeholder={"Rachel Stone: Tell me about...\nCandidate: I..."} />
+                <RunButton label="Save transcript" busy="Saving..." />
+              </form>
+              {!transcript && i.status === "completed" && <form action={loadSampleNotes.bind(null, i.id)}><RunButton label="Use the sample transcript" busy="Loading..." /></form>}
+            </details>
+          )}
+          {isLive.notetaker() && !over && (
+            <form action={recordingFor.bind(null, i.id, Boolean(steps.no_recording))}>
+              <RunButton label={steps.no_recording ? "Allow recording again" : "Do not record this interview"} busy="Saving..." />
+            </form>
+          )}
+          {i.status === "confirmed" && (
+            <details>
+              <summary>Mark as finished without feedback</summary>
+              <form action={markFinished.bind(null, i.id)} className={s.form}>
+                {!over && <p className={s.sub}>The booked time has not passed yet.</p>}
+                <label htmlFor={`n-${i.id}`}>Reason, saved in the history</label>
+                <input id={`n-${i.id}`} name="note" required maxLength={500} />
+                <RunButton label="Mark as finished" busy="Saving..." />
+              </form>
+            </details>
+          )}
+        </>
+      )}
+    </article>
+  );
+}
+
+function FeedbackView({ round, job }: { round: Round; job: Job }) {
+  const { author, bias_check: check, original_notes, kept_reason, created_at } = round.feedback!;
+  return (
+    <>
+      <h4>Review by {author}</h4>
+      <ReviewView feedback={{ ...round.feedback!, topics: topicsOf(round, job).map((topic) => topic.title) }} />
+      <p className={s.sub}><LocalTime at={created_at} /></p>
+      {check && (check.flags.length === 0
+        ? <p className={s.sub}>{check.words_only ? "Claude was not available. A word list found nothing personal." : "The wording check found nothing."}{check.is_mock && <> <MockLabel /></>}</p>
+        : (
+          <details open={!round.feedback!.settled_at}>
+            <summary>Wording check: {check.flags.length} flagged {check.flags.length === 1 ? "passage" : "passages"}</summary>
+            {check.words_only && <p className={s.sub}>Claude was not available, so only a word list was used.</p>}
+            <Flags flags={check.flags} />
+          </details>
+        ))}
+      {kept_reason && <p>{author} kept flagged wording: “{kept_reason}”</p>}
+      {original_notes && <details><summary>Before the edit</summary><p className={s.notes}>{original_notes}</p></details>}
+    </>
   );
 }

@@ -60,11 +60,11 @@ export async function fetchNotes(meetingId: string): Promise<MeetingNotes> {
       id: string;
       meeting_link: string | null;
       sentences: { speaker_name: string | null; text: string }[] | null;
-      summary: { overview: string | null } | null;
+      summary: { short_summary: string | null; overview: string | null } | null;
     } | null;
   }>(
     `query Notes($id: String!) {
-       transcript(id: $id) { id meeting_link sentences { speaker_name text } summary { overview } }
+       transcript(id: $id) { id meeting_link sentences { speaker_name text } summary { short_summary overview } }
      }`,
     { id: meetingId },
   );
@@ -73,7 +73,8 @@ export async function fetchNotes(meetingId: string): Promise<MeetingNotes> {
     externalId: transcript.id,
     meetingLink: transcript.meeting_link,
     content: transcript.sentences.map((s) => `${s.speaker_name ?? "Unknown"}: ${s.text}`).join("\n"),
-    summary: transcript.summary?.overview ?? "",
+    // Fireflies rewrites its overview after the call, sometimes down to one line. The short summary is a full paragraph.
+    summary: transcript.summary?.short_summary || transcript.summary?.overview || "",
     isMock: false,
   };
 }

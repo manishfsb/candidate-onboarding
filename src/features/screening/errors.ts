@@ -6,7 +6,7 @@ import { AiError } from "@/lib/adapters/ai";
 export class ScreeningError extends Error {}
 
 /** Turns an AI failure into a message a recruiter can act on. The original stays in `cause`. */
-export function explainAiError(error: unknown, subject: "resume" | "research"): Error {
+export function explainAiError(error: unknown, subject: "resume" | "research" | "interview"): Error {
   const say = (message: string) => new ScreeningError(message, { cause: error });
   if (error instanceof ScreeningError) return error;
   if (error instanceof AiError) {

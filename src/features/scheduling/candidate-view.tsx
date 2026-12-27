@@ -1,6 +1,7 @@
 import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { Avatar } from "@/features/dashboard/icons";
-import { config } from "@/lib/config";
+import { RecordingNotice } from "@/features/interview/recording-notice";
+import { config, isLive } from "@/lib/config";
 import { addDays, clock, startsIn, weekAfter } from "./clock";
 import { chooseTime, keepTime, requestTime } from "./actions";
 import { ChooseForm } from "./choose-form";
@@ -120,6 +121,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
               {asked && <ActionButton action={keepTime.bind(null, i.candidate_token)} label="Keep my current time" />}
             </div>
           ))}
+        {isLive.notetaker() && <div className={s.section}><RecordingNotice interview={i} /></div>}
         <div className={s.divided}>
           {forRecruiter ? (
             <Sent text={forRecruiter.text} byRecruiter />
