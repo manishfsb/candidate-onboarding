@@ -6,11 +6,17 @@ import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { limits } from "./config";
-import { sendInvites, startInvites } from "./invite";
+import { previewInvites, sendInvites, startInvites, type InvitePreview } from "./invite";
 
 const Ids = z.array(z.uuid()).min(1).max(limits.inviteAtOnce);
 
-/** For the button on the "Needs you" page. The form has one `applicationId` field for each name the recruiter saw. */
+/** Who would be invited. Read when the recruiter opens the dialog, because it asks Google for free times. */
+export async function loadInvites(): Promise<InvitePreview> {
+  await requireAdmin();
+  return previewInvites(await getDb());
+}
+
+/** For "Invite all" on the homepage. The form has one `applicationId` field for each name the recruiter saw. */
 export async function inviteAll(form: FormData): Promise<{ message: string } | { error: string }> {
   await requireAdmin();
   const ids = Ids.safeParse(form.getAll("applicationId"));

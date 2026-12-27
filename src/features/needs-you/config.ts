@@ -14,6 +14,8 @@ export const limits = {
   startDays: 3,
   /** The same thing for this many people or more becomes one row, so it cannot bury the rest. */
   foldFrom: 4,
+  /** Rows shown on the homepage before "Show more". */
+  homeRows: 5,
   /** People invited in one go. A longer list takes a second click. */
   inviteAtOnce: 30,
   /** The daily message goes out once a day, after this hour in this time zone. */

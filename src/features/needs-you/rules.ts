@@ -37,7 +37,7 @@ export interface Need {
 const HOUR = 3_600_000;
 const VOTES = { hire: "Yes", unsure: "Not sure", no_hire: "No" } as const;
 const voteOf = (i: InterviewFacts) => (i.recommendation ? (i.strong && i.recommendation !== "unsure" ? `Strong ${VOTES[i.recommendation].toLowerCase()}` : VOTES[i.recommendation]) : "no feedback");
-const sentence = (text: string) => { const t = text.trim(); return t && t[0].toUpperCase() + t.slice(1) + (/[.?!”]$/.test(t) ? "" : "."); };
+const sentence = (text: string) => { const t = text.trim(); return t && t[0].toUpperCase() + t.slice(1) + (/[.?!]”?$/.test(t) ? "" : "."); };
 const last = (dates: (Date | string | null | undefined)[]) => new Date(Math.max(...dates.filter((d) => d != null).map((d) => new Date(d).getTime())));
 
 export function findNeeds(p: Facts, now: Date): Need[] {

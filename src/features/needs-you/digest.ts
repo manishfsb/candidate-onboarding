@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { stageKeys, stages } from "@/features/dashboard/stages";
 import { generateObject } from "@/lib/adapters/ai";
 import { googleHeaders } from "@/lib/adapters/google-auth";
 import { requestJson } from "@/lib/adapters/http";
@@ -7,7 +6,7 @@ import { sendEmail } from "@/lib/adapters/messages";
 import { config, isLive } from "@/lib/config";
 import { getDb } from "@/lib/db";
 import { limits } from "./config";
-import { ageOf, foldRows, needsYou, profileOf, type ListRow, type Waiting } from "./index";
+import { ageOf, foldRows, needsYou, pathOf, type ListRow, type Waiting } from "./index";
 
 /** The daily email to the recruiting inbox. Rules decide who is on it. Claude only says where to start, and why. */
 
@@ -104,13 +103,7 @@ export async function whereToStart(list: Waiting[], now: Date): Promise<{ picks:
   }
 }
 
-/** A folded row opens the board at their stage, when they are all in the same one. */
-function link({ people, text }: ListRow): string {
-  const [first] = people;
-  if (!text) return config.appUrl() + profileOf(first);
-  const stage = people.every((p) => p.stage === first.stage) && stageKeys.find((key) => stages[key] === first.stage);
-  return `${config.appUrl()}/admin/candidates${stage ? `?stage=${stage}` : ""}`;
-}
+const link = (row: ListRow) => config.appUrl() + pathOf(row);
 
 /** The people behind a folded row, so the reader knows who it is about. */
 const namesOf = ({ people, text }: ListRow) =>
