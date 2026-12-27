@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import logomark from "@/features/portal/email-assets/logomark.png";
 import { SignInForm } from "@/features/signin/sign-in-form";
 import styles from "@/features/signin/sign-in.module.css";
-import { dashboardPath, isAdmin, isAdminSetUp } from "@/lib/auth";
+import { dashboardPath, isAdmin, isAdminSetUp, USERNAME } from "@/lib/auth";
 
 export const metadata: Metadata = { title: "Log in · Niural hiring", robots: { index: false } };
 
@@ -19,7 +19,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <h1>Welcome back!</h1>
       <p className={styles.intro}>Looking for a job? <Link href="/careers">View open roles</Link></p>
       {isAdminSetUp()
-        ? <SignInForm next={next} />
+        ? <SignInForm next={next} username={USERNAME} />
         : <p role="alert" className={styles.notice}>Sign-in is not set up. Set ADMIN_PASSWORD and restart the app.</p>}
     </div>
   );

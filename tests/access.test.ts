@@ -132,6 +132,7 @@ describe("sign-in", () => {
   it("offers the open roles, and skips the form for a signed-in recruiter", async () => {
     const html = await loginPage();
     for (const text of ['href="/careers"', "Username", "Remember me", "Continue with Google"]) expect(html).toContain(text);
+    expect(html).toMatch(/<input[^>]*name="username"[^>]*value="admin"/);
     sent.headers = new Headers(recruiter());
     await expect(loginPage("/admin/outbox")).rejects.toThrow("redirect /admin/outbox");
   });

@@ -2,7 +2,7 @@ import { headers } from "next/headers";
 import { config } from "./config";
 import { hmacSha256, safeEqual } from "./crypto";
 
-const USERNAME = "admin";
+export const USERNAME = "admin";
 export const SESSION_COOKIE = "admin_session";
 
 const adminPassword = () => process.env.ADMIN_PASSWORD?.trim();
