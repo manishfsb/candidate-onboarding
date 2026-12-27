@@ -14,7 +14,7 @@ import { contextOf, InterviewerPage } from "@/features/interview/interviewer-pag
 import { saveNotes, setRecording } from "@/features/interview/notes";
 import { savePlan } from "@/features/interview/plan";
 import { InterviewPanel } from "@/features/interview/panel";
-import { assumedSpeaker, contains, personalTopics, turnsOf, whoSaid } from "@/features/interview/quotes";
+import { assumedSpeaker, contains, personalQuestion, personalTopics, turnsOf, whoSaid } from "@/features/interview/quotes";
 import { RecordingNotice } from "@/features/interview/recording-notice";
 import { dropSummary, givenUp, runStep, type Steps } from "@/features/interview/steps";
 import { isLate, loadRound, roundsOf, type Round } from "@/features/interview/store";
@@ -43,9 +43,9 @@ const GOOD = "Explained the import problem step by step and fixed it with a chec
 let db: Db;
 
 /** Claude's next answers, by task. Without one, the sample answer is used. */
-let claude: Partial<Record<"guide" | "analysis" | "check" | "summary", unknown>> = {};
+let claude: Partial<Record<"guide" | "plan" | "analysis" | "check" | "summary", unknown>> = {};
 const task = (system: string) =>
-  system.startsWith("You prepare") ? "guide" : system.startsWith("You compare") ? "analysis" : system.startsWith("You check") ? "check" : "summary";
+  system.startsWith("You prepare") ? "guide" : system.startsWith("You screen") ? "plan" : system.startsWith("You compare") ? "analysis" : system.startsWith("You check") ? "check" : "summary";
 const calls = (name: string) => generateObject.mock.calls.filter(([input]) => task(input.system) === name);
 
 beforeAll(async () => {
@@ -203,7 +203,7 @@ describe("what Claude returns is checked", () => {
 describe("the interviewer's plan", () => {
   const own = (title: string, question = `Tell me about ${title}.`) => ({ title, question, topic: "own", about: "", listen_for: "" });
   const save = async (plan: unknown, options = {}) =>
-    savePlan(db, (await current()).i.interviewer_token, { plan: JSON.stringify(plan), forEveryone: false, confirmed: false, ...options });
+    savePlan(db, (await current()).i.interviewer_token, { plan: JSON.stringify(plan), forEveryone: false, ...options });
 
   it("keeps what the interviewer saved, also when Claude finishes later", async () => {
     await startsIn(600);
@@ -216,18 +216,43 @@ describe("the interviewer's plan", () => {
     expect(await panel()).toContain("Changed by");
   });
 
-  it("refuses what cannot be used, and asks about personal questions", async () => {
+  it("refuses what cannot be used", async () => {
     await startsIn(600);
     await expect(save("x")).rejects.toThrow("could not be read");
     await expect(save([])).rejects.toThrow("at least one topic");
     await expect(save([own("")])).rejects.toThrow("short name");
     await expect(save([own("SQL"), own("sql ")])).rejects.toThrow("Two topics");
     await expect(save(Array.from({ length: 9 }, (_, n) => own(`Topic ${n}`)))).rejects.toThrow("at most 8");
-    await expect(save([own("Family", "Do you have kids?")])).rejects.toThrow("Do not ask a candidate about that");
     expect((await current()).guide).toBeNull();
-    await save([own("Family", "Do you have kids?")], { confirmed: true });
-    expect(await panel()).toContain("said that this question is about the job");
-    await expect(savePlan(db, "wrong", { plan: JSON.stringify([own("SQL")]), forEveryone: false, confirmed: false })).rejects.toThrow("not valid");
+    await expect(savePlan(db, "wrong", { plan: JSON.stringify([own("SQL")]), forEveryone: false })).rejects.toThrow("not valid");
+  });
+
+  it("never saves a personal question", async () => {
+    await startsIn(600);
+    for (const question of ["Do you have kids?", "How old are you?", "Where are you originally from?", "Are you married?", "What are your hobbies?", "What was your last salary?", "Do you pray?"])
+      await expect(save([own("SQL"), own("Other", question)]), question).rejects.toThrow("Personal questions are not allowed");
+    expect(calls("plan")).toHaveLength(0); // The word list is enough for these.
+    // Reworded: Claude finds it.
+    claude.plan = { personal: [{ id: "Q2", about: "family life" }] };
+    await expect(save([own("SQL"), own("Mornings", "Who takes the little ones to school?")])).rejects.toThrow("“Mornings” asks about something personal (family life)");
+    expect((await current()).guide).toBeNull();
+    // Claude is down: the word list still counts, and the profile says that only it was used.
+    claude.plan = new Error("down");
+    await expect(save([own("Family", "Do you have kids?")])).rejects.toThrow("not allowed");
+    await save([own("SQL")]);
+    expect(await panel()).toContain("only a word list looked for personal questions");
+    // The next save reads all of it again, and only what is new after that.
+    claude.plan = { personal: [] };
+    await save([own("SQL")]);
+    expect(await panel()).not.toContain("only a word list looked");
+    const before = calls("plan").length;
+    await save([own("SQL")]);
+    expect(calls("plan")).toHaveLength(before);
+  });
+
+  it("does not take a work question for a personal one", () => {
+    for (const text of ["How did you earn the team's trust?", "What was your first programming language?", "Tell me about a hobby project.", "How did you handle patients' health data?", "How old was the system you replaced?", "Why this role?"])
+      expect(personalQuestion(text), text).toBeNull();
   });
 
   it("is fixed once the interview starts, and Claude writes no plan after that", async () => {
@@ -277,11 +302,11 @@ describe("the interviewer's plan", () => {
     await save([own("Working with SQL"), own("Payroll")]);
     const { i } = await startsIn(-50);
     await submitFeedback(db, i.interviewer_token, { recommendation: "strong_yes", notes: GOOD, topics: [
-      { topic: "working with sql", stars: 4, note: "Joins every\nday" }, { topic: "Payroll", stars: null, note: "" }, { topic: "Made up", stars: 5, note: "" }] });
+      { topic: "Working with SQL", stars: 4, note: "Joins every\nday" }, { topic: "Payroll", stars: null, note: "" }, { topic: "Made up", stars: 5, note: "" }] });
     expect((await current()).feedback).toMatchObject({
-      recommendation: "hire", strong: true, ratings: [{ topic: "Working with SQL", stars: 4 }], notes: `${GOOD}\n\nworking with sql: Joins every day` });
+      recommendation: "hire", strong: true, ratings: [{ topic: "Working with SQL", stars: 4 }], notes: `${GOOD}\n\nWorking with SQL: Joins every day` });
     await advance(i.id);
-    expect(await page()).toContain("4 of 5");
+    expect(await page()).toMatch(/4 of 5[\s\S]*Joins every day/); // The note is back next to its topic.
     expect(await panel()).toContain("Strong yes");
     expect(calls("summary")[0][0].prompt).toContain("Working with SQL 4 of 5");
   });
@@ -299,7 +324,7 @@ describe("before and during the interview", () => {
     const [mail, ...more] = await mails("guide");
     expect(more).toHaveLength(0);
     expect(mail.body).toContain("/interview/feedback/");
-    expect(await page()).toContain("Your review opens here when the interview starts");
+    expect(await page()).toContain("These topics become your review");
   });
 
   it("tries a failed step again later and stops after three tries", async () => {

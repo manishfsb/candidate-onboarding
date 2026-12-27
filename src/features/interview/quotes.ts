@@ -81,3 +81,18 @@ export const personalTopics = (text: string): { topic: string; sentence: string 
     const found = PERSONAL.find(([pattern]) => pattern.test(sentence));
     return found ? [{ topic: found[1], sentence: sentence.trim() }] : [];
   });
+
+/** Ways to ask a candidate about something personal. Wider than the list above, which reads what interviewers write about someone. */
+const PERSONAL_QUESTIONS: [RegExp, string][] = [
+  [/\b(how old are you|your age|your birthday|date of birth|were you born|(when|what year|which year) did you (graduate|finish (high )?school))\b/i, "age or origin"],
+  [/\b(your (own )?(family|kids|children|partner|spouse|parents|marriage|marital)|do you have (any )?(kids|children|a family|a partner)|start(ing)? a family|are you (married|single|engaged|expecting))\b/i, "family life"],
+  [/\b(where are you (really |originally )?from|your (nationality|ethnicity|race|heritage|origins?)|(native|first) language|mother tongue)\b/i, "origin"],
+  [/\b(your (faith|beliefs|political|politics)|do you (pray|worship|vote)|did you vote|political (views|party))\b/i, "beliefs"],
+  [/\b(your (physical |mental )?health|do you (smoke|drink)|sick days|take any medication|any (illness\w*|disabilit\w*|injur\w*))\b/i, "health"],
+  [/\b(hobbies|(free|spare) time|outside (of )?work|your (private|personal) life|your (weight|height|gender|sexuality))\b/i, "private life"],
+  [/\b((current|previous|last|past) salary|salary history|(what|how much) (do|did) you (earn|get paid)|your (debts?|finances))\b/i, "money"],
+];
+
+/** The personal topic a question is about, or null. */
+export const personalQuestion = (text: string): string | null =>
+  personalTopics(text)[0]?.topic ?? PERSONAL_QUESTIONS.find(([pattern]) => pattern.test(text))?.[1] ?? null;

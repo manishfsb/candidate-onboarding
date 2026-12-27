@@ -16,8 +16,8 @@ export interface FormState {
   error?: string;
   /** The plan as it was last saved, to show whether something changed since. */
   saved?: string;
-  /** The interviewer has to say that a question is about the job. */
-  confirm?: boolean;
+  /** The topic that cannot be saved. */
+  wrong?: string;
   /** Put back in the form after an error. */
   notes?: string;
   reason?: string;
@@ -52,11 +52,11 @@ export async function sendFeedback(token: string, _state: FormState, form: FormD
 export async function sendPlan(token: string, state: FormState, form: FormData): Promise<FormState> {
   try {
     await savePlan(await getDb(), String(token), {
-      plan: field(form, "plan"), forEveryone: field(form, "everyone") === "on", confirmed: field(form, "confirmed") === "on",
+      plan: field(form, "plan"), forEveryone: field(form, "everyone") === "on",
     });
   } catch (error) {
     if (!(error instanceof FeedbackError)) throw error;
-    return { error: error.message, confirm: error instanceof PersonalTopic, saved: state.saved };
+    return { error: error.message, wrong: error instanceof PersonalTopic ? error.title : undefined, saved: state.saved };
   }
   refresh();
   return { saved: field(form, "plan") };

@@ -29,8 +29,20 @@ export const ANSWERS: Record<string, { label: string; recommendation: Recommenda
   hire: { label: "Yes", recommendation: "hire", strong: false },
   strong_yes: { label: "Strong yes", recommendation: "hire", strong: true },
 };
-export const answerOf = ({ recommendation, strong }: Pick<Feedback, "recommendation" | "strong">) =>
-  Object.values(ANSWERS).find((a) => a.recommendation === recommendation && a.strong === Boolean(strong))?.label ?? RECOMMENDATIONS[recommendation];
+export const answerKey = ({ recommendation, strong }: Pick<Feedback, "recommendation" | "strong">) =>
+  Object.keys(ANSWERS).find((key) => ANSWERS[key].recommendation === recommendation && ANSWERS[key].strong === Boolean(strong)) ?? recommendation;
+export const answerOf = (feedback: Pick<Feedback, "recommendation" | "strong">) => ANSWERS[answerKey(feedback)].label;
+
+/** Takes the saved text apart again, for showing each note next to its topic. */
+export function splitNotes(notes: string, topics: string[]): { takeaways: string; byTopic: Record<string, string> } {
+  const byTopic: Record<string, string> = {};
+  const rest = notes.split("\n\n").filter((part) => {
+    const topic = topics.find((title) => part.startsWith(`${title}: `) && !byTopic[title]);
+    if (topic) byTopic[topic] = part.slice(topic.length + 2);
+    return !topic;
+  });
+  return { takeaways: rest.join("\n\n"), byTopic };
+}
 
 export interface Rating { topic: string; stars: number }
 

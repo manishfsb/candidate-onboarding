@@ -1,21 +1,63 @@
+import { Avatar, Icon } from "@/features/dashboard/icons";
 import type { Analysis } from "./analysis";
 import type { Flag, FlagKind } from "./check";
 import type { Guide } from "./guide";
 import { TOPIC_LABELS } from "./labels";
-import type { Rating } from "./store";
+import { turnsOf } from "./quotes";
+import { ANSWERS, answerKey, splitNotes, type Feedback, type Rating } from "./store";
+import { Star, Glyph, type GlyphName } from "./symbols";
 import s from "./interview.module.css";
 
 /** Pieces shown to both the interviewer and the recruiter. */
+
+/** Someone's picture, with a check mark once they are confirmed. */
+export function Face({ id, confirmed }: { id: string; confirmed?: boolean }) {
+  return <span className={s.face}><Avatar id={id} />{confirmed && <i><Icon name="check" size={9} /></i>}</span>;
+}
+
+export function AnswerPill({ feedback }: { feedback: Pick<Feedback, "recommendation" | "strong"> }) {
+  const key = answerKey(feedback);
+  return <span className={s.pill} data-answer={key}><Glyph name={key as GlyphName} size={16} />{ANSWERS[key].label}</span>;
+}
+
+export function Stars({ stars }: { stars: number }) {
+  return <span className={s.starsRead} role="img" aria-label={`${stars} of 5`}>{[1, 2, 3, 4, 5].map((n) => <span key={n} data-on={n <= stars || undefined}><Star size={22} /></span>)}</span>;
+}
+
+/** A finished review, laid out like the form it was written in. */
+export function ReviewView({ feedback }: { feedback: Pick<Feedback, "notes" | "ratings"> & { topics: string[] } }) {
+  const { takeaways, byTopic } = splitNotes(feedback.notes, feedback.topics);
+  const ratings: Rating[] = feedback.ratings ?? [];
+  const rows = feedback.topics.filter((topic) => byTopic[topic] || ratings.some((r) => r.topic === topic));
+  return (
+    <>
+      <p className={s.filled}>{takeaways}</p>
+      {rows.length > 0 && (
+        <ul className={s.rows}>
+          {rows.map((topic) => {
+            const rated = ratings.find((r) => r.topic === topic);
+            return (
+              <li key={topic}>
+                <div className={s.name}>{topic}</div>
+                {rated ? <Stars stars={rated.stars} /> : <span className={s.sub}>No rating</span>}
+                {byTopic[topic] ? <p className={s.filled}>{byTopic[topic]}</p> : <span />}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
+  );
+}
 
 export function GuideList({ guide }: { guide: Guide }) {
   return (
     <ol className={s.questions}>
       {guide.questions.map((q) => (
         <li key={q.title}>
-          <strong>{q.title}</strong>
+          <div className={s.name}>{q.title}<span className={s.chip} data-topic={q.topic}>{TOPIC_LABELS[q.topic]}</span></div>
           {q.question && <p>{q.question}</p>}
-          {q.about && <p><b>{TOPIC_LABELS[q.topic]}:</b> {q.about}</p>}
-          {q.listen_for && <p><b>Strong answer:</b> {q.listen_for}</p>}
+          {q.listen_for && <p className={s.strong}><Glyph name="target" size={14} />{q.listen_for}</p>}
         </li>
       ))}
     </ol>
@@ -23,7 +65,7 @@ export function GuideList({ guide }: { guide: Guide }) {
 }
 
 type Shown = Analysis["topics"][number];
-const EVIDENCE = { strong: "Enough evidence", some: "Some evidence", none: "Asked, but not shown", not_asked: "Not asked" };
+const EVIDENCE = { strong: "Enough evidence", some: "Some evidence", none: "Asked, but not shown", not_asked: "Not asked", unproven: "Unclear" };
 const levelOf = (topic: Shown) => (topic.unproven ? "unproven" : topic.evidence);
 
 /** Such as: 3 with enough evidence, 1 not asked. */
@@ -41,19 +83,20 @@ export function Evidence({ analysis }: { analysis: Analysis }) {
       <ul className={s.evidence}>
         {analysis.topics.map((r) => (
           <li key={r.topic}>
-            <span>{r.topic}</span>
-            <span className={s.level} data-level={levelOf(r)}>{r.unproven ? "Unclear" : EVIDENCE[r.evidence]}</span>
-            <p>{r.note}</p>
-            {r.asked && <blockquote>Question: “{r.asked}”</blockquote>}
-            {r.quote && <blockquote>“{r.quote}”</blockquote>}
+            <div><div className={s.name}>{r.topic}</div><span className={s.level} data-level={levelOf(r)}>{EVIDENCE[levelOf(r)]}</span></div>
+            <div>
+              {r.quote && <blockquote>“{r.quote}”</blockquote>}
+              {r.asked && <blockquote data-asked>Asked: “{r.asked}”</blockquote>}
+              <p>{r.note}</p>
+            </div>
           </li>
         ))}
       </ul>
       {analysis.open_questions.length > 0 && (
-        <>
+        <div className={s.open}>
           <h4>Still open</h4>
-          <ul className={s.bullets}>{analysis.open_questions.map((q) => <li key={q}>{q}</li>)}</ul>
-        </>
+          <ul>{analysis.open_questions.map((q) => <li key={q}><Glyph name="ask" size={15} />{q}</li>)}</ul>
+        </div>
       )}
     </>
   );
@@ -64,21 +107,44 @@ export function CameUp({ analysis }: { analysis: Analysis }) {
   return (
     <ul className={s.cameUp}>
       {analysis.topics.map((r) => {
-        const [level, text] = r.unproven ? ["unproven", "Unclear"] : r.evidence === "not_asked" ? ["not_asked", "Not asked"] : ["asked", "Came up"];
-        return <li key={r.topic}><span>{r.topic}</span><span className={s.level} data-level={level}>{text}</span></li>;
+        const [state, text] = r.unproven ? ["unproven", "Unclear"] : r.evidence === "not_asked" ? ["not_asked", "Not asked"] : ["asked", "Came up"];
+        return (
+          <li key={r.topic} data-state={state}>
+            <i>{state === "asked" ? <Icon name="check" size={11} /> : <Glyph name={state === "not_asked" ? "minus" : "ask"} size={12} />}</i>
+            <span>{r.topic}</span><small>{text}</small>
+          </li>
+        );
       })}
     </ul>
   );
 }
 
-export function Ratings({ ratings }: { ratings: Rating[] }) {
-  if (!ratings?.length) return null;
+/** Fireflies writes its summary as "- Topic: text" lines, Claude as sentences. */
+export function Overview({ text }: { text: string }) {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (!lines.length || !lines.every((line) => /^[-•*] /.test(line))) return <p className={s.overview}>{text}</p>;
   return (
-    <ul className={s.rated}>
-      {ratings.map(({ topic, stars }) => (
-        <li key={topic}><span>{topic}</span><span role="img" aria-label={`${stars} of 5`}>{"★".repeat(stars)}<i>{"★".repeat(5 - stars)}</i></span></li>
-      ))}
+    <ul className={s.overviewList}>
+      {lines.map((line) => {
+        const [, lead, rest] = line.slice(2).match(/^([^:.]{2,40}):\s+(.+)$/) ?? [null, null, line.slice(2)];
+        return <li key={line}>{lead && <b>{lead}</b>}{rest}</li>;
+      })}
     </ul>
+  );
+}
+
+/** The conversation as a chat. The first person to speak is on the left. */
+export function Transcript({ content, title = "Full transcript" }: { content: string; title?: string }) {
+  const turns = turnsOf(content);
+  return (
+    <details className={s.fold}>
+      <summary><Icon name="chat" size={16} />{title}<Icon name="down" size={15} /></summary>
+      <div className={s.chat} tabIndex={0} role="group" aria-label={title}>
+        {turns.map((turn, n) => (
+          <div key={n} data-other={turn.speaker !== turns[0].speaker || undefined}><b>{turn.speaker}</b><p>{turn.text}</p></div>
+        ))}
+      </div>
+    </details>
   );
 }
 
