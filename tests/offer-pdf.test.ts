@@ -26,12 +26,33 @@ const form = (fields: Record<string, string>) => {
   return f;
 };
 
+/** How far down the page each piece of text is drawn, in points. */
+function heights(drawn: string) {
+  const saved: number[][] = [];
+  const found: number[] = [];
+  let [scale, y] = [1, 0];
+  for (const line of drawn.split("\n")) {
+    if (line === "q") saved.push([scale, y]);
+    else if (line === "Q") [scale, y] = saved.pop()!;
+    else if (line.endsWith(" cm") || line.endsWith(" Tm")) {
+      const [, , , d, , f] = line.split(" ").map(Number);
+      y += scale * f;
+      scale *= d;
+    } else if (line.endsWith(" TJ")) found.push(y);
+  }
+  return found;
+}
+
 /** The words drawn on each page, without spaces, because a line break replaces a space. */
 function pages(pdf: Buffer) {
   return [...pdf.toString("latin1").matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].flatMap(([, stream]) => {
     let drawn = "";
     try { drawn = inflateSync(Buffer.from(stream, "latin1")).toString("latin1"); } catch { return []; }
     if (!drawn.includes("BT")) return [];
+    for (const y of heights(drawn)) {
+      expect(y).toBeGreaterThan(20);
+      expect(y).toBeLessThan(760);
+    }
     const hex = [...drawn.matchAll(/\[(.*?)\] TJ/g)].flatMap(([, run]) => [...run.matchAll(/<([0-9a-f]+)>/g)].map(([, h]) => h)).join("");
     return [new TextDecoder("windows-1252").decode(Buffer.from(hex, "hex")).replace(/\s/g, "")];
   });

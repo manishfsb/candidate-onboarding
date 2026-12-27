@@ -54,9 +54,9 @@
   background: white; color: #202c40;
 }
 .viewer { min-width: 0; }
-.tools { display: flex; justify-content: flex-end; gap: 18px; margin-bottom: 10px; font-size: 14px; font-weight: 600; }
-.tools :is(a, button) { color: var(--blue); text-decoration: none; cursor: pointer; padding-block: 4px; }
-.tools :is(a, button):hover { text-decoration: underline; }
+.tools { display: flex; justify-content: flex-end; margin-bottom: 10px; font-size: 14px; font-weight: 600; }
+.tools a { color: var(--blue); text-decoration: none; cursor: pointer; padding-block: 4px; }
+.tools a:hover { text-decoration: underline; }
 .pages { display: block; width: 100%; height: clamp(560px, 86vh, 1000px); border: 1px solid var(--line); border-radius: 12px; background: #e9edf3; }
 .printOnly { display: none; }
 .logo {

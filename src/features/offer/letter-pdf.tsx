@@ -26,7 +26,7 @@ const s = StyleSheet.create({
   hash: { marginTop: 14, fontFamily: "Courier", fontSize: 7.5, color: "#53627b" },
   footer: { position: "absolute", bottom: 32, fontSize: 9, lineHeight: 1.2, color: "#53627b" },
   person: { left: 72, width: 340 },
-  number: { right: 72, width: 90, textAlign: "right" },
+  number: { position: "absolute", right: 72, width: 90, fontSize: 9, lineHeight: 1.2, color: "#53627b", textAlign: "right" },
 });
 
 function Block({ text }: { text: string }) {
@@ -56,7 +56,8 @@ export function letterPdf({ text, candidate, region, hash, signature }: Letter):
     <Document title={`Offer letter for ${candidate}`} author="Niural" language="en">
       <Page size={region === "us" ? "LETTER" : "A4"} style={s.page}>
         <Text style={[s.footer, s.person]} fixed>Offer letter · {candidate}</Text>
-        <Text style={[s.footer, s.number]} fixed render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`}/>
+        {/* Placed from the top: the library makes this text taller when it fills in the number, so "bottom" would move it off the page. */}
+        <Text style={[s.number, { top: (region === "us" ? 792 : 841.89) - 42.8 }]} fixed render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`}/>
         {/* eslint-disable-next-line jsx-a11y/alt-text -- a PDF image has no alt text */}
         <View style={s.logo}><Image src={logo} style={s.mark}/><Text style={s.brand}>Niural</Text></View>
         {sections(blocks.slice(0, -1))}
@@ -84,6 +85,6 @@ export async function letterResponse(letter: Letter | null): Promise<Response> {
       headers: { ...headers, "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="offer-letter.pdf"; filename*=UTF-8''${name}` },
     });
   } catch {
-    return new Response("The PDF could not be created. Use \"Read as text\" instead.", { status: 500, headers });
+    return new Response("The PDF could not be created. Please try again.", { status: 500, headers });
   }
 }

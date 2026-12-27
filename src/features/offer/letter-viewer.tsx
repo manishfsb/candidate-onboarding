@@ -12,17 +12,16 @@ const watch = (changed: () => void) => {
   return () => query.removeEventListener("change", changed);
 };
 
-/** The letter as PDF pages. The text stays available for phones, screen readers and printing. */
+/** The letter as PDF pages. The text is used on phones, for printing and when the PDF cannot be created. */
 export function LetterViewer({ src, children }: { src: string; children: ReactNode }) {
   const supported = useSyncExternalStore(watch, canShow, () => false);
-  const [asText, setAsText] = useState(false);
-  const pdf = supported && !asText;
+  const [failed, setFailed] = useState(false);
+  const pdf = supported && !failed;
   return <div className={s.viewer}>
-    <div className={s.tools}>
-      <a href={src} target="_blank" rel="noreferrer">Open PDF ↗</a>
-      {supported && <button type="button" onClick={() => setAsText(!asText)}>{asText ? "Show pages" : "Read as text"}</button>}
-    </div>
-    {pdf && <iframe className={s.pages} src={src + "#navpanes=0&view=FitH"} title="Offer letter PDF"/>}
+    {!supported && <p className={s.tools}><a href={src} target="_blank" rel="noreferrer">Open PDF ↗</a></p>}
+    {/* An error arrives as plain text. A PDF viewer does not expose its document. */}
+    {pdf && <iframe className={s.pages} src={src + "#navpanes=0&view=FitH"} title="Offer letter PDF"
+      onLoad={e => { if (e.currentTarget.contentDocument?.contentType === "text/plain") setFailed(true); }}/>}
     <div className={pdf ? s.printOnly : undefined}>{children}</div>
   </div>;
 }

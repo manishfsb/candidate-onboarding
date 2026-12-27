@@ -38,7 +38,7 @@ export default async function OfferPage({ params }: { params: Promise<{ token: s
         {signed ? <div className={s.stack} role="status">
           <h2>Offer accepted</h2>
           <p className={s.success}>Signed by <strong>{offer.signature_name}</strong><br/>{utc(offer.signed_at)}</p>
-          <p>Your signature is recorded and we’re emailing you a copy. You can also open the signed PDF and save it before {utc(new Date(expires))}.</p>
+          <p>Your signature is recorded and we’re emailing you a copy. You can also save the signed PDF before {utc(new Date(expires))}.</p>
           <p className={s.muted}>Letter fingerprint (SHA-256)<br/>{offer.letter_hash}</p>
         </div> : <OfferForm intent="accept" label="Sign and accept offer" busy="Recording signature…" action={accept.bind(null, token, offer.letter_hash)}>
           <h2>Accept your offer</h2>
