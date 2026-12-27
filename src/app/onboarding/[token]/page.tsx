@@ -52,7 +52,7 @@ export default async function OnboardingPage({ params }: { params: Promise<{ tok
       <h2>Your first week</h2>
       {tasks.length ? <>
         <p>{h.row?.first_tasks?.edited_by ? "Agreed with your team." : `Suggestions based on your role. ${h.hire.managerName} may change them.`}</p>
-        <ul>{tasks.map(({ task }) => <li key={task}>{task}</li>)}</ul>
+        <ul>{tasks.map(({ task }, i) => <li key={i}>{task}</li>)}</ul>
       </> : <p>{h.hire.managerName} will agree on your first tasks with you.</p>}
     </section>}
     <p className={s.muted}>This page is private, so please do not share the link. The policies, paperwork and team details are samples for this demo.</p>

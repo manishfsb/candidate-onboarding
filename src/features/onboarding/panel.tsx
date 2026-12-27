@@ -112,8 +112,8 @@ export async function OnboardingPanel({ applicationId }: { applicationId: string
         {h.status === "onboarded" && row && <details className={s.details}>
           <summary>First-week tasks · {tasks?.edited_by ? `changed by ${tasks.edited_by}` : tasks ? "suggested by Claude" : "none yet"}</summary>
           <div className={s.stack}>
-            {tasks?.tasks.some((t) => t.source) && <ul className={o.sources}>{tasks.tasks.map(({ task, source }) =>
-              <li key={task}>{task}{source && <p className={s.muted}>From the job post: {source}</p>}</li>)}</ul>}
+            {tasks?.tasks.some((t) => t.source) && <ul className={o.sources}>{tasks.tasks.map(({ task, source }, i) =>
+              <li key={i}>{task}{source && <p className={s.muted}>From the job post: {source}</p>}</li>)}</ul>}
             <OnboardingForm action={action} intent="tasks" label="Save the tasks">
               <label>Tasks <span>(one per line, as agreed with {h.hire.managerName})</span>
                 <textarea name="tasks" required rows={5} maxLength={2000} defaultValue={tasks?.tasks.map((t) => t.task).join("\n")}/></label>
