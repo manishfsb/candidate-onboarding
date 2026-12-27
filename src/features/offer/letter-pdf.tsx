@@ -11,7 +11,7 @@ const logo = readFileSync(path.join(process.cwd(), "src/features/portal/email-as
 // Never add hyphens to the words of a letter. Only text too long for a line is split.
 Font.registerHyphenationCallback((word) => (word.length > 60 ? word.match(/.{1,30}/gu)! : [word]));
 
-export type Letter = { text: string; candidate: string; region: Region; hash?: string; signature?: { name: string; at: Date } };
+export type Letter = { text: string; candidate: string; region: Region; hash?: string; signature?: { name: string; at: Date; ip: string } };
 
 const s = StyleSheet.create({
   page: { paddingTop: 64, paddingBottom: 72, paddingHorizontal: 72, fontFamily: "Times-Roman", fontSize: 11.5, lineHeight: 1.4, color: "#1b2333" },
@@ -80,7 +80,7 @@ export function letterPdf({ text, candidate, region, hash, signature }: Letter):
             </Svg>
             <Text style={{ flex: 1 }}>{ACCEPTANCE}</Text>
           </View>
-          {signature && hash && <Text style={s.hash}>Letter fingerprint (SHA-256): {hash}</Text>}
+          {signature && <Text style={s.hash}>Signed from IP address: {signature.ip}{hash && `\nLetter fingerprint (SHA-256): ${hash}`}</Text>}
         </View>
       </Page>
     </Document>,
