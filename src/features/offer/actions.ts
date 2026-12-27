@@ -7,7 +7,7 @@ import { requireAdmin } from "@/lib/auth";
 import { getDb, type Db } from "@/lib/db";
 import { TransitionError } from "@/lib/status";
 import { Terms } from "./letter";
-import { OfferError, approve, deliver, readRequest, releaseStuck, requestTerms, revokeRequest, saveDraft, sign, withdraw } from "./service";
+import { OfferEmail, OfferError, approve, deliver, readRequest, releaseStuck, requestTerms, revokeRequest, saveDraft, sign, withdraw } from "./service";
 
 function message(error: unknown) {
   if (error instanceof OfferError || error instanceof TransitionError) return error.message;
@@ -39,7 +39,7 @@ async function run(db: Db, id: string, revision: string, form: FormData, link?: 
     if (intent === "approve") await approve(db, id, revision, form, link);
     if (intent === "resend") {
       if (form.get("checked") !== "on") return "Confirm that the email did not arrive.";
-      await releaseStuck(db, id, revision);
+      await releaseStuck(db, id, revision, OfferEmail.parse(form.get("email")));
     }
     try {
       await deliver(db, id, revision);

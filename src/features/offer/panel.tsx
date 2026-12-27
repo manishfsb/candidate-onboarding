@@ -60,6 +60,11 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
   const signBy = offer?.sent_at && deadlines(offer.sent_at, offer.terms.start_date).signBy;
   const expired = !signed && signBy && new Date().getTime() >= signBy;
   const status = signed ? "Signed" : expired ? "Expired" : waiting ? "Waiting for the hiring manager" : draft ? "Draft" : offer ? "Awaiting signature" : "Ready to draft";
+  const candidateEmail = review?.recipient ?? person.email;
+  const emails = !offer || draft ? [] : signed ? [
+    { key: "signed", name: "The manager alert", to: offer.terms.manager_email, state: offer.delivery },
+    { key: "signed-copy", name: "The signed copy", to: candidateEmail, state: offer.copy },
+  ] : [{ key: "offer", name: "The signing link", to: candidateEmail, state: offer.delivery }];
   return <Panel key={offer?.id ?? "new"} title="Offer letter">
     <div id="offer" className={s.panel}>
       <div className={s.heading}>
@@ -87,17 +92,18 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
           {signed ? <p className={s.success}>Signed by <strong>{offer.signature_name}</strong> · {utc(offer.signed_at)} · IP {offer.signer_ip}</p> :
             <p>{expired ? "Signing closed" : "Sign before"} {utc(new Date(signBy))}. {expired && "Withdraw this offer to prepare a new one."}</p>}
           <p className={s.muted}>Approved by {offer.reviewed_by} · {utc(offer.sent_at)}</p>
-          <p>{signed ? "Manager alert" : "Signing link"} · {signed ? offer.terms.manager_email : review?.recipient ?? person.email} · {offer.delivery ?? "not delivered"}
+          <p>{signed ? "Manager alert" : "Signing link"} · {signed ? offer.terms.manager_email : candidateEmail} · {offer.delivery ?? "not delivered"}
             {" "}{offer.mocked && <MockLabel/>} · <Link href="/admin/outbox">View outbox</Link></p>
-          {signed && <p>Candidate copy · {review?.recipient ?? person.email} · {offer.copy ?? "not delivered"}</p>}
+          {signed && <p>Candidate copy · {candidateEmail} · {offer.copy ?? "not delivered"}</p>}
           {offer.mocked && !signed && !expired && <a href={`/offer/${offer.sign_token}`} target="_blank" rel="noreferrer">Open mock signing link ↗</a>}
-          {!expired && [offer.delivery, ...(signed ? [offer.copy] : [])].some(sent => !sent || sent === "failed") &&
+          {!expired && emails.some(({ state }) => !state || state === "failed") &&
             <OfferForm intent="retry" label="Retry email" busy="Retrying…" action={action}/>}
-          {!expired && [offer.delivery, ...(signed ? [offer.copy] : [])].includes("stuck") &&
-            <OfferForm intent="resend" label="Send it again" busy="Sending…" action={action}>
-              <p className={s.warning}>The app stopped while sending an email, so it may not have arrived. Check with the recipient first.</p>
+          {!expired && emails.filter(email => email.state === "stuck").map(({ key, name, to }) =>
+            <OfferForm key={key} intent="resend" label="Send it again" busy="Sending…" action={action}>
+              <input type="hidden" name="email" value={key}/>
+              <p className={s.warning}>{name} to {to} may not have arrived, because the app stopped while sending it. Check with them first.</p>
               <label className={s.consent}><input type="checkbox" name="checked" required/>I checked, and it did not arrive.</label>
-            </OfferForm>}
+            </OfferForm>)}
           <details className={s.details}><summary>View {signed ? "signed" : "sent"} letter</summary>
             <LetterView text={offer.letter_text ?? ""} signature={signed ? { name: offer.signature_name, at: offer.signed_at } : undefined}/>
             <p className={s.muted}>SHA-256 · {offer.letter_hash}</p>

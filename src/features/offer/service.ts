@@ -197,12 +197,15 @@ export async function deliver(db: Db, id: string, revision: string) {
   if (failed) throw failed.reason;
 }
 
-/** After a person checked that an interrupted email did not arrive, this lets it be sent again. */
-export async function releaseStuck(db: Db, id: string, revision: string) {
+/** The emails of one offer. The value starts the message's dedupe key. */
+export const OfferEmail = z.enum(["offer", "signed", "signed-copy"]);
+
+/** After a person checked that one interrupted email did not arrive, this lets that email be sent again. */
+export async function releaseStuck(db: Db, id: string, revision: string, email: z.infer<typeof OfferEmail>) {
   await db.query(
     `update messages set status='failed', error='The app stopped while sending' where application_id=$1
-     and dedupe_key in ($2,$3,$4) and status='sending' and attempted_at < ${interrupted}`,
-    [id, "offer:" + revision, "signed:" + revision, "signed-copy:" + revision]);
+     and dedupe_key=$2 and status='sending' and attempted_at < ${interrupted}`,
+    [id, `${email}:${revision}`]);
 }
 
 /** The candidate keeps this after the link closes, so it holds the whole letter and the signing record. */

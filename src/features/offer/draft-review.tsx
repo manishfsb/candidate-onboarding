@@ -29,7 +29,8 @@ export function DraftReview({ offer, post, action, children }: {
         <p className={s.muted}>Typed terms checked by {review.check.model} · {review.check.confidence} confidence</p>
         {review.check.flags.length === 0 ? <p>No problems found in the typed terms.</p> :
           review.check.flags.map((flag, i) => <div className={s.warning} key={i}>
-            <strong>{flag.field.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())}</strong>
+            {/* Drafts saved before the field was recorded have none. */}
+            <strong>{(flag.field ?? "typed terms").replaceAll("_", " ").replace(/^./, c => c.toUpperCase())}</strong>
             <blockquote>“{flag.quote}”</blockquote>{flag.concern}
           </div>)}
       </div>}

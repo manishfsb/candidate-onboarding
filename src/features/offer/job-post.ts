@@ -21,41 +21,55 @@ const amount = (digits: string, thousands: boolean) => Number(digits.replaceAll(
 
 const sentences = (text: string) => text.split(/(?<=[.!?;])\s+|\n/);
 /** Money that is not base pay. */
-const EXTRA = /bonus|stipend|allowance|reimburs|relocation|commission|per diem|budget|premium|refund/i;
+const EXTRA = /bonus|incentive|variable|stipend|allowance|reimburs|relocation|commission|per diem|budget|premium|refund|award/i;
+const TARGET = /\bOTE\b|on-target/i;
+const HOURLY = /\b(per|an) hour\b|\bhourly\b|\/\s?h(ou)?r/i;
+const OTHER_PERIOD = /\b(per|a) (month|week|day)\b|\b(monthly|weekly|daily)\b|\/\s?(mo|month|wk|week|day)\b/i;
+/** Base pay outside these amounts is a misread, such as an hourly rate read as a yearly salary. */
+const PLAUSIBLE = { year: [10_000, Infinity], hour: [1, 1_000], target: [10_000, Infinity] };
 
 /** Returns pay only when the post names one clear amount. Otherwise a person enters it. */
 export function findPay(lines: { heading?: string; text: string }[]): Pay | null {
-  const found: Pay[] = [];
+  const found: (Pay & { labelled: boolean })[] = [];
+  let extras = false;
   for (const { heading = "", text } of lines) {
     const titled = /compensation|salary|pay/i.test(heading);
     // Company descriptions name funding and revenue, which are not pay.
     if (!titled && /series [a-e]\b|revenue/i.test(text)) continue;
     for (const sentence of sentences(text)) {
       const matches = [...sentence.matchAll(new RegExp(RANGE, "gi"))];
-      const target = /\bOTE\b|on-target/i;
-      if (matches.length !== 1 || (!titled && !ABOUT_PAY.test(sentence)) || (EXTRA.test(sentence) && !target.test(sentence))) continue;
+      if (!matches.length || (!titled && !ABOUT_PAY.test(sentence))) continue;
+      if (matches.length > 1 || OTHER_PERIOD.test(sentence) || (EXTRA.test(sentence) && !TARGET.test(sentence))) {
+        extras = true;
+        continue;
+      }
       const [quote, low, lowK, high, highK] = matches[0];
       // "$80 - 120K" means 80K.
       const from = amount(low, Boolean(lowK || (highK && Number(low) < 1000)));
       const to = high ? amount(high, Boolean(highK)) : from;
-      const yearly = /salary|annual|per year|\bbase\b/i.test(sentence);
-      const kind = target.test(sentence) || (!yearly && target.test(text)) ? "target"
-        : !yearly && /per hour|hourly|\/\s?h(ou)?r/i.test(text) || /per hour|hourly/i.test(sentence) ? "hour" : "year";
-      found.push({ quote: quote.trim(), low: Math.min(from, to), high: Math.max(from, to), kind });
+      const labelled = /salary|wage|annual|per year|\bbase\b/i.test(sentence);
+      // The sentence decides first. The rest of the paragraph helps only when the sentence gives no label.
+      const kind = TARGET.test(sentence) ? "target" : HOURLY.test(sentence) ? "hour"
+        : labelled ? "year" : TARGET.test(text) ? "target" : HOURLY.test(text) ? "hour" : "year";
+      const [least, most] = PLAUSIBLE[kind];
+      if (Math.min(from, to) < least || Math.max(from, to) > most) continue;
+      found.push({ quote: quote.trim(), low: Math.min(from, to), high: Math.max(from, to), kind, labelled });
     }
   }
-  const base = found.filter(({ kind }) => kind !== "target");
-  const [first, ...rest] = base.length ? base : found;
-  return first && rest.every(({ low, high, kind }) => low === first.low && high === first.high && kind === first.kind) ? first : null;
+  const base = found.filter(({ kind, labelled }) => kind !== "target" && (labelled || !extras));
+  const [first, ...rest] = base.length ? base : found.filter(({ kind }) => kind === "target");
+  if (!first || rest.some(({ low, high, kind }) => low !== first.low || high !== first.high || kind !== first.kind)) return null;
+  return { quote: first.quote, low: first.low, high: first.high, kind: first.kind };
 }
 
 const EQUITY_WORDS = /\bequity\b|\bstock options?\b/i;
-const NEGATIVE = /\b(no|not|without|never|nor|except|unavailable|ineligible|exclud\w*)\b|n[’']t\b/i;
-const OFFERED = /\b(offers?|receive|plus|in addition to|eligible for|competitive|attractive|salary)\b/i;
+/** Wording that rules equity out, or leaves it open. */
+const NEGATIVE = /\b(no|not|without|never|nor|except|unavailable|ineligible|exclud\w*|only|instead|rather than|in (lieu|place) of|but|however|may|might|could|if|future|later|depend\w*|discretion\w*)\b|n[’']t\b/i;
+const OFFERED = /\b(offers?|receive|plus|in addition to|eligible for|competitive|attractive)\b/i;
 /** Equity as a subject of the work, or in another meaning. */
 const OTHER_EQUITY = /inclusion|diversity|(private|pay|brand|health) equity|experience|knowledge|administ|manag(e|ing)|clients?|customers?/i;
 
-/** The sentence that offers equity, or empty. One sentence that rules it out is enough to leave it empty. */
+/** The sentence that offers equity, or empty. One sentence that rules it out or leaves it open is enough to leave it empty. */
 export function findEquity(texts: string[]): string {
   const about = texts.flatMap(sentences).filter((sentence) => EQUITY_WORDS.test(sentence));
   if (about.some((sentence) => NEGATIVE.test(sentence))) return "";

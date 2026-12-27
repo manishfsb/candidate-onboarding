@@ -23,6 +23,9 @@ import { matchesTerms, template, Terms, type LetterTerms } from "@/features/offe
 import { findEquity, findPay, payWarning, readPost, suggest } from "@/features/offer/job-post";
 import snapshot from "@/lib/db/fixtures/niural-jobs.json";
 import { sha256 } from "@/lib/crypto";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { DraftReview } from "@/features/offer/draft-review";
 
 const id = "00000000-0000-4000-8000-000000000206";
 const terms: LetterTerms = {
@@ -180,7 +183,9 @@ test("a bonus or an unclear amount never becomes base pay", () => {
   expect(pay("Signing bonus $5,000. Annual salary $90,000 to $110,000.")).toMatchObject({ low: 90000, high: 110000, kind: "year" });
   expect(pay("Base salary $90,000. OTE $150,000.")).toMatchObject({ high: 90000, kind: "year" });
   expect(pay("$30 - $40. Paid hourly.")).toMatchObject({ high: 40, kind: "hour" });
-  for (const text of ["Signing bonus $5,000.", "Salary is competitive with a $5,000 signing bonus.", "Salary $90,000 or $110,000 by level.",
+  for (const text of ["Base pay $35/hr.", "Base pay $35/hour.", "Base pay is $35 an hour."])
+    expect(pay(text), text).toMatchObject({ high: 35, kind: "hour" });
+  for (const text of ["Salary $90,000 plus bonus. Incentive pay $5,000.", "Base pay $35.", "Salary $5,000 per month.", "Variable pay $50,000. Total $140,000.", "Signing bonus $5,000.", "Salary is competitive with a $5,000 signing bonus.", "Salary $90,000 or $110,000 by level.",
     "Salary $90,000 in Austin. Salary $110,000 in New York."])
     expect(pay(text), text).toBeNull();
 });
@@ -188,7 +193,8 @@ test("a bonus or an unclear amount never becomes base pay", () => {
 test("equity is suggested only when the post clearly offers it", () => {
   expect(findEquity(["Great team. We offer competitive salary and equity."])).toBe("We offer competitive salary and equity.");
   for (const text of ["Salary $90,000. No equity or stock options are offered.", "We don't offer equity.", "Competitive salary. Equity is not included.",
-    "Experience administering stock options for clients.", "We value diversity, equity and inclusion.", "Private equity background."])
+    "Experience administering stock options for clients.", "We value diversity, equity and inclusion.", "Private equity background.",
+    "We offer salary only, in lieu of equity.", "We offer salary instead of equity.", "You may receive equity later.", "Salary and equity."])
     expect(findEquity([text]), text).toBe("");
   expect(findEquity(["We offer salary and equity.", "This role is not eligible for equity."])).toBe("");
 });
@@ -329,15 +335,32 @@ test("an interrupted email is sent again only after a person checked", async () 
   const interrupt = (minutes: number) => db.query(
     "update messages set status='sending', attempted_at=now() - make_interval(mins => $2::int) where dedupe_key=$1", ["offer:" + revision, minutes]);
   await interrupt(1);
-  await manage(id, revision, form({ intent: "resend", checked: "on" }));
+  await manage(id, revision, form({ intent: "resend", checked: "on", email: "offer" }));
   expect(await state()).toBe("sending");
   await interrupt(20);
   expect(await state()).toBe("stuck");
   await manage(id, revision, form({ intent: "retry" }));
   expect(await state()).toBe("stuck");
   await expect(manage(id, revision, form({ intent: "resend" }))).resolves.toMatch(/Confirm/);
-  await expect(manage(id, revision, form({ intent: "resend", checked: "on" }))).resolves.toBe("");
+  await expect(manage(id, revision, form({ intent: "resend", checked: "on", email: "offer" }))).resolves.toBe("");
   expect(await state()).toBe("sent");
+
+  // After signing, two emails can be interrupted. Confirming one leaves the other alone.
+  const { person, offer } = await lookup(db, id);
+  await sign(db, offer.sign_token, offer.letter_hash, form({ signature: person.full_name, consent: "on" }), "203.0.113.9", "Mock browser");
+  await deliver(db, id, revision);
+  await db.query("update messages set status='sending', attempted_at=now() - interval '20 minutes' where dedupe_key in ($1,$2)", ["signed:" + revision, "signed-copy:" + revision]);
+  await expect(manage(id, revision, form({ intent: "resend", checked: "on", email: "everything" }))).resolves.not.toBe("");
+  await expect(manage(id, revision, form({ intent: "resend", checked: "on", email: "signed-copy" }))).resolves.toBe("");
+  expect((await lookup(db, id)).offer).toMatchObject({ delivery: "stuck", copy: "sent" });
+});
+
+test("a draft saved before flags had a field name still opens", () => {
+  const review = { candidate: alex.full_name, recipient: alex.email, check: { model: "Claude", confidence: "high", flags: [{ quote: "400 shares", concern: "How many?" }] } };
+  const offer = { letter_text: template(alex, terms), terms: { ...terms, review } } as unknown as Parameters<typeof DraftReview>[0]["offer"];
+  const html = renderToStaticMarkup(createElement(DraftReview, { offer, action: async () => "", post: readPost({ id: "", location: "New York", summary: "", responsibilities: [], requirements: [] }) }));
+  expect(html).toContain("Typed terms</strong>");
+  expect(html).toContain("400 shares");
 });
 
 test("the form link stops after 14 days, and a failed email says so", async () => {
