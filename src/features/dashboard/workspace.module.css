@@ -204,6 +204,18 @@ a.event:hover, a.rank:hover { background:#f8faff; }
 @media (prefers-reduced-motion: no-preference) {
   .board { scroll-behavior: smooth; }
 }
+/* The board fills the rest of the window, so its scrollbar is always at the bottom and never under short columns. */
+.content:has(> .board) { display: flex; flex-direction: column; height: 100dvh; }
+.content:has(> .board) > * { flex: none; }
+.content:has(> .board) > .board { flex: 1; min-height: 0; overflow-y: auto; }
+/* On small screens the page scrolls as before, and the board only reaches the bottom. */
+@media (max-width: 900px), (max-height: 560px) {
+  .content:has(> .board) { height: auto; min-height: 100dvh; }
+}
+@media (max-width: 900px) {
+  .shell:has(.board) { display: flex; flex-direction: column; }
+  .content:has(> .board) { min-height: 0; }
+}
 .lane[data-drop] { background: var(--tint); outline: 2px dashed #7994ef; outline-offset: 3px; border-radius: 10px; }
 .lane[data-drop=over] { outline-style: solid; outline-color: var(--blue); background: #dce6ff; }
 .lane h2 { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:650; margin-bottom:14px; }
