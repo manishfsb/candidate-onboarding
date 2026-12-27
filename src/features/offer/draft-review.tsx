@@ -9,6 +9,11 @@ import { LetterView } from "./letter-view";
 import { needsReason } from "./service";
 import s from "./offer.module.css";
 
+/** Replaces the PDF below it with the editable letter while it is open. */
+export function EditLetter({ children }: { children: ReactNode }) {
+  return <details className={s.edit}><summary><span>Edit the letter</span><span>Back to the saved letter</span></summary>{children}</details>;
+}
+
 /** The finished letter with its checks, and the button that sends it. */
 export function DraftReview({ offer, post, pdf, action, children }: {
   offer: { letter_text: string | null; terms: LetterTerms & { review?: Review } }; post: JobPost; pdf: string;
@@ -22,7 +27,7 @@ export function DraftReview({ offer, post, pdf, action, children }: {
     <div className={s.stack}>
       <h3>Review before sending</h3>
       <p>To {review.candidate} · {review.recipient}</p>
-      <p className={s.success}>The letter uses our template and the terms in the form.</p>
+      <p className={s.success}>The letter uses our template and the confirmed terms.</p>
       {warning && <p className={s.warning}>{warning}</p>}
       {review.warning && <p className={s.warning}>{review.warning}</p>}
       {review.check && <div className={s.stack}>

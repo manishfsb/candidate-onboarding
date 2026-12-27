@@ -10,10 +10,10 @@ export function termsEmail(input: { manager: string; candidate: string; job: str
     name: manager,
     before: [
       `${candidate} has finished the interviews for the ${job} role. Please confirm the terms of the offer.`,
-      "We filled in what the job post says, such as the pay. You add the start date and check the rest. It takes a few minutes.",
+      "We filled in what the job post says, such as the pay. You add the start date and change anything else in the letter itself. It takes a few minutes.",
     ],
-    button: { label: "Open the offer form", url: termsLink(token) },
-    after: ["You will see the finished letter before anything goes to the candidate.", `This link is private and works until ${until}.`],
+    button: { label: "Open the offer letter", url: termsLink(token) },
+    after: ["You will see the finished PDF before anything goes to the candidate.", `This link is private and works until ${until}.`],
   });
 }
 

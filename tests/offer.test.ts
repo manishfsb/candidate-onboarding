@@ -19,13 +19,14 @@ import assert from "node:assert/strict";
 import { migrate, openLocal } from "@/lib/db";
 import { seedDemo } from "./helpers/demo";
 import { approve, deliver, lookup, readLink, readRequest, requestTerms, saveDraft, sign, withdraw } from "@/features/offer/service";
-import { matchesTerms, template, Terms, type LetterTerms } from "@/features/offer/letter";
+import { BLANKS, FIELDS, matchesTerms, template, Terms, wording, type LetterTerms } from "@/features/offer/letter";
 import { findEquity, findPay, payWarning, readPost, suggest } from "@/features/offer/job-post";
 import snapshot from "@/lib/db/fixtures/niural-jobs.json";
 import { sha256 } from "@/lib/crypto";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DraftReview } from "@/features/offer/draft-review";
+import { TermsForm } from "@/features/offer/terms-form";
 
 const id = "00000000-0000-4000-8000-000000000206";
 const terms: LetterTerms = {
@@ -126,6 +127,33 @@ test("require admin before reading the form and reject non-decimal salary input"
 });
 
 const alex = { full_name: "Alex Example", email: "alex@example.com", title: "Designer" };
+test("the editable letter has every field once and the same words as the saved letter", () => {
+  const post = readPost({ id: "", location: "New York City", summary: "", responsibilities: [], requirements: [] });
+  const full = { ...terms, base_salary: 1234567.5, bonus: "A bonus.", equity: "Some equity.", custom_terms: "More terms." };
+  for (const region of ["us", "other"] as const) {
+    const html = renderToStaticMarkup(createElement(TermsForm, { terms: { ...full, region }, candidate: alex.full_name, title: "Designer", post, action: async () => "", label: "Save" }));
+    for (const key of [...FIELDS, "region"]) expect(html.split(`name="${key}"`), key).toHaveLength(2);
+    expect(html).toContain('value="1,234,567.50"');
+    // Every saved paragraph appears in the editable letter once its fields are filled in.
+    const filled = wording(BLANKS, region).join("\n\n").replace(/\{\{(\w+)\}\}/g, (_, key) =>
+      key === "full_name" ? alex.full_name : key === "base_salary" ? "1,234,567.50" : key === "start_date" ? "July 1, 2099" : String(full[key as keyof typeof full]));
+    expect(filled).toBe(template(alex, { ...full, region }));
+    expect(html).toContain(region === "us" ? "Form I-9 and show" : "The labor law of the place");
+  }
+  const blank = renderToStaticMarkup(createElement(TermsForm, { candidate: "{{job_title}}", title: "Designer", post: { ...post, region: "" }, action: async () => "", label: "Save" }));
+  expect(blank).toContain("Dear {{job_title}},");
+  expect(blank).toContain("Choose the employment rules to see this part.");
+  expect(blank).toContain("choose a start date");
+});
+
+test("base pay may be typed with commas, in the right places only", async () => {
+  vi.stubGlobal("__db", Promise.resolve({}));
+  for (const bad of ["12,00", "1,2,3", ",100", "120,000.505", "-5", "1e5"])
+    await expect(manage(id, "", form({ intent: "draft", base_salary: bad })), bad).resolves.toMatch(/Enter base pay/);
+  for (const good of ["120,000", "1,234,567.50", "45.5"])
+    await expect(manage(id, "", form({ intent: "draft", base_salary: good })), good).resolves.not.toMatch(/Enter base pay/);
+});
+
 test("the letter must match the template and the form exactly", async () => {
   const letter = template(alex, terms);
   expect(letter).toContain("At Niural, we understand how important it is that each person brings");
