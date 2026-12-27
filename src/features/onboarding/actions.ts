@@ -6,7 +6,7 @@ import { requireAdmin } from "@/lib/auth";
 import { isLive } from "@/lib/config";
 import { getDb } from "@/lib/db";
 import { ONBOARDING_CHECKS, TransitionError } from "@/lib/status";
-import { advance, handleJoin, linkAccount, OnboardingError, recordCheck, releaseStuck, withdrawHire } from "./flow";
+import { advance, handleJoin, linkAccount, OnboardingError, recordCheck, releaseStuck, saveTasks, withdrawHire } from "./flow";
 import { findHire } from "./store";
 
 const by = z.string().trim().min(2, "Enter your name.").max(200);
@@ -16,6 +16,11 @@ const Input = z.discriminatedUnion("intent", [
   z.object({ intent: z.literal("link"), email: z.string().trim().toLowerCase().pipe(z.email("Enter a valid email address.")), by }),
   z.object({ intent: z.literal("greeting"), note }),
   z.object({ intent: z.literal("withdraw"), reason: z.string().trim().min(1, "Enter a reason.").max(2000), by }),
+  z.object({
+    intent: z.literal("tasks"), by,
+    tasks: z.string().max(2000).transform((text) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))
+      .refine((list) => list.length >= 1 && list.length <= 7, "Enter one to seven tasks, one per line."),
+  }),
   z.object({ intent: z.literal("retry") }),
   z.object({ intent: z.literal("simulate") }),
 ]);
@@ -34,6 +39,7 @@ export async function manageOnboarding(id: string, form: FormData): Promise<stri
     const db = await getDb();
     if (input.intent === "check") await recordCheck(db, id, input);
     if (input.intent === "link") await linkAccount(db, id, input.email, input.by);
+    if (input.intent === "tasks") await saveTasks(db, id, input.tasks, input.by);
     if (input.intent === "retry") await releaseStuck(db, id);
     if (input.intent === "withdraw") await withdrawHire(db, id, input.by, input.reason);
     if (input.intent === "greeting") {

@@ -19,3 +19,4 @@
 .page h2 { margin-bottom: 8px; }
 .page .progress { list-style: none; padding: 0; }
 .page .progress li { display: flex; align-items: center; gap: 10px; }
+.sources { display: grid; gap: 10px; padding-left: 18px; list-style: disc; font-size: 14px; }

@@ -57,13 +57,13 @@ Signing the offer emails the new hire a link to join Slack. When they join, a bo
 |---|---|---|
 | Send the Slack invite after signing | Rule | - |
 | Recognize the hire when they join | Rule: the email address must match | HR links an account with a different address |
-| Write the welcome message | Claude writes, code checks | The manager can add their own greeting |
+| Write the welcome message | Claude writes, code checks the facts, a second Claude call looks for invented claims | The manager can add their own greeting |
 | Record the four checks in the offer letter: agreement, background, references, right to work | - | HR |
 | Withdraw after signing | - | HR, with a reason |
 | Mark as onboarded, open the team channel, tell the hire and HR | Rule: joined, and every check cleared | - |
-| Suggest first-week tasks from the job post | Claude writes, code checks | The manager can change them |
+| Suggest first-week tasks from the job post | Claude writes, code and a second Claude call check them | HR changes them on the profile, as agreed with the manager |
 
-Claude gets the name, role, team, start date, manager and job responsibilities. It never gets scores, feedback, research or pay. Code refuses a message with a wrong fact, a link, a number, a quote or a promise, and Claude gets one more try. After that a standard text is sent, and the profile says so. The benefits on the onboarding page are copied from the signed letter. The policies, paperwork and team details are samples. They differ by country, team and type of job, and HR has to confirm them before real use.
+Claude gets the name, role, team, start date, manager and job responsibilities. It never gets scores, feedback, research or pay. Code refuses a message with a wrong fact, a link, a number, a quote, a promise or a request for personal documents. A second Claude call then looks for claims that are not in the facts. If either refuses, Claude gets one more try. After that a standard text is sent, and the profile says so. These checks lower the risk but do not remove it, so the profile shows every message. The benefits on the onboarding page are copied from the signed letter. The policies, paperwork and team details are samples. They differ by country, team and type of job, and HR has to confirm them before real use.
 
 **Limits**
 
@@ -82,4 +82,4 @@ Claude gets the name, role, team, start date, manager and job responsibilities. 
 Without a Slack token, messages stay in the outbox and the profile has a button that simulates the join.
 
 - Run `npm test -- tests/onboarding.test.ts tests/onboarding-content.test.ts tests/slack.test.ts` for the rules, the join event and repeated or failed steps.
-- Run `node --import tsx --env-file-if-exists=.env.local src/features/onboarding/eval.ts` for eleven checks of Claude's messages and tasks, including hostile job text.
+- Run `node --import tsx --env-file-if-exists=.env.local src/features/onboarding/eval.ts` for eleven checks of Claude's messages and tasks, including hostile job text, and ten of the second check.

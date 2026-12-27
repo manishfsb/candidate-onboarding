@@ -6,9 +6,9 @@ import { newToken } from "@/lib/crypto";
 import { getDb, type Db } from "@/lib/db";
 import { deliverTo } from "@/lib/demo-inbox";
 import { ONBOARDING_CHECKS, transition, type OnboardingCheck } from "@/lib/status";
-import { longDate } from "@/features/offer/config";
+import { longDate, offerConfig } from "@/features/offer/config";
 import { CHECKS, teamChannel } from "./content";
-import { findHire, type NewHire, type Result } from "./store";
+import { findHire, type FirstTasks, type NewHire, type Result } from "./store";
 import { writeFirstTasks, writeWelcome } from "./welcome";
 
 export class OnboardingError extends Error {}
@@ -16,7 +16,9 @@ export class OnboardingError extends Error {}
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 export const pageLink = (token: string) => `${config.appUrl()}/onboarding/${token}`;
 const profileLink = (id: string) => `${config.appUrl()}/admin/candidates/${id}`;
-const STUCK = "10 minutes";
+const STUCK = `${offerConfig.stuckMinutes} minutes`;
+/** How long we keep looking for a withdrawn person who may still use the invite link. */
+const WATCH_WITHDRAWN = "30 days";
 
 /** True once the message has really gone out. "duplicate" can also mean that another run is still sending it. */
 async function delivered(db: Db, key: string, send: Promise<SendResult>): Promise<boolean> {
@@ -36,6 +38,8 @@ function tellHr(db: Db, key: string, text: string, applicationId?: string) {
 
 function inviteEmail(h: NewHire, to: string, page: string) {
   const link = process.env.SLACK_INVITE_LINK?.trim();
+  // A real email must never carry a mock link.
+  if (isLive.google() && !isLive.slack()) throw new Error("Slack is not connected yet, so the invite is on hold");
   if (isLive.slack() && !/^https:\/\/join\.slack\.com\//.test(link ?? "")) throw new Error("SLACK_INVITE_LINK is empty or not a Slack link");
   return compose({
     subject: "Join Niural on Slack",
@@ -52,6 +56,22 @@ function inviteEmail(h: NewHire, to: string, page: string) {
   });
 }
 
+/** What happened while a service was mocked does not count once it is connected. The old messages stay in the outbox. */
+async function forgetMocks(db: Db, id: string) {
+  await db.tx(async (t) => {
+    await t.query("select 1 from applications where id = $1 for update", [id]);
+    const drop = (keys: string[]) => t.query(
+      "update messages set dedupe_key = dedupe_key || ':mock:' || id where application_id = $1 and is_mock and dedupe_key = any($2::text[]) returning 1", [id, keys]);
+    if (isLive.google() && isLive.slack() && (await drop([`slack-invite:${id}`])).length)
+      await t.query("update onboarding set invite_sent_at = null where application_id = $1", [id]);
+    if (isLive.slack()) {
+      const simulated = await t.query(
+        "update onboarding set slack_user_id = null, joined_at = null, welcome_sent_at = null, hr_notified_at = null where application_id = $1 and slack_user_id like 'mock-%' returning 1", [id]);
+      if (simulated.length) await drop([`slack-welcome:${id}`, `slack-joined:${id}`]);
+    }
+  });
+}
+
 /**
  * Runs every step that is due for one person. The signature, the Slack join, a recorded check and
  * the timed job all call it. Running it twice, or twice at once, sends nothing twice.
@@ -65,21 +85,37 @@ export async function advance(id: string): Promise<boolean> {
       problems.push(`${what}: ${reasonOf(error)}.`);
     }
   };
+  const finish = async () => {
+    await db.query("update onboarding set problem = $2 where application_id = $1 and problem is distinct from $2", [id, problems.join("\n") || null]);
+    return problems.length === 0;
+  };
+  /** Finds the person even if Slack's own message about the join never reached us. */
+  const lookInSlack = (h: NewHire) => attempt("Could not check Slack for the new hire", async () => {
+    const user = await findSlackUser(h.row!.invited_email!);
+    if (user && (await join(db, id, user)) === "taken") throw new Error(TAKEN);
+  });
   const load = async () => {
     const h = await findHire(db, id);
     return h && ["offer_signed", "onboarded"].includes(h.status) ? h : null;
   };
 
-  let h = await load();
+  let h = await findHire(db, id);
+  if (h?.status === "rejected" && h.row) {
+    // Withdrawn after signing. The account stays until an admin removes it, so HR has to hear about it.
+    if (!h.row.joined_at && h.row.invited_email && isLive.slack()) await lookInSlack(h);
+    h = (await findHire(db, id))!;
+    if (h.status === "rejected" && h.row?.joined_at && h.row.slack_user_id) await attempt("HR was not told to remove them from Slack", () =>
+      tellHr(db, `slack-remove:${id}`, `The offer to ${h!.name} was withdrawn, but they are in Slack. Remove them in Slack's member settings.\n\n${profileLink(id)}`, id));
+    return finish();
+  }
+
+  h = await load();
   if (!h) return true;
-  if (!h.row) {
-    await db.query("insert into onboarding (application_id, page_token) values ($1, $2) on conflict (application_id) do nothing", [id, newToken()]);
-    h = (await load())!;
-  }
-  if (!h.row!.page_token) {
-    await db.query("update onboarding set page_token = $2 where application_id = $1 and page_token is null", [id, newToken()]);
-    h = (await load())!;
-  }
+  if (!h.row) await db.query("insert into onboarding (application_id, page_token) values ($1, $2) on conflict (application_id) do nothing", [id, newToken()]);
+  else if (!h.row.page_token) await db.query("update onboarding set page_token = $2 where application_id = $1 and page_token is null", [id, newToken()]);
+  if (h.status === "offer_signed") await forgetMocks(db, id);
+  h = await load();
+  if (!h) return true;
 
   if (!h.row!.invite_sent_at && !h.row!.joined_at) await attempt("The Slack invite was not sent", async () => {
     const to = deliverTo(h!.email).toLowerCase();
@@ -90,11 +126,7 @@ export async function advance(id: string): Promise<boolean> {
   });
 
   h = await load();
-  // Finds the person even if Slack's own message about the join never reached us.
-  if (h?.row && !h.row.joined_at && h.row.invited_email && isLive.slack()) await attempt("Could not check Slack for the new hire", async () => {
-    const user = await findSlackUser(h!.row!.invited_email!);
-    if (user) await join(db, id, user);
-  });
+  if (h?.row && !h.row.joined_at && h.row.invited_email && isLive.slack()) await lookInSlack(h);
 
   h = await load();
   if (h?.row?.joined_at) {
@@ -111,8 +143,7 @@ export async function advance(id: string): Promise<boolean> {
   h = await load();
   if (h?.status === "onboarded") await attempt("Team access is not finished", () => openTeam(db, h!));
 
-  await db.query("update onboarding set problem = $2 where application_id = $1 and problem is distinct from $2", [id, problems.join("\n") || null]);
-  return problems.length === 0;
+  return finish();
 }
 
 async function welcome(db: Db, h: NewHire) {
@@ -128,7 +159,7 @@ async function welcome(db: Db, h: NewHire) {
   const text = [
     welcome_message,
     `Your onboarding page has your first day, paperwork and benefits:\n${pageLink(row.page_token)}`,
-    "Your team's channels open when your onboarding checks are complete. Please don't send ID documents or bank details here.",
+    `${h.status === "onboarded" ? "" : "Your team's channels open when your onboarding checks are complete. "}Please don't send ID documents or bank details here.`,
   ].join("\n\n");
   if (await delivered(db, key, sendSlack({ to: row.slack_user_id!, text, dedupeKey: key, applicationId: h.id })))
     await db.query("update onboarding set welcome_sent_at = now() where application_id = $1 and welcome_sent_at is null", [h.id]);
@@ -158,13 +189,15 @@ async function openTeam(db: Db, h: NewHire) {
     if (manager) await addToChannel(channel, manager);
     if (!row.first_tasks) {
       const tasks = await writeFirstTasks(h.hire.title, h.responsibilities);
-      if (tasks) await db.query("update onboarding set first_tasks = $2 where application_id = $1 and first_tasks is null", [h.id, JSON.stringify(tasks)]);
+      if (tasks) await db.query("update onboarding set first_tasks = $2 where application_id = $1 and first_tasks is null", [h.id, JSON.stringify({ tasks } satisfies FirstTasks)]);
     }
     await db.query("update onboarding set team_added_at = now() where application_id = $1 and team_added_at is null", [h.id]);
   }
   const key = `slack-onboarded:${h.id}`;
+  // The welcome comes first. The timed job repeats this until both messages are out.
+  const [{ welcomed }] = await db.query<{ welcomed: boolean }>("select welcome_sent_at is not null as welcomed from onboarding where application_id = $1", [h.id]);
   await Promise.all([
-    delivered(db, key, sendSlack({
+    welcomed && delivered(db, key, sendSlack({
       to: row.slack_user_id!, dedupeKey: key, applicationId: h.id,
       text: `Your onboarding checks are complete, so your team's channel is open: ${name}. Your first-week tasks are on your onboarding page:\n${pageLink(row.page_token)}`,
     })),
@@ -172,30 +205,45 @@ async function openTeam(db: Db, h: NewHire) {
   ]);
 }
 
-/** Marks someone as joined. False when they had joined already, or when the account belongs to someone else. */
-async function join(db: Db, id: string, slackUserId: string): Promise<boolean> {
-  const rows = await db.query(
-    `update onboarding set slack_user_id = $2, joined_at = now()
-     where application_id = $1 and joined_at is null and not exists (select 1 from onboarding where slack_user_id = $2) returning 1`, [id, slackUserId]);
-  return rows.length > 0;
+const TAKEN = "this Slack account already belongs to another active application. Check both profiles";
+
+/**
+ * Marks someone as joined. Takes the same lock as a withdrawal, so one of the two always sees the other.
+ * "taken": the account belongs to another application. An earlier, withdrawn one of the same person gives it up.
+ */
+async function join(db: Db, id: string, slackUserId: string): Promise<"joined" | "already" | "taken"> {
+  return db.tx(async (t) => {
+    const [mine] = await t.query<{ candidate_id: string }>("select candidate_id from applications where id = $1 for update", [id]);
+    const [row] = await t.query<{ joined_at: Date | null }>("select joined_at from onboarding where application_id = $1 for update", [id]);
+    if (!mine || !row || row.joined_at) return "already";
+    const [other] = await t.query<{ application_id: string; candidate_id: string; status: string }>(
+      "select o.application_id, a.candidate_id, a.status from onboarding o join applications a on a.id = o.application_id where o.slack_user_id = $1", [slackUserId]);
+    if (other) {
+      if (other.status !== "rejected" || other.candidate_id !== mine.candidate_id) return "taken";
+      await t.query("update onboarding set slack_user_id = null where application_id = $1", [other.application_id]);
+    }
+    await t.query("update onboarding set slack_user_id = $2, joined_at = now() where application_id = $1", [id, slackUserId]);
+    return "joined";
+  });
 }
 
 export interface SlackPerson { user: string; email: string; name: string }
 
-/** Someone joined the workspace. Returns the application to continue with, if it is one of our hires. */
+/** Someone joined the workspace. Returns the application to continue with, if it is one of our hires, withdrawn or not. */
 export async function handleJoin(db: Db, person: SlackPerson): Promise<string | null> {
   const email = person.email.trim().toLowerCase();
-  const [match] = email ? await db.query<{ id: string; status: string }>(
-    `select a.id, a.status from onboarding o join applications a on a.id = o.application_id
+  const [known] = await db.query<{ application_id: string }>("select application_id from onboarding where slack_user_id = $1", [person.user]);
+  const [match] = email ? await db.query<{ id: string }>(
+    `select a.id from onboarding o join applications a on a.id = o.application_id
      where lower(o.invited_email) = $1 and o.joined_at is null and a.status in ('offer_signed', 'rejected')
      order by a.status = 'offer_signed' desc, o.created_at desc limit 1`, [email]) : [];
   if (match) {
+    // An account that belongs to someone else is reported by advance().
     await join(db, match.id, person.user);
-    if (match.status === "offer_signed") return match.id;
-    await tellHr(db, `slack-withdrawn-join:${match.id}`,
-      `${person.name || email} joined Slack, but their offer was withdrawn. Remove them in Slack's member settings.\n\n${profileLink(match.id)}`, match.id);
-    return null;
+    return match.id;
   }
+  // Slack sent the same person again under another event.
+  if (known) return known.application_id;
   const waiting = await db.query<{ id: string; full_name: string }>(
     `select a.id, c.full_name from onboarding o join applications a on a.id = o.application_id join candidates c on c.id = a.candidate_id
      where a.status = 'offer_signed' and o.joined_at is null and o.invite_sent_at is not null order by o.created_at`);
@@ -226,7 +274,9 @@ export async function linkAccount(db: Db, id: string, email: string, by: string)
   if (!user) throw new OnboardingError("Nobody in the Slack workspace uses that address.");
   const h = await findHire(db, id);
   if (h?.status !== "offer_signed" || !h.row || h.row.joined_at) throw new OnboardingError("This changed in the meantime. Refresh the page.");
-  if (!(await join(db, id, user))) throw new OnboardingError("That Slack account already belongs to another hire.");
+  const result = await join(db, id, user);
+  if (result === "taken") throw new OnboardingError("That Slack account already belongs to another active application.");
+  if (result === "already") throw new OnboardingError("This changed in the meantime. Refresh the page.");
   await tellHr(db, `slack-linked:${id}:${user}`, `${by} linked ${h.name} to the Slack account ${email}. The invite went to ${h.row.invited_email}.`, id);
 }
 
@@ -240,20 +290,27 @@ export async function recordCheck(db: Db, id: string, input: { check: Onboarding
   });
 }
 
-/** Always a person's decision. No email is sent: HR talks to the hire. */
+/** Always a person's decision. No email is sent: HR talks to the hire. If they are in Slack, advance() reminds HR to remove them. */
 export async function withdrawHire(db: Db, id: string, by: string, reason: string) {
-  const joined = await db.tx(async (t) => {
+  await db.tx(async (t) => {
     const [row] = await t.query<{ status: string }>("select status from applications where id = $1 for update", [id]);
     if (row?.status !== "offer_signed") throw new OnboardingError("This changed in the meantime. Refresh the page.");
     await transition(t, { applicationId: id, to: "rejected", actor: { type: "human", name: by }, reason: `Withdrawn after signing: ${reason}` });
-    const [state] = await t.query<{ joined_at: Date | null }>("select joined_at from onboarding where application_id = $1", [id]);
-    return Boolean(state?.joined_at);
   });
-  // The person sees only the welcome channel, but the account stays until an admin removes it.
-  if (joined) {
-    const h = await findHire(db, id);
-    await tellHr(db, `slack-remove:${id}`, `${by} withdrew the offer to ${h?.name}. Remove them in Slack's member settings.\n\n${profileLink(id)}`, id);
-  }
+}
+
+/** A person replaces the suggested tasks. Claude's own version is kept. */
+export async function saveTasks(db: Db, id: string, tasks: string[], by: string) {
+  await db.tx(async (t) => {
+    const [row] = await t.query<{ first_tasks: FirstTasks | null }>("select first_tasks from onboarding where application_id = $1 for update", [id]);
+    if (!row) throw new OnboardingError("This changed in the meantime. Refresh the page.");
+    const before = row.first_tasks;
+    const next: FirstTasks = {
+      tasks: tasks.map((task) => ({ task, source: before?.tasks.find((old) => old.task === task)?.source ?? null })),
+      edited_by: by, edited_at: new Date().toISOString(), suggested: before?.suggested ?? before?.tasks ?? [],
+    };
+    await t.query("update onboarding set first_tasks = $2 where application_id = $1", [id, JSON.stringify(next)]);
+  });
 }
 
 /** Lets a message that was interrupted while sending go out again. */
@@ -270,9 +327,13 @@ export async function runOnboardingJobs(): Promise<{ checked: number; failed: nu
     `select a.id from applications a join offers o on o.application_id = a.id and o.status = 'signed'
      left join onboarding b on b.application_id = a.id
      where a.status = 'offer_signed'
-        or (a.status = 'onboarded' and b.page_token is not null and (b.team_added_at is null or 2 > (
-              select count(*) from messages m where m.status = 'sent'
-              and m.dedupe_key in ('slack-onboarded:' || a.id, 'hr-onboarded:' || a.id))))
+        or (a.status = 'onboarded' and b.page_token is not null and (
+              b.team_added_at is null or b.welcome_sent_at is null or b.hr_notified_at is null or 2 > (
+                select count(*) from messages m where m.status = 'sent'
+                and m.dedupe_key in ('slack-onboarded:' || a.id, 'hr-onboarded:' || a.id))))
+        or (a.status = 'rejected' and b.slack_user_id is not null and not exists (
+              select 1 from messages m where m.status = 'sent' and m.dedupe_key = 'slack-remove:' || a.id))
+        or (a.status = 'rejected' and b.joined_at is null and b.invite_sent_at > now() - interval '${WATCH_WITHDRAWN}')
      order by o.signed_at`);
   let failed = 0;
   // One failure must not stop the rest.

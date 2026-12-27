@@ -24,6 +24,8 @@ export function OnboardingForm({ action, children, label, intent, busy = "Saving
     });
   }}>
     <fieldset disabled={pending} className={s.stack}>
+      {/* Without a main button, Enter in a text field would press the first one. A disabled default button stops that. */}
+      {!label && <button type="submit" disabled hidden aria-hidden="true"/>}
       {children}
       {error && <p className={s.error} role="alert">{error}</p>}
       {label && <div className={s.buttons}>

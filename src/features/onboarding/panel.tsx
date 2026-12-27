@@ -29,6 +29,7 @@ export async function OnboardingPanel({ applicationId }: { applicationId: string
   const failed = CHECKS.filter(({ id }) => checks[id].result === "failed");
   const joins = active && row && !row.joined_at ? await unmatchedJoins(db) : [];
   const plain = row?.welcome_message && row.welcome_message === plainWelcome({ name: h.name, hire: h.hire, responsibilities: [], managerNote: row.manager_note });
+  const tasks = row?.first_tasks;
   const steps = [
     { icon: "mail", label: "Invited", at: row?.invite_sent_at },
     { icon: "chat", label: "Joined Slack", at: row?.joined_at },
@@ -51,7 +52,7 @@ export async function OnboardingPanel({ applicationId }: { applicationId: string
 
       <div className={s.stack}>
         {row?.problem && <div className={s.warning} role="status"><p style={{ whiteSpace: "pre-wrap" }}>{row.problem}</p></div>}
-        {(row?.problem || !row) && (active || h.status === "onboarded") &&
+        {(row?.problem || (!row && active)) &&
           <OnboardingForm action={action} intent="retry" label={row ? "Try again" : "Send the Slack invite"} busy="Working…"/>}
 
         {active && <OnboardingForm action={action}>
@@ -79,7 +80,9 @@ export async function OnboardingPanel({ applicationId }: { applicationId: string
           {failed.map((c) => c.label).join(", ")} did not clear. Nothing happens by itself. Talk to {h.name}, then open the check again or withdraw below. In the US, a background report has its own notice rules before you withdraw.
         </p>}
         {active && cleared === total && !row?.joined_at && <p className={s.muted}>Every check has cleared. {h.name} becomes Onboarded after joining Slack.</p>}
-        {h.status === "onboarded" && <p className={s.success}>Onboarded. Team channel: {teamChannel(h.hire.team)}</p>}
+        {h.status === "onboarded" && (row?.team_added_at ? <p className={s.success}>Onboarded. Team channel: {teamChannel(h.hire.team)}</p>
+          : <p className={s.muted}>Every check has cleared. Team access is not open yet.</p>)}
+        {h.status === "rejected" && row?.joined_at && row.slack_user_id && <p className={s.warning}>This offer was withdrawn after {h.name} joined Slack. An admin has to remove them in Slack’s member settings.</p>}
 
         {row?.invited_email && <p className={s.muted}>Invited as {row.invited_email}{row.page_token && <> · <a href={`/onboarding/${row.page_token}`} target="_blank" rel="noreferrer">See their onboarding page</a></>}</p>}
 
@@ -104,6 +107,19 @@ export async function OnboardingPanel({ applicationId }: { applicationId: string
           <summary>Welcome message · {plain ? "standard text" : "written by Claude"}</summary>
           {plain && isLive.ai() && <p className={s.muted}>Claude’s version did not pass the checks, so the standard text was used.</p>}
           <p className={o.message}>{row.welcome_message}</p>
+        </details>}
+
+        {h.status === "onboarded" && row && <details className={s.details}>
+          <summary>First-week tasks · {tasks?.edited_by ? `changed by ${tasks.edited_by}` : tasks ? "suggested by Claude" : "none yet"}</summary>
+          <div className={s.stack}>
+            {tasks?.tasks.some((t) => t.source) && <ul className={o.sources}>{tasks.tasks.map(({ task, source }) =>
+              <li key={task}>{task}{source && <p className={s.muted}>From the job post: {source}</p>}</li>)}</ul>}
+            <OnboardingForm action={action} intent="tasks" label="Save the tasks">
+              <label>Tasks <span>(one per line, as agreed with {h.hire.managerName})</span>
+                <textarea name="tasks" required rows={5} maxLength={2000} defaultValue={tasks?.tasks.map((t) => t.task).join("\n")}/></label>
+              <YourName/>
+            </OnboardingForm>
+          </div>
         </details>}
 
         {active && <details className={s.details}><summary>Withdraw after signing</summary>

@@ -19,6 +19,14 @@ export interface NewHire {
   /** Null until the first step after signing has run. */
   row: Row | null;
 }
+/** `source` is the line of the job post that a task is based on. A task that a person wrote has none. */
+export interface FirstTasks {
+  tasks: { task: string; source: string | null }[];
+  edited_by?: string;
+  edited_at?: string;
+  /** What Claude suggested before a person changed it. */
+  suggested?: { task: string; source: string | null }[];
+}
 export interface Row {
   page_token: string;
   invited_email: string | null;
@@ -29,7 +37,7 @@ export interface Row {
   welcome_message: string | null;
   welcome_sent_at: Date | null;
   hr_notified_at: Date | null;
-  first_tasks: string[] | null;
+  first_tasks: FirstTasks | null;
   team_channel_id: string | null;
   team_added_at: Date | null;
   problem: string | null;
