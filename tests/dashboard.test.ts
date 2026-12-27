@@ -497,8 +497,43 @@ describe("hiring timeline", () => {
     const note = `${"Reviewed the work sample in detail. ".repeat(8)}<b>End of note</b>`;
     await db.query("update status_history set reason = $2 where application_id = $1 and to_status = 'shortlisted'", [id(203), note]);
     const html = await profile(203);
-    expect(html).toContain("<u>More</u>");
     expect(html).toContain("&lt;b&gt;End of note&lt;/b&gt;");
+  });
+});
+
+describe("stage details", () => {
+  const aside = (html: string) => html.slice(html.indexOf('<aside id="stage-details"'), html.indexOf("</aside>"));
+
+  it("opens on the current stage, with the decision above the stages", async () => {
+    const html = await profile(203);
+    expect(html.match(/aria-expanded="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/aria-current="step"><button type="button" aria-expanded="true"/);
+    expect(aside(html)).toContain('data-status="shortlisted"');
+    expect(aside(html)).toContain("Score 88 meets the threshold");
+    expect(aside(html)).toContain('href="#scheduling"');
+    expect(aside(html)).not.toContain("<textarea");
+    expect(html.indexOf("<textarea")).toBeGreaterThan(0);
+    expect(html.indexOf("<textarea")).toBeLessThan(html.indexOf("Hiring stages"));
+  });
+
+  it("shows the feedback of the current interview round only, and says when there is none", async () => {
+    const { rows } = await listCandidates();
+    const row = rows.find(({ status, stage }) => status === "in_interview" && ["first", "second", "third"].includes(stage))!;
+    const round = { first: 1, second: 2, third: 3 }[row.stage as "first"];
+    const show = async (interviews?: Record<number, string>) => aside(renderToStaticMarkup(await ProfilePanel({ applicationId: row.id, interviews })));
+    const html = await show({ 1: "Feedback 1", 2: "Feedback 2", 3: "Feedback 3" });
+    expect(html.match(/Feedback \d/g)).toEqual([`Feedback ${round}`]);
+    expect(await show()).toMatch(/not booked yet[\s\S]*href="#scheduling"/);
+  });
+
+  it("links to the offer and onboarding sections only when there is an offer", async () => {
+    const { rows } = await listCandidates();
+    for (const row of rows.filter(({ status }) => ["offer", "offer_signed", "onboarded"].includes(status))) {
+      const [{ n }] = await db.query<{ n: number }>("select count(*)::int as n from offers where application_id = $1", [row.id]);
+      const html = aside(renderToStaticMarkup(await ProfilePanel({ applicationId: row.id })));
+      if (row.status === "offer") expect(html).toContain('href="#offer"');
+      else expect(html.includes('href="#onboarding"')).toBe(n > 0);
+    }
   });
 });
 
@@ -580,17 +615,19 @@ describe("profile", () => {
   it("shows structured background, supplied profiles and history with a link to the resume", async () => {
     const html = await profile(203);
     for (const text of [
-      "priya.nair@example.com", "Submitted", "UTC", "LinkedIn", "Website", "GitHub",
+      "priya.nair@example.com", "UTC", "LinkedIn", "Website", "GitHub",
       "Cobalt Payments", "Juniper Health", "7 years", "TypeScript", "BA, Example State University",
-      "Automated invoice review", "Mocked", "Application review", "Hiring stages",
+      "Automated invoice review", "Mocked", "Stage details", "Hiring stages",
       "Applied", "Screened", "Claude", "Score 88 meets the threshold", "Undo shortlist",
     ]) expect(html).toContain(text);
     expect(html).toContain(`href="/api/admin/resumes/${id(203)}" target="_blank"`);
     expect(html).toContain("View resume");
+    expect(html).not.toMatch(/Application review|Role location/);
     expect(html).not.toMatch(/Download|Word file|<iframe|<object/i);
     expect(html).toContain('href="https://github.com/priya-nair-example"');
     expect(html.match(/target="_blank" rel="noopener noreferrer"/g)).toHaveLength(3);
-    expect(await profile(207)).not.toMatch(/<button/);
+    // Nothing for the dashboard to decide here, so only the stages can be clicked.
+    expect(await profile(207)).not.toMatch(/<textarea|name="to"/);
   });
 
   it("says when the resume is a Word file, which a browser cannot show", async () => {

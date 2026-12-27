@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { ProfilePanel } from "@/features/dashboard/panel";
-import { InterviewPanel } from "@/features/interview/panel";
+import { InterviewPanel, roundCards } from "@/features/interview/panel";
 import { OfferPanel } from "@/features/offer/panel";
 import { OnboardingPanel } from "@/features/onboarding/panel";
 import { SchedulingPanel } from "@/features/scheduling/panel";
@@ -12,8 +12,8 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
   const { id } = await params;
   if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) notFound();
   const db = await getDb();
-  const [candidate] = await db.query<{ full_name: string; title: string }>(
-    `select c.full_name, j.title from applications a
+  const [candidate] = await db.query<{ full_name: string; title: string; location: string }>(
+    `select c.full_name, j.title, j.location from applications a
      join candidates c on c.id = a.candidate_id
      join jobs j on j.id = a.job_id
      where a.id = $1`,
@@ -23,11 +23,12 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
   return (
     <>
       <h1 className="text-2xl font-semibold">{candidate.full_name}</h1>
-      <p className="mb-6 text-stone-600">{candidate.title}</p>
+      <p className="mb-6 text-stone-600">{candidate.title} · {candidate.location}</p>
       <ProfilePanel
         applicationId={id}
         screening={<ScreeningPanel applicationId={id} />}
         research={<ResearchPanel applicationId={id} />}
+        interviews={await roundCards(id)}
       />
       <SchedulingPanel applicationId={id} />
       <InterviewPanel applicationId={id} />

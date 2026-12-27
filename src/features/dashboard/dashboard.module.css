@@ -42,7 +42,7 @@
   color: var(--sub);
 }
 .contact {
-  grid-area: 4 / 1 / 5 / -1;
+  grid-area: 4 / 1 / 5 / 4;
   display: flex;
   gap: 8px;
   margin-top: 18px;
@@ -193,13 +193,10 @@
 .missing { color: var(--sub); margin-top: 12px; }
 .overview > div { margin-top: 0; }
 .review {
-  scroll-margin-top: 64px;
-  background: #1c2b47;
-  border: none;
-  color: white;
-  padding: 24px;
   position: sticky;
   top: 22px;
+  max-height: calc(100dvh - 44px);
+  overflow-y: auto;
 }
 .badge {
   display: inline-flex;
@@ -218,59 +215,48 @@
 .badge[data-status=third]::before { background: #d9509f; }
 .badge:is([data-status=offer],[data-status=onboarded],[data-status=offer_signed])::before { background: #12a56c; }
 .badge[data-status=rejected]::before { background: #cc6375; }
-.review > p { display: flex; align-items: baseline; gap: 9px; color: #dae3f6; font-size: 13px; margin-top: 9px; }
-.review > p svg { transform: translateY(3px); }
-.resume {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 18px;
-  padding: 11px 12px;
-  border: 1px solid #7484a0;
-  border-radius: 9px;
-  font-weight: 600;
-}
-.resume:hover { background: #354968; }
-.change { border-top: 1px solid #3e4e6b; margin-top: 22px; padding-top: 20px; }
-.change label { font-size: 13px; font-weight: 550; }
-.change textarea {
-  display: block;
-  width: 100%;
-  margin-top: 9px;
-  border-radius: 10px;
-  padding: 11px 12px;
-  font-size: 14px;
-  font-weight: 400;
+/* A person's decision, in the top right corner */
+.change {
+  grid-area: 2 / 4 / 5 / 5;
+  align-self: center;
+  width: clamp(300px, 28vw, 360px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px;
   background: white;
-  color: var(--ink);
-  resize: vertical;
+  box-shadow: 0 1px 3px #13244c06;
 }
+.change textarea { display: block; width: 100%; border-radius: 9px; padding: 9px 11px; background: var(--canvas); font-size: 14px; resize: vertical; }
 .change textarea::placeholder { color: #65738a; }
-.change > div { margin-top: 16px; display: grid; gap: 9px; }
+.change > div { display: flex; gap: 8px; margin-top: 8px; }
 .change button {
+  flex: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 11px 12px;
+  min-height: 38px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
   border-radius: 9px;
+  font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
 }
-.change p { font-size: 13px; margin-top: 12px; color: #dbe7ff; }
-.primary { background: #71e2bd; color: #0a352c; }
-.primary:hover { background: #8eebcc; }
-.reject { border: 1px solid #915769; background: #402e45; color: #ffbec7; }
-.reject:hover { background: #643546; }
-.change p.error, .change [role=alert] { color: #ffc1c9; }
-.clear { border: 1px solid #7484a0; }
-.clear:hover { background: #354968; }
+.change p { margin: 8px 2px 0; color: var(--sub); font-size: 13px; }
+.change .primary { border-color: #12805b; background: #12805b; color: white; }
+.change .primary:hover { background: #0c6b4d; }
+.change .reject { border-color: #f0c5cc; color: #ab2437; }
+.change .reject:hover { background: #fdeaed; }
+.change .clear:hover { background: #edf3ff; }
+.change p.error, .change [role=alert] { color: #ab2437; }
 @media (max-width: 1230px) {
+  .change { grid-area: 5 / 1 / 6 / -1; width: 100%; margin-top: 16px; }
   .background dl > div { grid-template-columns: 1fr; gap: 6px; }
 }
 @media (max-width: 1020px) {
   .dashboard { grid-template-columns: 1fr; }
-  .review { position: static; }
+  .review { display: none; }
   .background dl > div { grid-template-columns: 125px 1fr; }
 }
 @media (max-width: 780px) {
@@ -289,7 +275,8 @@
 @media (max-width: 600px) {
   .portrait { grid-row: 2 / 5; }
   .applied { grid-area: 4 / 2; font-size: 13px; margin-top: 3px; }
-  .contact { position: relative; grid-row: 5; }
+  .contact { position: relative; grid-area: 5 / 1 / 6 / -1; }
+  .change { grid-row: 6; }
   .contact > * { position: static; padding-inline: 10px; min-width: 42px; }
   .tooltip { right: 0; width: auto; max-width: none; }
   .website { display: none; }

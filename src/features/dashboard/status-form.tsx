@@ -31,10 +31,8 @@ export function StatusForm({ applicationId, status }: { applicationId: string; s
       <input type="hidden" name="applicationId" value={applicationId} />
       <input type="hidden" name="from" value={status} />
       {(choices.length > 0 || note) && (
-        <label>Decision note
-          <textarea name="note" required maxLength={MAX_NOTE} rows={3} placeholder="Explain your decision…"
-            value={note} onChange={(event) => setNote(event.target.value)} readOnly={pending} />
-        </label>
+        <textarea name="note" required maxLength={MAX_NOTE} rows={2} aria-label="Decision note" placeholder="Decision note"
+          value={note} onChange={(event) => setNote(event.target.value)} readOnly={pending} />
       )}
       {confirming ? (
         <>

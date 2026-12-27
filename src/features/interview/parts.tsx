@@ -134,16 +134,23 @@ export function Overview({ text }: { text: string }) {
 }
 
 /** The conversation as a chat. The first person to speak is on the left. */
-export function Transcript({ content, title = "Full transcript" }: { content: string; title?: string }) {
+export function Chat({ content, title }: { content: string; title: string }) {
   const turns = turnsOf(content);
+  return (
+    <div className={s.chat} tabIndex={0} role="group" aria-label={title}>
+      {turns.map((turn, n) => (
+        <div key={n} data-other={turn.speaker !== turns[0].speaker || undefined}><b>{turn.speaker}</b><p>{turn.text}</p></div>
+      ))}
+    </div>
+  );
+}
+
+export function Transcript({ content }: { content: string }) {
+  const title = "Full transcript";
   return (
     <details className={s.fold}>
       <summary><Icon name="chat" size={16} />{title}<Icon name="down" size={15} /></summary>
-      <div className={s.chat} tabIndex={0} role="group" aria-label={title}>
-        {turns.map((turn, n) => (
-          <div key={n} data-other={turn.speaker !== turns[0].speaker || undefined}><b>{turn.speaker}</b><p>{turn.text}</p></div>
-        ))}
-      </div>
+      <Chat content={content} title={title} />
     </details>
   );
 }

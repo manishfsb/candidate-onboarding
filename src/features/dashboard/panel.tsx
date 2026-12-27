@@ -7,14 +7,14 @@ import { getDb } from "@/lib/db";
 import type { Status } from "@/lib/status";
 import { stageFields, stageJoins } from "./candidates";
 import { HiringStages } from "./hiring-stages";
-import { buildHiringTimeline, type HistoryEntry, type Round } from "./hiring-timeline";
+import { buildHiringTimeline, type HistoryEntry, type Round, type StageVisit } from "./hiring-timeline";
 import { Avatar, Icon } from "./icons";
-import { LocalTime } from "./local-time";
 import { boardStage } from "./stages";
 import { StatusForm } from "./status-form";
 import { buildTimeline } from "./timeline";
 import { TimelineList } from "./timeline-list";
 import s from "./dashboard.module.css";
+import stageStyles from "./hiring-stages.module.css";
 
 interface Profile {
   job_id: string;
@@ -38,6 +38,7 @@ interface Profile {
   next_id: string | null;
   position: number;
   total: number;
+  has_offer: boolean;
 }
 
 function Navigation({ profile }: { profile: Profile }) {
@@ -112,7 +113,8 @@ const samePage = (a: URL, b: URL | null) => {
 };
 
 /** The candidate's profiles. Each icon also says what online research found out about it. */
-function ContactLinks({ profile }: { profile: Profile }) {
+function ContactLinks({ profile, applicationId }: { profile: Profile; applicationId: string }) {
+  const isPdf = profile.resume_mime === "application/pdf";
   const linkedin = webLink(profile.linkedin_url);
   const portfolio = webLink(profile.portfolio_url);
   const isGithub = (url: URL) => /(^|\.)github\.com$/.test(url.hostname);
@@ -128,6 +130,10 @@ function ContactLinks({ profile }: { profile: Profile }) {
   return <div className={s.contact} role="group" aria-label="Candidate contact links">
     <a className={s.email} href={`mailto:${encodeURIComponent(profile.email).replace("%40", "@")}`}>
       <Icon name="mail"/>Email
+    </a>
+    <a href={`/api/admin/resumes/${applicationId}`} target="_blank" rel="noopener noreferrer"
+      aria-label={`View resume${isPdf ? "" : " (Word file)"}`} title={isPdf ? undefined : "Word file"}>
+      <Icon name="post"/><span className={s.website}>View resume</span>
     </a>
     {sources.map(({ name, platform, submitted, accepts }) => {
       const results = researched?.filter(item => item.platform === platform) ?? [];
@@ -168,15 +174,31 @@ function ContactLinks({ profile }: { profile: Profile }) {
   </div>;
 }
 
+/** What a stage has to show besides who moved the candidate and why. */
+function StageDetails({ visit, isCurrent, profile, interviews }: { visit: StageVisit; isCurrent: boolean; profile: Profile } & Pick<Slots, "interviews">) {
+  const jump = (id: string, text: string) => <a className={stageStyles.more} href={`#${id}`}>{text}<Icon name="down" size={14}/></a>;
+  const { stage, round } = visit;
+  if (round !== undefined) return interviews?.[round] ?? <>
+    <p className={stageStyles.empty}>{isCurrent ? "This interview is not booked yet." : "No feedback was recorded for this interview."}</p>
+    {isCurrent && jump("scheduling", "Scheduling")}
+  </>;
+  if (stage === "shortlisted" && isCurrent) return jump("scheduling", "Scheduling");
+  if (stage === "offer" && (profile.has_offer || isCurrent)) return jump("offer", "Offer letter");
+  if ((stage === "offer_signed" || stage === "onboarded") && profile.has_offer) return jump("onboarding", "Onboarding");
+  return null;
+}
+
 interface Slots {
   applicationId: string;
   /** Phase 2B's score and explanation. */
   screening?: React.ReactNode;
   /** Phase 2C's findings and supporting sources. */
   research?: React.ReactNode;
+  /** Phase 4's feedback and notes for each interview round. */
+  interviews?: Record<number, React.ReactNode>;
 }
 
-export async function ProfilePanel({ applicationId, screening, research }: Slots) {
+export async function ProfilePanel({ applicationId, screening, research, interviews }: Slots) {
   const db = await getDb();
   const [profile] = await db.query<Profile>(
     `with peers as (
@@ -190,7 +212,8 @@ export async function ProfilePanel({ applicationId, screening, research }: Slots
             (select case when not is_mock and result->>'state' is null then result end
              from research_profiles where application_id = a.id order by id desc limit 1) as research,
             a.screening_state, latest.result, latest.is_mock, p.previous_id, p.next_id, p.position, p.total,
-            won.at as cleared_at, ${stageFields}
+            won.at as cleared_at,
+            exists (select 1 from offers where application_id = a.id) as has_offer, ${stageFields}
      from applications a join candidates c on c.id = a.candidate_id
      join jobs j on j.id = a.job_id join peers p on p.id = a.id
      ${stageJoins}
@@ -222,23 +245,13 @@ export async function ProfilePanel({ applicationId, screening, research }: Slots
       <Icon name="clock" size={14}/>Applied {profile.applied_days === 0
         ? "less than a day ago" : `${profile.applied_days} ${profile.applied_days === 1 ? "day" : "days"} ago`}
     </time>
-    <ContactLinks profile={profile}/>
-    <div className={s.dashboard}>
-      <div className={s.overview}>
-        <HiringStages visits={visits}/>
-        {screening}
-        <Background profile={profile}/>
-        {research}
-      </div>
-      <aside id="application-review" className={s.review} aria-label="Application review">
-        <h2>Application review</h2>
-        <p><Icon name="calendar" size={16}/><span>Submitted <LocalTime at={profile.submitted_at}/></span></p>
-        <p><Icon name="pin" size={16}/>Role location · {profile.location}</p>
-        <a className={s.resume} href={`/api/admin/resumes/${applicationId}`} target="_blank" rel="noopener noreferrer">
-          <Icon name="post" size={16}/>View resume{profile.resume_mime !== "application/pdf" && " (Word file)"}
-        </a>
-        <StatusForm key={applicationId} applicationId={applicationId} status={profile.status}/>
-      </aside>
-    </div>
+    <ContactLinks profile={profile} applicationId={applicationId}/>
+    <StatusForm key={applicationId} applicationId={applicationId} status={profile.status}/>
+    <HiringStages key={`stages-${applicationId}`} visits={visits} details={visits.map((visit, index) =>
+      <StageDetails key={index} visit={visit} isCurrent={index === 0} profile={profile} interviews={interviews}/>)}>
+      {screening}
+      <Background profile={profile}/>
+      {research}
+    </HiringStages>
   </>;
 }

@@ -13,7 +13,7 @@ import { checkGuide, type Fact } from "@/features/interview/guide";
 import { contextOf, InterviewerPage } from "@/features/interview/interviewer-page";
 import { saveNotes, setRecording } from "@/features/interview/notes";
 import { savePlan } from "@/features/interview/plan";
-import { InterviewPanel } from "@/features/interview/panel";
+import { InterviewPanel, roundCards } from "@/features/interview/panel";
 import { assumedSpeaker, contains, personalQuestion, personalTopics, turnsOf, whoSaid } from "@/features/interview/quotes";
 import { RecordingNotice } from "@/features/interview/recording-notice";
 import { dropSummary, givenUp, runStep, type Steps } from "@/features/interview/steps";
@@ -90,7 +90,9 @@ const page = async () => {
   const round = await current();
   return renderToStaticMarkup(createElement(InterviewerPage, { round, ...(await contextOf(db, round)) }));
 };
-const panel = async () => renderToStaticMarkup(await InterviewPanel({ applicationId: app(5) }));
+/** The summary, and the card of every round as it appears next to the hiring stages. */
+const panel = async () => renderToStaticMarkup(await InterviewPanel({ applicationId: app(5) }))
+  + Object.values(await roundCards(app(5))).map((card) => renderToStaticMarkup(card)).join("");
 const agoStep = (step: string, hours: number) =>
   db.query("update interview_steps set done_at = now() - make_interval(hours => $2) where step = $1", [step, hours]);
 const recorded = async () => {
@@ -307,7 +309,14 @@ describe("the interviewer's plan", () => {
       recommendation: "hire", strong: true, ratings: [{ topic: "Working with SQL", stars: 4 }], notes: `${GOOD}\n\nWorking with SQL: Joins every day` });
     await advance(i.id);
     expect(await page()).toMatch(/4 of 5[\s\S]*Joins every day/); // The note is back next to its topic.
-    expect(await panel()).toContain("Strong yes");
+    const cards = await roundCards(app(5));
+    expect(Object.keys(cards)).toEqual(["1"]);
+    const card = renderToStaticMarkup(cards[1]);
+    for (const text of ["Strong yes", "4 of 5", "Joins every day", "Interview plan"]) expect(card).toContain(text);
+    // The feedback is shown once, with its stage. Below the profile there is only the summary of all rounds.
+    const below = renderToStaticMarkup(await InterviewPanel({ applicationId: app(5) }));
+    expect(below).toContain("Decision summary");
+    expect(below).not.toContain("Joins every day");
     expect(calls("summary")[0][0].prompt).toContain("Working with SQL 4 of 5");
   });
 });

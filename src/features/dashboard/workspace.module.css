@@ -27,7 +27,7 @@
 /* The shared candidate route supplies the name and role above ProfilePanel. */
 .content:has(> h1) {
   display: grid;
-  grid-template-columns: 74px fit-content(55%) minmax(0, 1fr);
+  grid-template-columns: 74px fit-content(55%) minmax(0, 1fr) auto;
   align-content: start;
   column-gap: 16px;
   max-width: 1250px;
@@ -35,7 +35,7 @@
   padding: 0 var(--pad) var(--pad);
 }
 .content > h1 {
-  grid-area: 2 / 2 / 3 / -1;
+  grid-area: 2 / 2 / 3 / 4;
   align-self: end;
   font-size: clamp(24px, 2.3vw, 32px);
   line-height: 1.2;
