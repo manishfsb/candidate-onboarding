@@ -1,6 +1,7 @@
 import { isLive } from "../config";
 import { getDb } from "../db";
 import { deliverTo } from "../demo-inbox";
+import { letterheadPngs, withLetterhead } from "../letterhead";
 import { googleHeaders } from "./google-auth";
 import { requestJson } from "./http";
 
@@ -98,6 +99,8 @@ export function buildEmail(to: string, subject: string, text: string, html?: str
   const headers = [
     `To: ${to}`,
     `Subject: =?UTF-8?B?${encodedSubject}?=`,
+    // Mail apps such as Outlook show this mark. Gmail decides about importance and spam by itself.
+    "Importance: high",
     "MIME-Version: 1.0",
   ];
   const plain = emailPart("plain", text);
@@ -118,10 +121,11 @@ export function buildEmail(to: string, subject: string, text: string, html?: str
   ].join("\r\n");
 }
 
-export async function sendEmail(message: Message & { subject: string; html?: string; inlinePngs?: InlinePngs }): Promise<SendResult> {
-  const { subject, text, html, inlinePngs } = message;
+/** Every email gets the Niural header. `html` is the part below it. Without it, the text is used. */
+export async function sendEmail(message: Message & { subject: string; html?: string }): Promise<SendResult> {
+  const { subject, text, html } = message;
   const to = deliverTo(message.to);
-  const raw = Buffer.from(buildEmail(to, subject, text, html, inlinePngs)).toString("base64url");
+  const raw = Buffer.from(buildEmail(to, subject, text, withLetterhead(text, html), letterheadPngs)).toString("base64url");
   return sendOnce("email", { ...message, to }, isLive.google(), async () =>
     requestJson("Gmail", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
       method: "POST",

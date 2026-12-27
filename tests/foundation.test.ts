@@ -223,6 +223,29 @@ describe("messages", () => {
     })).toThrow(/Invalid inline image ID/);
   });
 
+  it("puts the Niural header on every email and marks it as important", async () => {
+    for (const key of google) vi.stubEnv(key, "x");
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      const body = String(init.body);
+      if (body.startsWith("{")) sent.push(Buffer.from(JSON.parse(body).raw, "base64url").toString());
+      return Response.json({ access_token: "x", expires_in: 3600 });
+    });
+    const text = "Dear <b>A</b>,\n\nLine one\nLine two: https://example.com/a?b=1&c=2";
+    await sendEmail({ ...email, text, dedupeKey: "t3" });
+    await sendEmail({ ...email, html: "<p>Designed</p>", dedupeKey: "t4" });
+    expect(sent).toHaveLength(2);
+    const html = sent.map((raw) => {
+      expect(raw).toMatch(/^Importance: high\r$/m);
+      for (const image of ["wave-left", "logomark", "wave-right"]) expect(raw).toContain(`Content-ID: <${image}@portal.local>`);
+      const part = raw.split("Content-Type: text/html")[1].split("\r\n\r\n")[1];
+      return Buffer.from(part, "base64").toString();
+    });
+    for (const page of html) expect(page.match(/>Niural<\/span>/g)).toHaveLength(1);
+    expect(html[0]).toContain('Dear &lt;b&gt;A&lt;/b&gt;,</p><p style="margin:0 0 16px">Line one<br>Line two: <a href="https://example.com/a?b=1&amp;c=2">');
+    expect(html[1]).toContain("<p>Designed</p>");
+  });
+
   it("keeps text-only mail compatible and places optional HTML after the fallback", () => {
     const plain = buildEmail(email.to, email.subject, email.text);
     expect(plain).toContain("Content-Type: text/plain");
