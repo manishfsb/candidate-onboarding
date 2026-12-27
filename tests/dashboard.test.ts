@@ -487,7 +487,7 @@ describe("hiring timeline", () => {
     expect(new Set(rows.map(row => row.stage)).size).toBeGreaterThan(6);
     for (const row of rows) {
       const html = renderToStaticMarkup(await ProfilePanel({ applicationId: row.id }));
-      expect(html).toContain(`data-status="${row.stage}"`);
+      expect(html).toMatch(new RegExp(`aria-current="step"><button[^>]*><i data-stage="${row.stage}"`));
       expect(html.match(/aria-current="step"/g)).toHaveLength(1);
       expect(html).not.toMatch(/Activity|→/);
     }
@@ -502,7 +502,16 @@ describe("hiring timeline", () => {
 });
 
 describe("stage details", () => {
-  const aside = (html: string) => html.slice(html.indexOf('<aside id="stage-details"'), html.indexOf("</aside>"));
+  const panels = (html: string) => html.split('role="region" aria-label="').slice(1).map(text => ({
+    name: text.slice(0, text.indexOf(" details")), hidden: /^[^>]*hidden=""/.test(text), text,
+  }));
+  /** The details that can be seen before anything is clicked. */
+  const aside = (html: string) => {
+    const seen = panels(html).filter(({ hidden }) => !hidden);
+    expect(seen).toHaveLength(1);
+    return seen[0].text;
+  };
+  const slots = { screening: "SCREENING", research: "RESEARCH" };
 
   it("opens on the current stage, with the decision above the stages", async () => {
     const html = await profile(203);
@@ -524,6 +533,31 @@ describe("stage details", () => {
     const html = await show({ 1: "Feedback 1", 2: "Feedback 2", 3: "Feedback 3" });
     expect(html.match(/Feedback \d/g)).toEqual([`Feedback ${round}`]);
     expect(await show()).toMatch(/not booked yet[\s\S]*href="#scheduling"/);
+  });
+
+  it("puts the background under Applied, and the screening and research under Shortlisted", async () => {
+    const html = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), ...slots }));
+    const [shortlisted, applied] = [panels(html)[0], panels(html).at(-1)!];
+    expect([shortlisted.name, shortlisted.hidden, applied.name, applied.hidden]).toEqual(["Shortlisted", false, "Applied", true]);
+    expect(shortlisted.text).toMatch(/SCREENING[\s\S]*RESEARCH/);
+    expect(shortlisted.text).not.toContain("Background");
+    expect(applied.text).toContain("Background");
+    expect(applied.text).toContain("Cobalt Payments");
+    expect(applied.text).not.toMatch(/SCREENING|RESEARCH/);
+  });
+
+  it("never loses the background, the screening or the research, whatever the stage", async () => {
+    const { rows } = await listCandidates();
+    for (const row of rows) {
+      const html = renderToStaticMarkup(await ProfilePanel({ applicationId: row.id, ...slots }));
+      const names = panels(html).map(({ name }) => name);
+      const holders = panels(html).filter(({ text }) => text.includes("SCREENING") && text.includes("RESEARCH")).map(({ name }) => name);
+      const own = names.filter(name => name === "Screened" || name === "Shortlisted");
+      expect(holders).toEqual(own.length ? own : ["Applied"]);
+      expect(panels(html).filter(({ text }) => text.includes("Background")).map(({ name }) => name)).toEqual(["Applied"]);
+      // Each button opens details that exist.
+      for (const [, target] of html.matchAll(/aria-controls="(stage-\d+)"/g)) expect(html).toContain(`id="${target}"`);
+    }
   });
 
   it("links to the offer and onboarding sections only when there is an offer", async () => {
@@ -602,10 +636,10 @@ describe("career timeline", () => {
 
 describe("profile", () => {
   it("renders the same initial timestamps when browsers format dates differently", async () => {
-    const server = await profile(201);
+    const server = await profile(203);
     const locale = vi.spyOn(Date.prototype, "toLocaleString").mockReturnValue("Dec 23, 2026 at 9:20 PM UTC");
     try {
-      expect(await profile(201)).toBe(server);
+      expect(await profile(203)).toBe(server);
       expect(server).toMatch(/<time dateTime="(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})[^"]*">\1 \2 UTC<\/time>/);
     } finally {
       locale.mockRestore();
@@ -617,7 +651,7 @@ describe("profile", () => {
     for (const text of [
       "priya.nair@example.com", "UTC", "LinkedIn", "Website", "GitHub",
       "Cobalt Payments", "Juniper Health", "7 years", "TypeScript", "BA, Example State University",
-      "Automated invoice review", "Mocked", "Stage details", "Hiring stages",
+      "Automated invoice review", "Mocked", "Shortlisted details", "Hiring stages",
       "Applied", "Screened", "Claude", "Score 88 meets the threshold", "Undo shortlist",
     ]) expect(html).toContain(text);
     expect(html).toContain(`href="/api/admin/resumes/${id(203)}" target="_blank"`);

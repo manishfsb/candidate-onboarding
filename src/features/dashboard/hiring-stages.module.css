@@ -1,3 +1,4 @@
+.list { scroll-margin-top: 16px; }
 .stages { margin: 10px -10px -8px; }
 .stages > li { position: relative; }
 .stages > li + li { margin-top: 2px; }
@@ -11,7 +12,6 @@
   background: var(--line);
   pointer-events: none;
 }
-.stages > li:has(.inline)::after { content: none; }
 .stages button {
   display: grid;
   grid-template-columns: 10px minmax(0, 1fr) auto;
@@ -64,20 +64,20 @@
 [aria-expanded=true] > .when svg { color: var(--blue); opacity: 1; }
 
 /* The chosen stage */
-.head p { margin-top: 4px; color: var(--sub); font-size: 12.5px; }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.head p { color: var(--sub); font-size: 12.5px; }
 .reason { margin-top: 14px; border-radius: 11px; padding: 11px 14px; background: var(--canvas); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .reason p:first-child:not(:last-child) { margin-bottom: 3px; color: var(--sub); font-size: 12px; }
 .reason p:last-child { white-space: pre-wrap; }
-.inline { margin: 6px 0 12px; border: 1px solid var(--line); border-radius: 12px; padding: 15px; }
 .more { display: inline-flex; align-items: center; gap: 5px; margin-top: 14px; color: var(--blue); font-size: 13px; font-weight: 600; }
 .more:hover { text-decoration: underline; }
 .empty { margin-top: 14px; color: var(--sub); font-size: 13px; line-height: 1.5; }
 
-@media (max-width: 1020px) {
-  .when svg { transform: rotate(90deg); }
-  [aria-expanded=true] > .when svg { transform: rotate(-90deg); }
-}
 @media (max-width: 600px) {
   .when time { display: none; }
   .when b { min-width: 0; }
+}
+/* Clears the bar that stays at the top of small screens. */
+@media (max-width: 900px) {
+  .list { scroll-margin-top: 66px; }
 }

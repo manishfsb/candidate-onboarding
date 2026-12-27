@@ -40,7 +40,7 @@ const LEVEL_LABELS: Record<Level, string> = {
 };
 /** Above this many missing items, a low score is not close. */
 const CLOSE_ITEMS = 2;
-/** The first card on the candidate profile. The facts taken from the resume are in Background. */
+/** Shown with the Screened and Shortlisted stages. The facts taken from the resume are in Background, under Applied. */
 export async function ScreeningPanel({ applicationId }: { applicationId: string }) {
   const db = await getDb();
   const [application] = await db.query<Application>(
@@ -57,7 +57,7 @@ export async function ScreeningPanel({ applicationId }: { applicationId: string 
   if (!application) return null;
   return (
     <section className={s.card}>
-      <h2>AI screening {screening?.is_mock && <MockLabel />}</h2>
+      <h2>AI resume screening {screening?.is_mock && <MockLabel />}</h2>
       {screening ? (
         <Screening row={screening} />
       ) : (
