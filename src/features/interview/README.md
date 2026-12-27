@@ -4,7 +4,7 @@ From a booked interview to a page that helps a hiring manager decide.
 
 | Step | Done by | A person decides |
 |---|---|---|
-| Interview plan: 4 to 6 topics with questions about resume gaps, differences found online and points left open earlier. Each round has its own purpose: the recruiter screen covers motivation and experience, the second interview product design and skills, the final one judgement and ownership. Later rounds build on what was asked, answered and written before | Claude. Code drops personal questions and anything not tied to a listed point | Interviewer changes, removes and adds topics until the interview starts, and can reuse their own for everyone in the job |
+| Interview plan: 4 to 6 topics with questions about resume gaps, differences found online and points left open earlier. Each round has its own purpose: the recruiter screen covers motivation and experience, the second interview product design and skills, the last one engineering rigor. Later rounds build on what was asked, answered and written before | Claude. Code drops personal questions and anything not tied to a listed point | Interviewer changes, removes and adds topics until the interview starts, and can reuse their own for everyone in the job |
 | Plan emailed 24 hours ahead, feedback requested after the interview, one reminder after 24 hours | Rule | - |
 | Fireflies joins the Google Meet call and records it | Rule, on a timer | Candidate can refuse with one click |
 | Transcript and summary saved with the interview | Fireflies webhook, or a search for the meeting when the webhook is lost | - |

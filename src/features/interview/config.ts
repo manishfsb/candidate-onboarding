@@ -48,9 +48,9 @@ export const PURPOSES = {
     ask: { topic: "focus", text: "How they would solve a realistic problem from this job, from the need to a first working version" },
   },
   final: {
-    aim: "Judgement, ownership and working together, and whatever is still open.",
-    focus: "This is the final interview, with the hiring manager, who would work with this person every day. Cover judgement and ownership: setting priorities, deciding with incomplete information, disagreeing with others, learning from mistakes, and how they would start in this job. Settle what the earlier rounds left open. Do not test the same skills again.",
-    ask: { topic: "focus", text: "How they would approach their first months in this job, and what they would take ownership of" },
+    aim: "Engineering rigor: architecture, code quality, testing, failures and running systems in production.",
+    focus: "This is the last interview, and it is mostly technical. Judge engineering rigor: how they structure a system and why, how they write and review code, test it, handle errors and edge cases, protect data, find the cause of a failure, and run and monitor it in production. Go deeper than the earlier rounds into what they built themselves, down to concrete technical decisions and their limits. Most questions must be about engineering. Leave motivation and product scoping out, and settle an open point from an earlier round only if it matters for the decision.",
+    ask: { topic: "focus", text: "How they would engineer a realistic system from this job so that it stays correct and reliable in production" },
   },
 } satisfies Record<string, Purpose>;
 

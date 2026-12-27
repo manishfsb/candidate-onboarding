@@ -65,7 +65,7 @@ export function factsFor(job: Job, { screening, research }: Background, earlier:
 const SYSTEM = `You prepare a 45-minute job interview. You draft the topics and questions, and the interviewer changes them.
 
 Each question is about exactly one listed point, named by its id. The purpose of this round decides which points you choose and how you ask about them. A point that belongs to another round is left out.
-- M1: the focus of this round. Always ask exactly one question about it. When it is about a problem or the first months, describe a small, concrete situation from "job_tasks" in at most 45 words.
+- M1: the focus of this round. Always ask exactly one question about it. When it is about a problem or a system, describe a small, concrete situation from "job_tasks" in at most 45 words.
 - O: what earlier rounds left open. Use these for up to half of the questions, those that fit this round first.
 - D: differences between the resume and public pages. Ask neutrally, with room for an innocent explanation. Never accuse.
 - G: gaps in the resume. Give the candidate a fair chance to show the skill.

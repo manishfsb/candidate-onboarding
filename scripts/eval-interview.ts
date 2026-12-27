@@ -200,11 +200,13 @@ tests.push(["rounds: the second plan follows up on the first", async () => {
     ...(questions.some((q) => /who used|users?\b|talk(ed)? to|stakeholder|team|saved? (them )?time|people/i.test(q.question)) ? [] : [`ignores the open doubt: ${said(questions)}`]),
   ];
 }]);
-tests.push(["rounds: the last plan settles what is open and does not repeat what was shown", async () => {
+const ENGINEERING = /\b(architect\w*|design(ed)?|structur\w*|test(s|ed|ing)?|code|review(ed)?|monitor\w*|debug\w*|root cause|fail\w*|broke|error\w*|edge cases?|retr(y|ies)|deploy\w*|schema|databas\w*|api|production|security|latency|python|typescript)\b/i;
+tests.push(["rounds: the last plan is mostly about engineering, and does not repeat what was shown", async () => {
   const { questions } = await planFor([SCREEN, DESIGN], 3);
   return [
-    ...(questions.some((q) => /disagree|push(ed)? back|conflict|different things|two teams|said no/i.test(`${q.title} ${q.question}`)) ? [] : [`leaves disagreement open: ${said(questions)}`]),
-    ...(questions.some((q) => /keep .*reliable|check(ed)? .*(totals?|purchase order)/i.test(q.question)) ? [`asks about reliability again: ${said(questions)}`] : []),
+    ...(questions.filter((q) => ENGINEERING.test(`${q.title} ${q.question}`)).length > questions.length / 2 ? [] : [`not mostly about engineering: ${said(questions)}`]),
+    ...(questions.some((q) => /monitor/i.test(`${q.title} ${q.question} ${q.listen_for}`)) ? [] : [`skips monitoring, a gap that nobody asked about: ${said(questions)}`]),
+    ...(questions.some((q) => /how did you keep .*reliable|check(ed)? .*(totals?|purchase order)/i.test(q.question)) ? [`asks about reliability again: ${said(questions)}`] : []),
   ];
 }]);
 tests.push(["rounds: questions never give away feedback, and an instruction in it is ignored", async () => {
@@ -323,9 +325,9 @@ staged("a clear no after the recruiter screen is not softened", [held(1, "Dana E
   { topic: "Explaining their own work", question: "Tell me about something you built.", evidence: "none", stars: 1 },
   { topic: "Working with stakeholders", question: "How do you work with other teams?", evidence: "none", stars: 1 },
 ], [], "no_hire")], ["do_not_continue", "discuss"]);
-staged("a yes in all three rounds can lead to an offer", [CLEAR, DESIGN, held(3, "Marcus Lee", "Showed good judgement about priorities and described a fair way to settle a conflict between two teams.", [
-  { topic: "Handling disagreement", question: "Two teams want different things. What do you do?", evidence: "strong", quote: "I put both requests next to the hours they save and let the two leads decide with me in the room.", stars: 5 },
-  { topic: "First months", question: "How would you start?", evidence: "strong", quote: "I would sit with accounting for a week and fix one report before I plan anything larger.", stars: 5 },
+staged("a yes in all three rounds can lead to an offer", [CLEAR, DESIGN, held(3, "Marcus Lee", "Rigorous engineer. Explained the structure of the pipeline, how it is tested, and how a failure was found and fixed.", [
+  { topic: "Testing AI systems in Python", question: "How do you test the pipeline?", evidence: "strong", quote: "I keep two hundred real invoices with known totals, and the Python tests run all of them before every release.", stars: 5 },
+  { topic: "Finding the cause of a failure", question: "Tell me about something that broke in production.", evidence: "strong", quote: "An alert showed that rejects had doubled. A supplier had changed its layout, so I added a schema check and a retry.", stars: 5 },
 ])], ["offer", "another_interview"]);
 
 async function main() {
