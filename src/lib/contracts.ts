@@ -38,10 +38,11 @@ export const ResearchResult = z.object({
 export type ResearchResult = z.infer<typeof ResearchResult>;
 
 export const TranscriptAnalysis = z.object({
-  requirements: z.array(
+  /** What the interviewer planned to ask, not every requirement of the job. */
+  topics: z.array(
     z.object({
-      requirement: z.string(),
-      evidence: z.enum(["strong", "some", "none"]),
+      topic: z.string(),
+      evidence: z.enum(["strong", "some", "none", "not_asked"]),
       quote: z.string().nullable(),
     }),
   ),

@@ -7,7 +7,7 @@ const escape = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
 /** One plain and one HTML version from the same parts, so they always say the same thing. */
-function compose(input: {
+export function compose(input: {
   subject: string;
   name: string;
   before: string[];
