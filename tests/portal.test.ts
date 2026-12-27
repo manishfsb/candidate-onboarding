@@ -17,6 +17,7 @@ import { migrate, openLocal, type Db } from "@/lib/db";
 import { OPTIONAL_PREFIX, seed } from "@/lib/db/seed";
 import { simplePdf } from "@/lib/db/simple-pdf";
 import { buildEmail } from "@/lib/adapters/messages";
+import { letterheadPngs, withLetterhead } from "@/lib/letterhead";
 import { saveFile } from "@/lib/adapters/storage";
 import { startScreening } from "@/lib/start-screening";
 import { seedDemo } from "./helpers/demo";
@@ -385,14 +386,15 @@ describe("application submission", () => {
     expect(await response.json()).toEqual({ title: "AI Product Operator" });
     expect(sent).toHaveLength(0);
     await after.mock.calls[0][0]();
-    const { subject, text, html, inlinePngs } = confirmationEmail(fullName, "AI Product Operator");
+    const { subject, text, html: body } = confirmationEmail(fullName, "AI Product Operator");
+    const html = withLetterhead(text, body);
     expect(subject).toContain("received your application");
     expect(html).toContain("Hi Ana-María,");
     expect(html).toContain("<strong>AI Product Operator</strong>");
     expect(html).toContain(">Niural</span>");
     expect(html).not.toContain('src="https:');
     expect(html + text).not.toMatch(/Niural Careers|Demo notice|simulation/);
-    expect(sent).toEqual([buildEmail(email, subject, text, html, inlinePngs)]);
+    expect(sent).toEqual([buildEmail(email, subject, text, html, letterheadPngs)]);
     expect(sent[0]).toContain("Content-Type: multipart/related");
     for (const id of ["wave-left", "logomark", "wave-right"]) {
       expect(html).toContain(`src="cid:${id}@portal.local"`);
