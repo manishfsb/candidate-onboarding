@@ -358,7 +358,7 @@ test("an interrupted email is sent again only after a person checked", async () 
 test("a draft saved before flags had a field name still opens", () => {
   const review = { candidate: alex.full_name, recipient: alex.email, check: { model: "Claude", confidence: "high", flags: [{ quote: "400 shares", concern: "How many?" }] } };
   const offer = { letter_text: template(alex, terms), terms: { ...terms, review } } as unknown as Parameters<typeof DraftReview>[0]["offer"];
-  const html = renderToStaticMarkup(createElement(DraftReview, { offer, action: async () => "", post: readPost({ id: "", location: "New York", summary: "", responsibilities: [], requirements: [] }) }));
+  const html = renderToStaticMarkup(createElement(DraftReview, { offer, pdf: "/letter.pdf", action: async () => "", post: readPost({ id: "", location: "New York", summary: "", responsibilities: [], requirements: [] }) }));
   expect(html).toContain("Typed terms</strong>");
   expect(html).toContain("400 shares");
 });

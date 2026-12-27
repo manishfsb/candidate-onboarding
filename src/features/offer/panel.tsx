@@ -8,7 +8,7 @@ import { DraftReview } from "./draft-review";
 import { OfferForm } from "./form";
 import { loadJobPost } from "./job-post";
 import { LetterView } from "./letter-view";
-import { eligible, lookup, messageStatus, requestUntil, type TermsRequest } from "./service";
+import { eligible, lookup, messageStatus, pdfVersion, requestUntil, type TermsRequest } from "./service";
 import { TermsForm } from "./terms-form";
 import s from "./offer.module.css";
 
@@ -60,6 +60,7 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
   const signBy = offer?.sent_at && deadlines(offer.sent_at, offer.terms.start_date).signBy;
   const expired = !signed && signBy && new Date().getTime() >= signBy;
   const status = signed ? "Signed" : expired ? "Expired" : waiting ? "Waiting for the hiring manager" : draft ? "Draft" : offer ? "Awaiting signature" : "Ready to draft";
+  const pdf = offer ? `/api/admin/offers/${applicationId}/letter${pdfVersion(offer)}` : "";
   const candidateEmail = review?.recipient ?? person.email;
   const emails = !offer || draft ? [] : signed ? [
     { key: "signed", name: "The manager alert", to: offer.terms.manager_email, state: offer.delivery },
@@ -80,7 +81,7 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
         </>
         : draft ? <>
           {request && <AskManager request={request} delivery={asked} action={action}/>}
-          <DraftReview offer={offer} post={post} action={action}><Reviewer/></DraftReview>
+          <DraftReview offer={offer} post={post} pdf={pdf} action={action}><Reviewer/></DraftReview>
           <details className={`${s.details} ${s.edit}`}><summary>Edit terms and replace draft</summary>
             <p className={s.muted}>Replace the draft to apply changes, or close this section to review the saved letter.</p>
             <TermsForm terms={offer.terms} title={person.title} post={post} action={action} label="Replace draft"/>
@@ -105,7 +106,7 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
               <label className={s.consent}><input type="checkbox" name="checked" required/>I checked, and it did not arrive.</label>
             </OfferForm>)}
           <details className={s.details}><summary>View {signed ? "signed" : "sent"} letter</summary>
-            <LetterView text={offer.letter_text ?? ""} signature={signed ? { name: offer.signature_name, at: offer.signed_at } : undefined}/>
+            <LetterView text={offer.letter_text ?? ""} pdf={pdf} signature={signed ? { name: offer.signature_name, at: offer.signed_at } : undefined}/>
             <p className={s.muted}>SHA-256 · {offer.letter_hash}</p>
           </details>
           {!signed && <details className={s.details}><summary>Withdraw offer</summary>

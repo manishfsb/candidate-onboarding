@@ -10,15 +10,15 @@ import { needsReason } from "./service";
 import s from "./offer.module.css";
 
 /** The finished letter with its checks, and the button that sends it. */
-export function DraftReview({ offer, post, action, children }: {
-  offer: { letter_text: string | null; terms: LetterTerms & { review?: Review } }; post: JobPost;
+export function DraftReview({ offer, post, pdf, action, children }: {
+  offer: { letter_text: string | null; terms: LetterTerms & { review?: Review } }; post: JobPost; pdf: string;
   action: (form: FormData) => Promise<string>; children?: ReactNode;
 }) {
   const { review } = offer.terms;
   if (!offer.letter_text || !review) return null;
   const warning = payWarning(post, offer.terms);
   return <div className={s.review}>
-    <LetterView text={offer.letter_text}/>
+    <LetterView text={offer.letter_text} pdf={pdf}/>
     <div className={s.stack}>
       <h3>Review before sending</h3>
       <p>To {review.candidate} · {review.recipient}</p>
