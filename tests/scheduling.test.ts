@@ -101,7 +101,7 @@ vi.mock("@/lib/adapters/calendar", async () => {
       step("rsvp");
       const event = google.events.get(eventId);
       if (!event || event.calendarId !== calendarId || !event.attendees.includes(email)) throw new Error("Asked about the wrong event or guest");
-      return (/^(rachel|marcus)/.test(email) ? google.interviewer : google.answer) as Rsvp;
+      return (/^(rachel|marcus|dana)/.test(email) ? google.interviewer : google.answer) as Rsvp;
     },
   };
   return { calendar: () => fake };
@@ -306,6 +306,42 @@ describe("offering times", () => {
     expect(i).toMatchObject({ round: 2, status: "awaiting_candidate" });
     await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
     expect(await statusOf(6)).toBe("in_interview");
+  });
+
+  it("takes someone through three rounds, each with its own interviewer and calendar, before an offer", async () => {
+    await db.query("update applications set job_id = (select id from jobs where slug = 'ai-product-operator-new-york-city') where id = $1", [app(3)]);
+    await db.query("update interviewers set calendar_id = split_part(email, '@', 1)");
+    const names = [["Dana Ellis", "dana.ellis", "Recruiter Screen"], ["Rachel Stone", "rachel.stone", "Technical Interview"], ["Marcus Lee", "marcus.lee", "Final Interview"]];
+    for (const [n, [name, calendarId, type]] of names.entries()) {
+      const i = await offered();
+      expect(i).toMatchObject({ round: n + 1, interviewer_name: name, calendar_id: calendarId, status: "awaiting_candidate" });
+      expect((await mails("offer:%")).at(-1)!.body).toContain(`video ${type.toLowerCase()} with ${name}`);
+      // Starting again never opens another interview for the same round.
+      await beginScheduling(app(3));
+      expect(await interviewsOf(db, app(3))).toHaveLength(n + 1);
+      await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+      await settle(i.id);
+      const [event] = [...google.events.values()].filter((e) => e.attendees.length);
+      expect(event).toMatchObject({ calendarId, attendees: ["priya.nair@example.com", `${calendarId}@example.com`] });
+      await expect(transition(db, { applicationId: app(3), to: "offer", actor: human, reason: "Hire" })).rejects.toThrow(`${n} of 3`);
+      await db.query("update interviews set status = 'completed' where id = $1", [i.id]);
+      google.events.clear();
+    }
+    await beginScheduling(app(3));
+    expect(await interviewsOf(db, app(3))).toHaveLength(3);
+    await transition(db, { applicationId: app(3), to: "offer", actor: human, reason: "Hire" });
+    expect(await statusOf(3)).toBe("offer");
+  });
+
+  it("gives a cancelled round to the same interviewer again", async () => {
+    await db.query("update applications set job_id = (select id from jobs where slug = 'ai-product-operator-new-york-city') where id = $1", [app(3)]);
+    await db.query("update interviews set status = 'completed' where id = $1", [(await offered()).id]);
+    const second = await offered();
+    await db.query("update interviews set status = 'cancelled' where id = $1", [second.id]);
+    await db.query("update interview_slots set status = 'released' where interview_id = $1", [second.id]);
+    const again = await offered();
+    expect(again.id).not.toBe(second.id);
+    expect(again).toMatchObject({ round: 2, interviewer_name: "Rachel Stone" });
   });
 
   it("never holds one time for two candidates, even when they start together", async () => {

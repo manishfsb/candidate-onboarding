@@ -130,6 +130,17 @@ describe("after an interview", () => {
   });
 });
 
+it("shows three rounds, newest first, in the third stage", async () => {
+  await feedback(await interview({ status: "completed", hours: -300 }), "hire");
+  await feedback(await interview({ round: 2, status: "completed", hours: -150 }), "unsure");
+  await interview({ round: 3, hours: 48 });
+  const { stage, interviews } = await row();
+  expect(stage).toBe("third");
+  expect(interviews.map((i) => [i.round, i.vote])).toEqual([[3, null], [2, "unsure"], [1, "yes"]]);
+  const card = await html();
+  expect(card.indexOf("Not sure</span>")).toBeLessThan(card.indexOf("Yes</span>"));
+});
+
 it("leaves out cancelled interviews and candidates outside the interview stages", async () => {
   await interview({ status: "cancelled" });
   expect((await row()).interviews).toEqual([]);
