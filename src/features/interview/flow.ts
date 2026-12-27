@@ -9,6 +9,7 @@ import { checkFeedback, withComparison } from "./check";
 import { limits } from "./config";
 import { askEmail, guideEmail, remindEmail } from "./emails";
 import { continueAfter } from "./feedback";
+import { earlierThan } from "./earlier";
 import { factsFor, templateFor, writeGuide } from "./guide";
 import { canRecord, collectNotes, loadSample, sendNotetaker } from "./notes";
 import { dropSummary, givenUp, runStep, type Save } from "./steps";
@@ -60,7 +61,8 @@ async function before(db: Db, round: Round) {
   await runStep(db, i.id, "guide", () => claude(async () => {
     const [job, background, rounds, template] = await Promise.all([
       jobOf(db, i.application_id), backgroundOf(db, i.application_id), roundsOf(db, i.application_id), templateFor(db, i.application_id, i.round)]);
-    const guide = await writeGuide(job, factsFor(job, background, rounds.filter((r) => r.i.round < i.round)), { round: i.round, rounds: job.rounds, template });
+    const earlier = earlierThan(rounds, i.round);
+    const guide = await writeGuide(job, factsFor(job, background, earlier, i.round), { round: i.round, template, earlier });
     // The interviewer may have written their own plan in the meantime.
     return async (t) => void (await t.query("update interviews set guide = $2 where id = $1 and guide->>'edited_at' is null", [i.id, dbJson(guide)]));
   }));
@@ -185,7 +187,7 @@ async function summarise(db: Db, round: Round) {
     const [job, background, past] = await Promise.all([jobOf(db, i.application_id), backgroundOf(db, i.application_id), pastRounds()]);
     const plain = plainDisagreements(past, background);
     const opinions = feedback ? past.flatMap((r) => r.feedback?.recommendation ?? []) : [];
-    const summary = await writeSummary(job, sourcesFor(past, background), plain.map((d) => d.text), opinions);
+    const summary = await writeSummary(job, sourcesFor(past, background), plain.map((d) => d.text), opinions, i.round);
     paused = whyPaused(past, plain, summary);
     return async (t) => void (await t.query("update interviews set decision_summary = $2 where id = $1", [i.id, dbJson(summary)]));
   }));

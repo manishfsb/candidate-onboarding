@@ -90,7 +90,7 @@ export async function savePlan(db: Db, token: string, input: { plan: string; for
     await t.query("update interviews set guide = $2 where id = $1", [i.id, dbJson(guide)]);
     if (input.forEveryone) {
       // Gaps and differences belong to this candidate. They must never reach the plan for someone else.
-      const shared = questions.filter((q) => ["requirement", "role", "own"].includes(q.topic));
+      const shared = questions.filter((q) => ["requirement", "role", "focus", "own"].includes(q.topic));
       if (!shared.length) throw new FeedbackError("These topics are only about this candidate. Add a general one before using them for everyone.");
       await t.query(
         `insert into interview_templates (job_id, round, questions, updated_by)

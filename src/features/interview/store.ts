@@ -77,6 +77,7 @@ export interface Round {
 export interface Job {
   title: string;
   summary: string;
+  responsibilities: string[];
   requirements: string[];
   rounds: number;
 }
@@ -125,7 +126,7 @@ export async function roundsOf(db: Db, applicationId: string): Promise<Round[]> 
 
 export async function jobOf(db: Db, applicationId: string): Promise<Job> {
   const [job] = await db.query<Job>(
-    `select j.title, j.summary, j.requirements, j.interview_rounds as rounds
+    `select j.title, j.summary, j.responsibilities, j.requirements, j.interview_rounds as rounds
      from jobs j join applications a on a.job_id = j.id where a.id = $1`, [applicationId]);
   // A job post can hold headings such as "Hands-on experience with:". They are not something to ask about.
   return job && { ...job, requirements: job.requirements.filter((text) => !/:\s*$/.test(text)) };

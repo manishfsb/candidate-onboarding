@@ -91,14 +91,14 @@ export function checkAnalysis(data: z.infer<typeof Answer>, topics: string[], tr
       if (!found) return { topic, evidence: "none" as const, quote: null, note: "Claude did not assess this. Read the transcript.", unproven: true };
       const { evidence, quote, note } = found;
       if (evidence === "not_asked") return { topic, evidence, quote: null, note };
+      const asked = found.asked && turns.some((turn) => contains(turn.text, found.asked!)) ? found.asked : null;
       if (evidence === "none") {
         // "Asked, but not shown" counts against someone, so the question itself has to be in the transcript.
-        const asked = found.asked && turns.some((turn) => contains(turn.text, found.asked!)) ? found.asked : null;
         return asked ? { topic, evidence, asked, quote: null, note }
           : { topic, evidence: "not_asked" as const, quote: null, note: "Claude found no question about this in the transcript." };
       }
       const speaker = quote ? whoSaid(turns, quote, people) : "nobody";
-      if (speaker === "candidate") return { topic, evidence, quote, note };
+      if (speaker === "candidate") return { topic, evidence, quote, note, asked };
       const unclear = speaker === "unclear";
       return {
         topic, evidence: "none" as const, quote: unclear ? quote : null, unproven: true,

@@ -85,7 +85,7 @@ export function PlanForm({ action, questions, suggestions, max, source, children
       <aside className={s.side}>
         {open.length > 0 && (
           <section className={s.card}>
-            <header className={s.sideHead}><i><Icon name="spark" size={17} /></i><div><h2>Also worth asking</h2><p>From the job and resume, not in your plan yet</p></div></header>
+            <header className={s.sideHead}><i><Icon name="spark" size={17} /></i><div><h2>Also worth asking</h2><p>Not in your plan yet</p></div></header>
             <ul className={s.suggestions}>
               {open.slice(0, all ? undefined : 5).map((fact) => (
                 <li key={fact.id}>
