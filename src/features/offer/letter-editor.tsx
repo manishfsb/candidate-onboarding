@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useContext, useState, type ReactNode } from "react";
 import logomark from "@/features/portal/email-assets/logomark.png";
+import { longDate } from "./config";
 import { OfferForm } from "./form";
 import { ShowSaved } from "./letter-steps";
 import s from "./offer.module.css";
@@ -24,7 +25,6 @@ const AREAS: Partial<Record<Field, { label: string; empty: string; required?: bo
   custom_terms: { label: "Additional terms (optional)", empty: "Add other terms. If this stays empty, the letter leaves this section out." },
 };
 
-const longDate = (date: string) => date && new Date(date).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
 const AMOUNT = "\\d+(\\.\\d{1,2})?|\\d{1,3}(,\\d{3})+(\\.\\d{1,2})?";
 /** "120000.5" becomes "120,000.50". A mistyped amount such as "12,00" stays as it is, so the form can refuse it. */
 const withCommas = (amount: string) => {

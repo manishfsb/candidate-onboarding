@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { generateObject } from "@/lib/adapters/ai";
 import { OfferTerms } from "@/lib/contracts";
-import { offerConfig, today } from "./config";
+import { longDate, offerConfig, today } from "./config";
 
 const name = z.string().trim().min(1).max(offerConfig.maxNameLength).regex(/^[^\r\n]+$/);
 // Browsers send line breaks in a text box as \r\n.
@@ -111,7 +111,7 @@ export function template(person: Profile, t: LetterTerms) {
   return wording({
     ...t, full_name: person.full_name,
     base_salary: t.base_salary.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(t.base_salary) ? 0 : 2, maximumFractionDigits: 2 }),
-    start_date: new Date(t.start_date).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" }),
+    start_date: longDate(t.start_date),
     bonus: t.bonus ?? "", equity: t.equity ?? "", custom_terms: t.custom_terms ?? "",
   }, t.region).join("\n\n");
 }

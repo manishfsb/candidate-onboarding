@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { ReactNode } from "react";
-import { Document, Font, Image, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
-import { utc } from "./config";
+import { Document, Font, Image, Page, Path, StyleSheet, Svg, Text, View, renderToBuffer } from "@react-pdf/renderer";
+import { ACCEPTANCE, signedOn } from "./config";
 import { HEADINGS, splitLead, type Region } from "./letter";
 
 const logo = readFileSync(path.join(process.cwd(), "src/features/portal/email-assets/logomark.png"));
@@ -20,7 +20,12 @@ const s = StyleSheet.create({
   block: { marginBottom: 10 },
   heading: { fontFamily: "Times-Bold", fontSize: 12.5, marginTop: 6, marginBottom: 6 },
   lead: { textDecoration: "underline" },
-  signature: { marginTop: 24, width: 280 },
+  signature: { marginTop: 24, flexDirection: "row", justifyContent: "space-between" },
+  signer: { width: 260 },
+  date: { width: 180 },
+  dated: { fontSize: 11, height: 32, paddingTop: 12, paddingHorizontal: 4 },
+  accepted: { marginTop: 14, flexDirection: "row", fontSize: 9.5 },
+  box: { width: 11, height: 11, marginTop: 1, marginRight: 7 },
   name: { fontFamily: "Times-Italic", fontSize: 22, lineHeight: 1.2, height: 32, paddingHorizontal: 4 },
   line: { borderTopWidth: 0.75, borderTopColor: "#6b7689", paddingTop: 5, fontSize: 9.5 },
   hash: { marginTop: 14, fontFamily: "Courier", fontSize: 7.5, color: "#53627b" },
@@ -63,9 +68,16 @@ export function letterPdf({ text, candidate, region, hash, signature }: Letter):
         {sections(blocks.slice(0, -1))}
         <View wrap={false}>
           <Block text={blocks[blocks.length - 1]}/>
-          <View style={s.signature}>
-            <Text style={s.name}>{signature?.name ?? " "}</Text>
-            <Text style={s.line}>{signature ? `${signature.name} · Signed electronically ${utc(signature.at)}` : "Candidate signature"}</Text>
+          <View style={s.signature} id="signature">
+            <View style={s.signer}><Text style={s.name}>{signature?.name ?? " "}</Text><Text style={s.line}>Candidate signature</Text></View>
+            <View style={s.date}><Text style={s.dated}>{signature ? signedOn(signature.at) : " "}</Text><Text style={s.line}>Date signed</Text></View>
+          </View>
+          <View style={s.accepted}>
+            <Svg style={s.box} viewBox="0 0 11 11">
+              <Path d="M0.5 0.5h10v10h-10z" stroke="#53627b" strokeWidth={0.8} fill="none"/>
+              {signature && <Path d="M2.5 5.6l2.2 2.4 3.9-5" stroke="#2d51c8" strokeWidth={1.5} fill="none"/>}
+            </Svg>
+            <Text style={{ flex: 1 }}>{ACCEPTANCE}</Text>
           </View>
           {signature && hash && <Text style={s.hash}>Letter fingerprint (SHA-256): {hash}</Text>}
         </View>

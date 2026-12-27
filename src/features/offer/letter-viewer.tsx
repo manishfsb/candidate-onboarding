@@ -12,15 +12,15 @@ const watch = (changed: () => void) => {
   return () => query.removeEventListener("change", changed);
 };
 
-/** The letter as PDF pages. The text is used on phones, for printing and when the PDF cannot be created. */
-export function LetterViewer({ src, children }: { src: string; children: ReactNode }) {
+/** The letter as PDF pages. A signed one opens at the signature. The text is used on phones, for printing and when the PDF cannot be created. */
+export function LetterViewer({ src, signed, children }: { src: string; signed?: boolean; children: ReactNode }) {
   const supported = useSyncExternalStore(watch, canShow, () => false);
   const [failed, setFailed] = useState(false);
   const pdf = supported && !failed;
   return <div className={s.viewer}>
     {!supported && <p className={s.tools}><a href={src} target="_blank" rel="noreferrer">Open PDF ↗</a></p>}
     {/* An error arrives as plain text. A PDF viewer does not expose its document. */}
-    {pdf && <iframe className={s.pages} src={src + "#navpanes=0&view=FitH"} title="Offer letter PDF"
+    {pdf && <iframe className={s.pages} src={src + (signed ? "#nameddest=signature&navpanes=0" : "#navpanes=0&view=FitH")} title="Offer letter PDF"
       onLoad={e => { if (e.currentTarget.contentDocument?.contentType === "text/plain") setFailed(true); }}/>}
     <div className={pdf ? s.printOnly : undefined}>{children}</div>
   </div>;

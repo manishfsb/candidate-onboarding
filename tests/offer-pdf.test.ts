@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { GET as adminLetter } from "@/app/api/admin/offers/[id]/letter/route";
 import { GET as candidateLetter } from "@/app/offer/[token]/letter.pdf/route";
 import { GET as managerLetter } from "@/app/offer/terms/[token]/letter.pdf/route";
+import { ACCEPTANCE } from "@/features/offer/config";
 import { fitsPdf, template, type LetterTerms } from "@/features/offer/letter";
 import { letterPdf } from "@/features/offer/letter-pdf";
 import { approve, lookup, requestTerms, revokeRequest, saveDraft, sign, withdraw } from "@/features/offer/service";
@@ -72,7 +73,7 @@ test.each([
     expect(page.startsWith(footer)).toBe(true);
     return page.slice(footer.length);
   }).join("");
-  expect(body).toBe("Niural" + squash(text) + "Candidatesignature");
+  expect(body).toBe("Niural" + squash(text) + squash("Candidate signature Date signed" + ACCEPTANCE));
 });
 
 test("letters the PDF fonts cannot draw are shown as text only", () => {
@@ -124,7 +125,7 @@ test("each link opens only its own letter, and only while it works", async () =>
   const { offer, person } = await lookup(db, id);
   await sign(db, sign_token, offer.letter_hash, form({ signature: person.full_name, consent: "on" }), "203.0.113.9", "Mock browser");
   const signed = await read(await candidate(sign_token));
-  expect(signed).toContain(squash(person.full_name) + "·Signedelectronically");
+  expect(signed).toMatch(new RegExp(squash(person.full_name) + "Candidatesignature[A-Z][a-z]+\\d{1,2},20\\d\\dat\\d{1,2}:\\d\\d[AP]MUTCDatesigned"));
   expect(signed).toContain(offer.letter_hash);
   expect(signed).not.toContain("203.0.113.9");
 });
