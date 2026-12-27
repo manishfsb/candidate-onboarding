@@ -48,3 +48,38 @@ Open the mock signing link on the profile. With Google credentials enabled the s
 
 - Run `npm test -- tests/offer.test.ts` for isolated database tests.
 - Run `node --import tsx --env-file-if-exists=.env.local src/features/offer/eval.ts` for six rule checks and, with a key, eleven checks of typed terms on made-up data, including hostile text.
+
+## Onboarding on Slack
+
+Signing the offer emails the new hire a link to join Slack. When they join, a bot sends them a welcome message with a link to a private onboarding page, and HR is told in a private channel. Joining does not make someone onboarded: a signed hire can still fail a check.
+
+| Step | Done by | Person decides |
+|---|---|---|
+| Send the Slack invite after signing | Rule | - |
+| Recognize the hire when they join | Rule: the email address must match | HR links an account with a different address |
+| Write the welcome message | Claude writes, code checks | The manager can add their own greeting |
+| Record the four checks in the offer letter: agreement, background, references, right to work | - | HR |
+| Withdraw after signing | - | HR, with a reason |
+| Mark as onboarded, open the team channel, tell the hire and HR | Rule: joined, and every check cleared | - |
+| Suggest first-week tasks from the job post | Claude writes, code checks | The manager can change them |
+
+Claude gets the name, role, team, start date, manager and job responsibilities. It never gets scores, feedback, research or pay. Code refuses a message with a wrong fact, a link, a number, a quote or a promise, and Claude gets one more try. After that a standard text is sent, and the profile says so. The benefits on the onboarding page are copied from the signed letter. The policies, paperwork and team details are samples. They differ by country, team and type of job, and HR has to confirm them before real use.
+
+**Limits**
+
+- Slack's API can invite people to a workspace only on an Enterprise plan. This app emails the workspace's join link instead.
+- New hires join as regular members. Internal channels are private, so they see only the welcome channel, but they can also see the member list and message people. A real company would use guest accounts.
+- When an offer is withdrawn, an admin has to remove the person in Slack. HR is reminded.
+- The checks are recorded by hand. A real setup would connect a background check provider.
+
+### Set up Slack
+
+1. Create a Slack app with the bot permissions listed in `.env.example`, install it, and fill in the four `SLACK_` values.
+2. Make the HR channel and every internal channel private, and add the app to the HR channel.
+3. Under Event Subscriptions, enter `<APP_URL>/api/webhooks/slack` and add the bot event `team_join`.
+4. Call `POST /api/cron/onboarding` every minute with `CRON_SECRET`. It retries failed steps, and finds people whose join event was missed.
+
+Without a Slack token, messages stay in the outbox and the profile has a button that simulates the join.
+
+- Run `npm test -- tests/onboarding.test.ts tests/onboarding-content.test.ts tests/slack.test.ts` for the rules, the join event and repeated or failed steps.
+- Run `node --import tsx --env-file-if-exists=.env.local src/features/onboarding/eval.ts` for eleven checks of Claude's messages and tasks, including hostile job text.
