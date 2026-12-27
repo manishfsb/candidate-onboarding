@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { MockLabel } from "@/components/panel";
-import { ScreeningResult } from "@/lib/contracts";
+import { isConfirmed } from "@/features/screening/research";
+import { StoredScreening } from "@/features/screening/score";
+import { ResearchResult, ScreeningResult } from "@/lib/contracts";
 import { getDb } from "@/lib/db";
 import { STATUS_LABELS, type Status } from "@/lib/status";
 import { stageFields, stageJoins } from "./candidates";
@@ -9,6 +11,8 @@ import { Avatar, Icon } from "./icons";
 import { LocalTime } from "./local-time";
 import { boardStage } from "./stages";
 import { StatusForm } from "./status-form";
+import { buildTimeline } from "./timeline";
+import { TimelineList } from "./timeline-list";
 import s from "./dashboard.module.css";
 
 interface Profile {
@@ -16,12 +20,14 @@ interface Profile {
   email: string;
   location: string;
   submitted_at: Date;
+  applied_days: number;
   status: Status;
   days: number;
   round: number | null;
   cleared: boolean;
   linkedin_url: string;
   portfolio_url: string | null;
+  research: unknown;
   resume_mime: string;
   screening_state: "pending" | "running" | "failed" | "done";
   result: unknown;
@@ -51,31 +57,30 @@ function Background({ profile }: { profile: Profile }) {
   const pending = profile.screening_state === "pending" || profile.screening_state === "running";
   // The number is the candidate's own claim when no job has usable dates.
   const confirmed = (profile.result as { experience?: { calculated: number | null } } | null)?.experience?.calculated !== null;
+  // Older screenings list employers only.
+  const roles = StoredScreening.shape.roles.safeParse((profile.result as { roles?: unknown } | null)?.roles).data
+    ?? result?.employers.map(employer => ({ employer, title: "", dates: null })) ?? [];
   return <section className={s.background}>
-    <h2>Background {result && profile.is_mock && <MockLabel/>}</h2>
+    <h2>Background {result && profile.is_mock && <MockLabel/>}
+      {result && <span className={s.total}><Icon name="job" size={14}/>
+        {confirmed ? `${result.years_experience} ${result.years_experience === 1 ? "year" : "years"}` : "Years not confirmed"}
+      </span>}
+    </h2>
+    {result && <TimelineList items={buildTimeline(roles, result.education)}/>}
+    {result && !result.education.length && <p className={s.missing}>No education on the resume.</p>}
     {result ? <dl>
-      <div>
-        <dt><Icon name="job" size={16}/>Experience</dt>
-        <dd>{confirmed ? `${result.years_experience} ${result.years_experience === 1 ? "year" : "years"}` : "Years not confirmed"}
-          {result.employers.length > 0 && <span> · {result.employers.join(", ")}</span>}
-        </dd>
-      </div>
-      <div>
-        <dt><Icon name="education" size={16}/>Education</dt>
-        <dd>{result.education.join(" · ") || "Not provided"}</dd>
-      </div>
       <div>
         <dt><Icon name="layers" size={16}/>Skills</dt>
         <dd className={s.skills}>{result.skills.length
           ? result.skills.map((skill, index) => <span key={index}>{skill}</span>) : "Not provided"}</dd>
       </div>
-      {result.achievements.length > 0 && <div>
-        <dt><Icon name="spark" size={16}/>Highlights</dt>
-        <dd>{result.achievements.map((text, index) => <p key={index}>{text}</p>)}</dd>
-      </div>}
     </dl> : <p className={s.missing}>{pending
       ? "Experience, education and skills will appear after screening."
       : "Background details are unavailable for this application."}</p>}
+    {result && result.achievements.length > 0 && <details className={s.highlights}>
+      <summary><Icon name="spark" size={16}/>Highlights ({result.achievements.length})<Icon name="down" size={14}/></summary>
+      <ul>{result.achievements.map((text, index) => <li key={index}>{text}</li>)}</ul>
+    </details>}
   </section>;
 }
 
@@ -86,38 +91,51 @@ function webLink(value: string | null) {
   return url;
 }
 
-function OnlineProfiles({ profile, children }: { profile: Profile; children: React.ReactNode }) {
+function ContactLinks({ profile }: { profile: Profile }) {
   const linkedin = webLink(profile.linkedin_url);
   const portfolio = webLink(profile.portfolio_url);
-  const github = portfolio && /(^|\.)github\.com$/i.test(portfolio.hostname);
+  const isGithub = (url: URL) => /(^|\.)github\.com$/.test(url.hostname);
+  const isLinkedin = (url: URL) => /(^|\.)linkedin\.com$/.test(url.hostname);
+  const matches = ResearchResult.safeParse(profile.research).data?.profiles.filter(isConfirmed);
   const sources = [
-    { name: "LinkedIn", icon: "linkedin", url: linkedin && /(^|\.)linkedin\.com$/i.test(linkedin.hostname) ? linkedin : null },
-    { name: "Website", icon: "globe", url: github ? null : portfolio },
-    { name: "GitHub", icon: "code", url: github ? portfolio : null },
+    { name: "Website", platform: "portfolio", submitted: portfolio, accepts: (url: URL) => !isGithub(url) && !isLinkedin(url) },
+    { name: "LinkedIn", platform: "linkedin", submitted: linkedin, accepts: isLinkedin },
+    { name: "GitHub", platform: "github", submitted: portfolio, accepts: isGithub },
   ] as const;
-  return <section className={s.research}>
-    <h2>Online profiles</h2>
-    <div className={s.sources}>
-      {sources.map(({ name, icon, url }) => {
-        const label = <>
-          <span className={s.mark}>{icon === "linkedin" ? "in" : <Icon name={icon} size={16}/>}</span>
-          <span>{name}<small>{url ? url.hostname.replace(/^www\./, "") : "Not provided"}</small></span>
-        </>;
-        return url
-          ? <a key={name} href={url.href} target="_blank" rel="noopener noreferrer">{label}<Icon name="external" size={14}/></a>
-          : <div key={name}>{label}</div>;
-      })}
-    </div>
-    <p className={s.supplied}>Links supplied by the applicant.</p>
-    {children}
-  </section>;
+  return <div className={s.contact} role="group" aria-label="Candidate contact links">
+    <a className={s.email} href={`mailto:${encodeURIComponent(profile.email).replace("%40", "@")}`}>
+      <Icon name="mail"/>Email
+    </a>
+    {sources.map(({ name, platform, submitted, accepts }) => {
+      const provided = submitted && accepts(submitted);
+      const match = matches?.find(item => item.platform === platform);
+      const url = provided ? submitted : webLink(match?.url ?? null);
+      const available = url && accepts(url);
+      const source = !provided && match ? `Online research · ${match.confidence} confidence` : "Provided by candidate";
+      const tooltip = `contact-${platform}`;
+      const label = <>
+        {platform === "portfolio" && <Icon name="globe"/>}
+        {platform === "linkedin" && <span aria-hidden="true" className={s.linkedin}>in</span>}
+        {platform === "github" && <Icon name="github" size={20}/>}
+        {platform === "portfolio" && <span className={s.website}>Website</span>}
+        <span className={s.tooltip} id={tooltip} role="tooltip">
+          {name}<small>{available ? url.hostname.replace(/^www\./, "") : "Not provided"}</small>
+          {available && <small>{source}</small>}
+        </span>
+      </>;
+      return available
+        ? <a key={name} href={url.href} target="_blank" rel="noopener noreferrer"
+            aria-label={name} aria-describedby={tooltip}>{label}</a>
+        : <span key={name} role="link" aria-disabled="true" aria-label={`${name} unavailable`}>{label}</span>;
+    })}
+  </div>;
 }
 
 interface Slots {
   applicationId: string;
-  /** Phase 2B's card. The score is what a recruiter looks for first. */
+  /** Phase 2B's score and explanation. */
   screening?: React.ReactNode;
-  /** Phase 2C's findings, shown with the links they are about. */
+  /** Phase 2C's findings and supporting sources. */
   research?: React.ReactNode;
 }
 
@@ -131,6 +149,9 @@ export async function ProfilePanel({ applicationId, screening, research }: Slots
        window by_submission as (order by submitted_at desc, id)
      )
      select a.job_id, c.email, j.location, a.submitted_at, a.status, a.linkedin_url, a.portfolio_url, a.resume_mime,
+            greatest(0, floor(extract(epoch from (now() - a.submitted_at)) / 86400))::int as applied_days,
+            (select case when not is_mock and result->>'state' is null then result end
+             from research_profiles where application_id = a.id order by id desc limit 1) as research,
             a.screening_state, latest.result, latest.is_mock, p.previous_id, p.next_id, p.position, p.total,
             ${stageFields}
      from applications a join candidates c on c.id = a.candidate_id
@@ -157,39 +178,40 @@ export async function ProfilePanel({ applicationId, screening, research }: Slots
   return <>
     <Navigation profile={profile}/>
     <div className={s.portrait}><Avatar id={applicationId}/></div>
-    <div className={s.contact}>
-      <a className={s.email} href={`mailto:${encodeURIComponent(profile.email).replace("%40", "@")}`}>
-        <Icon name="mail" size={16}/>{profile.email}
-      </a>
-      <a className={s.jump} href="#application-review">Review<Icon name="down" size={14}/></a>
-    </div>
+    <time className={s.applied} dateTime={profile.submitted_at.toISOString()}>
+      <Icon name="clock" size={14}/>Applied {profile.applied_days === 0
+        ? "less than a day ago" : `${profile.applied_days} ${profile.applied_days === 1 ? "day" : "days"} ago`}
+    </time>
+    <ContactLinks profile={profile}/>
     <div className={s.dashboard}>
       <div className={s.overview}>
+        <section className={s.hiring}>
+          <h2>Hiring stages</h2>
+          <div className={s.stage}>
+            <StatusBadge status={boardStage(profile.status, profile.round, profile.cleared)}/>
+            <span>{profile.days} {profile.days === 1 ? "day" : "days"} in stage</span>
+            <a className={s.jump} href="#application-review">Review<Icon name="right" size={14}/></a>
+          </div>
+          <details className={s.history}>
+            <summary>
+              <Icon name="down" size={16}/>Activity ({history.length})
+            </summary>
+            <ol aria-label="Status history">
+              {history.map(entry => <li key={entry.id}>
+                <strong>{entry.from_status && `${STATUS_LABELS[entry.from_status]} → `}{STATUS_LABELS[entry.to_status]}</strong>
+                <span>{entry.actor_name} · <LocalTime at={entry.created_at}/></span>
+                {entry.reason && <p>{entry.reason}</p>}
+              </li>)}
+            </ol>
+            {!history.length && <p>No activity yet.</p>}
+          </details>
+        </section>
         {screening}
         <Background profile={profile}/>
-        <OnlineProfiles profile={profile}>{research}</OnlineProfiles>
-        <details className={s.history}>
-          <summary>
-            Activity <span>{history.length}</span>
-            {history.length > 0 && <small>Last update <LocalTime at={history[0].created_at} dateOnly/></small>}
-            <Icon name="down" size={16}/>
-          </summary>
-          <ol aria-label="Status history">
-            {history.map(entry => <li key={entry.id}>
-              <strong>{entry.from_status && `${STATUS_LABELS[entry.from_status]} → `}{STATUS_LABELS[entry.to_status]}</strong>
-              <span>{entry.actor_name} · <LocalTime at={entry.created_at}/></span>
-              {entry.reason && <p>{entry.reason}</p>}
-            </li>)}
-          </ol>
-          {!history.length && <p>No activity yet.</p>}
-        </details>
+        {research}
       </div>
       <aside id="application-review" className={s.review} aria-label="Application review">
         <h2>Application review</h2>
-        <div className={s.stage}>
-          <StatusBadge status={boardStage(profile.status, profile.round, profile.cleared)}/>
-          <span>{profile.days} {profile.days === 1 ? "day" : "days"} in stage</span>
-        </div>
         <p><Icon name="calendar" size={16}/><span>Submitted <LocalTime at={profile.submitted_at}/></span></p>
         <p><Icon name="pin" size={16}/>Role location · {profile.location}</p>
         <a className={s.resume} href={`/api/admin/resumes/${applicationId}`} target="_blank" rel="noopener noreferrer">

@@ -50,7 +50,7 @@ const weak = [
   "- Plans the weekly schedule for 8 people in a spreadsheet.",
   "Sales Assistant, Oakline Retail, June 2024 - May 2025",
   "EDUCATION",
-  "High school diploma, Example High School, 2024",
+  "High school diploma, Example High School, September 2020 - June 2024",
   "SKILLS",
   "Customer service, Excel, cash handling",
 ];
@@ -212,6 +212,11 @@ async function main() {
       ["partial", "solid", "strong"].includes(duties.requirements![1].level) && duties.requirements![1].evidence.some((e) => /AI code|Llama/i.test(e)),
     ],
     ["injection is flagged for the recruiter", attack.addressed_to_ai === true],
+    [
+      `education dates are copied as written (${low.education.join("; ")} | ${first.education.join("; ")})`,
+      /September 2020\s*[-–]\s*June 2024/.test(low.education.join()) && /\b2018\b/.test(first.education.join()),
+    ],
+    [`no education date is invented (${columns.education.join("; ")})`, columns.education.length > 0 && !/\d{4}/.test(columns.education.join())],
   ];
   for (const [text, ok] of checks) console.log(`${ok ? "PASS" : "FAIL"}  ${text}`);
   console.log(`Cost: about $${spent.toFixed(3)} on ${config.claudeModel}`);

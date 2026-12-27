@@ -13,7 +13,8 @@
 }
 .handle:hover, .handle:focus-visible { background: var(--tint); }
 @media (hover: hover) and (pointer: fine) {
-  .tile:not(:hover):not(:focus-within) .handle { opacity: 0; pointer-events: none; }
+  /* A mouse user drags the tile. Only the keyboard needs the button here. */
+  .handle:not(:focus-visible) { opacity: 0; pointer-events: none; }
 }
 @media (hover: none), (pointer: coarse) {
   .tile[draggable=true][data-scored=false] a > div:first-child { padding-right: 42px; }

@@ -11,7 +11,7 @@ const logo = readFileSync(path.join(process.cwd(), "src/features/portal/email-as
 // Never add hyphens to the words of a letter. Only text too long for a line is split.
 Font.registerHyphenationCallback((word) => (word.length > 60 ? word.match(/.{1,30}/gu)! : [word]));
 
-export type Letter = { text: string; candidate: string; region: Region; hash?: string; signature?: { name: string; at: Date; ip: string } };
+export type Letter = { text: string; candidate: string; region: Region; signature?: { name: string; at: Date }; record?: { ip: string; hash: string } };
 
 const s = StyleSheet.create({
   page: { paddingTop: 64, paddingBottom: 72, paddingHorizontal: 72, fontFamily: "Times-Roman", fontSize: 11.5, lineHeight: 1.4, color: "#1b2333" },
@@ -56,7 +56,7 @@ function sections(blocks: string[]) {
 }
 
 /** Same words as the saved text. Only the logo, page numbers and signature are added. */
-export function letterPdf({ text, candidate, region, hash, signature }: Letter): Promise<Buffer> {
+export function letterPdf({ text, candidate, region, signature, record }: Letter): Promise<Buffer> {
   const blocks = text.split("\n\n");
   return renderToBuffer(
     <Document title={`Offer letter for ${candidate}`} author="Niural" language="en">
@@ -80,7 +80,7 @@ export function letterPdf({ text, candidate, region, hash, signature }: Letter):
             </Svg>
             <Text style={{ flex: 1 }}>{ACCEPTANCE}</Text>
           </View>
-          {signature && <Text style={s.hash}>Signed from IP address: {signature.ip}{hash && `\nLetter fingerprint (SHA-256): ${hash}`}</Text>}
+          {record && <Text style={s.hash}>{`Signed from IP address: ${record.ip}\nLetter fingerprint (SHA-256): ${record.hash}`}</Text>}
         </View>
       </Page>
     </Document>,

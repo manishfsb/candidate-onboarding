@@ -1,5 +1,7 @@
 import { inflateSync } from "node:zlib";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
+import TermsPage from "@/app/offer/terms/[token]/page";
 import { GET as adminLetter } from "@/app/api/admin/offers/[id]/letter/route";
 import { GET as candidateLetter } from "@/app/offer/[token]/letter.pdf/route";
 import { GET as managerLetter } from "@/app/offer/terms/[token]/letter.pdf/route";
@@ -130,6 +132,8 @@ test("each link opens only its own letter, and only while it works", async () =>
   expect(signed).toMatch(new RegExp(squash(person.full_name) + "Candidatesignature[A-Z][a-z]+\\d{1,2},20\\d\\dat\\d{1,2}:\\d\\d[AP]MUTCDatesigned"));
   expect(signed).toContain(offer.letter_hash);
   expect(signed).toContain("SignedfromIPaddress:203.0.113.9");
+  const recruiters = await read(await admin("test-password"));
+  expect(recruiters).toContain("SignedfromIPaddress:203.0.113.9");
 
   // The page shows the PDF. The download button saves the same file.
   const open = await candidateLetter(new Request(url), { params: Promise.resolve({ token: sign_token }) });
@@ -182,4 +186,33 @@ test("a withdrawn offer has no PDF", async () => {
   const { sign_token } = (await lookup(db, id)).offer;
   await withdraw(db, id, draft, form({ reviewer: "A Reviewer", reason: "Changed" }));
   expect((await candidateLetter(new Request("http://localhost"), { params: Promise.resolve({ token: sign_token }) })).status).toBe(404);
+});
+
+test("the hiring manager's signed copy leaves out the IP address and fingerprint", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "");
+  vi.stubEnv("GOOGLE_CLIENT_ID", "");
+  const db = await openLocal();
+  vi.stubGlobal("__db", Promise.resolve(db));
+  await migrate(db);
+  await seedDemo(db);
+  await requestTerms(db, id, form({ manager_name: "Marcus Lee", manager_email: "marcus@example.com" }));
+  const waiting = (await lookup(db, id)).offer;
+  const draft = await saveDraft(db, id, waiting.id, terms, waiting.terms.request!.token);
+  await approve(db, id, draft, form({ reviewer: "Marcus Lee", confirmed: "on" }));
+  const { offer, person } = await lookup(db, id);
+  await sign(db, offer.sign_token, offer.letter_hash, form({ signature: person.full_name, consent: "on" }), "203.0.113.9", "Mock browser");
+  const token = offer.terms.request!.token;
+  for (const address of ["http://localhost/letter", "http://localhost/letter?v=1&download=1"]) {
+    const response = await managerLetter(new Request(address), { params: Promise.resolve({ token }) });
+    expect(response.status).toBe(200);
+    const text = pages(Buffer.from(await response.arrayBuffer())).join("");
+    expect(text).toContain(squash(person.full_name) + "Candidatesignature");
+    for (const part of ["203.0.113.9", offer.letter_hash, "IPaddress", "fingerprint"]) expect(text).not.toContain(part);
+  }
+  const page = renderToStaticMarkup(await TermsPage({ params: Promise.resolve({ token }) }));
+  expect(page).toContain("Offer signed");
+  for (const part of ["203.0.113.9", offer.letter_hash]) expect(page).not.toContain(part);
+  const send = vi.spyOn(messages, "sendEmail");
+  await deliver(db, id, draft);
+  for (const [mail] of send.mock.calls) for (const part of ["203.0.113.9", offer.letter_hash]) expect(mail.text).not.toContain(part);
 });

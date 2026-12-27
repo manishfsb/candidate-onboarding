@@ -10,5 +10,5 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) return letterResponse(request, null);
   const found = await lookup(await getDb(), id).catch(() => null);
-  return letterResponse(request, found && letterOf(found.offer, found.person));
+  return letterResponse(request, found && letterOf(found.offer, found.person, true));
 }
