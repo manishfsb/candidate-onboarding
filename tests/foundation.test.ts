@@ -6,7 +6,7 @@ import { isDuplicate, isOverlap, migrate, openLocal, splitSql, type Db } from "@
 import { seed } from "@/lib/db/seed";
 import { deliverTo, withoutTag } from "@/lib/demo-inbox";
 import { startScreening } from "@/lib/start-screening";
-import { STATUSES, transition, type Status } from "@/lib/status";
+import { ONBOARDING_CHECKS, STATUSES, transition, type Status } from "@/lib/status";
 import { sameMeeting } from "@/lib/adapters/notetaker";
 import { handleOnce, verifyFireflies, verifySlack } from "@/lib/webhooks";
 import { seedDemo } from "./helpers/demo";
@@ -161,10 +161,41 @@ describe("status changes", () => {
     ["AI making an offer", 6, "offer", ai, "good", /cannot be done by: ai/],
     ["a person overriding without a note", 2, "shortlisted", human, "  ", /note is required/],
     ["an offer before the interview happened", 5, "offer", human, "note", /0 of 1 interview rounds/],
-    ["rejecting after signing", 8, "rejected", human, "note", /Cannot move/],
+    ["withdrawing after signing without a note", 8, "rejected", human, "", /note is required/],
+    ["a failed check withdrawing someone by itself", 8, "rejected", system, "Check failed", /cannot be done by: system/],
+    ["AI withdrawing a signed hire", 8, "rejected", ai, "note", /cannot be done by: ai/],
+    ["a person skipping the onboarding checks", 8, "onboarded", human, "note", /cannot be done by: human/],
+    ["onboarding before the checks", 8, "onboarded", system, "", /0 of 4 onboarding checks/],
   ] as const)("refuses %s", async (_name, n, to, actor, reason, message) => {
     await expect(transition(db, { applicationId: app(n), to, actor, reason })).rejects.toThrow(message);
   });
+
+  it("lets a person withdraw a signed hire with a note", () =>
+    undone(async (t) => {
+      await transition(t, { applicationId: app(8), to: "rejected", actor: human, reason: "Could not confirm the right to work" });
+      expect(await statusOf(t, app(8))).toBe("rejected");
+    }));
+
+  it("onboards only someone who joined Slack and whose latest checks are all clear", () =>
+    undone(async (t) => {
+      const record = (check: string, result: string) =>
+        t.query("insert into onboarding_check_results (application_id, check_id, result, recorded_by) values ($1, $2, $3, 'Rachel Stone')", [app(8), check, result]);
+      const onboard = () => transition(t, { applicationId: app(8), to: "onboarded", actor: system });
+      await t.query("insert into onboarding (application_id, joined_at) values ($1, now())", [app(8)]);
+      await expect(onboard()).rejects.toThrow(/0 of 4/); // joining Slack is not enough
+      for (const check of ONBOARDING_CHECKS) await record(check, "cleared");
+      await record("lunch", "cleared"); // not a required check
+      await record("background", "failed"); // changed later
+      await expect(onboard()).rejects.toThrow(/3 of 4/);
+      await record("background", "open");
+      await expect(onboard()).rejects.toThrow(/3 of 4/);
+      await record("background", "cleared");
+      await t.query("update onboarding set joined_at = null where application_id = $1", [app(8)]);
+      await expect(onboard()).rejects.toThrow(/not joined Slack/);
+      expect(await statusOf(t, app(8))).toBe("offer_signed");
+      await t.query("update onboarding set joined_at = now() where application_id = $1", [app(8)]);
+      expect(await onboard()).toEqual({ changed: true, from: "offer_signed" });
+    }));
 
   it("allows an offer once all rounds are completed", () =>
     undone(async (t) => {
