@@ -1698,8 +1698,8 @@ describe("moving a booked interview", () => {
     await settle(i.id);
   };
   /** A free start that does not touch the booked time. */
-  const elsewhere = async (i: Interview, from: TimeRange, part: "soon" | "later" = "soon") =>
-    (await blocks(i))[part].flatMap((b) => startsIn(b, 45)).find((s) => !overlaps({ start: s, end: new Date(s.getTime() + 45 * 60_000) }, from))!;
+  const elsewhere = async (i: Interview, from: TimeRange, part: "soon" | "later" = "soon", hoursAway = 0) =>
+    (await blocks(i))[part].flatMap((b) => startsIn(b, 45)).find((s) => s.getTime() > Date.now() + hoursAway * 3_600_000 && !overlaps({ start: s, end: new Date(s.getTime() + 45 * 60_000) }, from))!;
   const rangeOfSlot = (s: { starts_at: Date; ends_at: Date }) => ({ start: s.starts_at, end: s.ends_at });
   const page = async (changing: boolean, n = 3) => {
     const i = await current(n);
@@ -1893,8 +1893,10 @@ describe("moving a booked interview", () => {
     const at = await elsewhere(i, rangeOfSlot(slot));
     // The first page, still open from before the booking.
     await expect(pickOpenTime(db, i.candidate_token, at.toISOString(), NY)).rejects.toThrow(/already confirmed/);
-    for (let n = 0; n < 3; n++) await move(i, await elsewhere(i, rangeOfSlot((await active(i, "confirmed"))[0])));
-    await expect(move(i, await elsewhere(i, rangeOfSlot((await active(i, "confirmed"))[0])))).rejects.toThrow(/already moved 3 times/);
+    // A time under 24 hours away could not be moved again, whatever time of day this runs.
+    const next = async () => elsewhere(i, rangeOfSlot((await active(i, "confirmed"))[0]), "soon", 25);
+    for (let n = 0; n < 3; n++) await move(i, await next());
+    await expect(move(i, await next())).rejects.toThrow(/already moved 3 times/);
     const { i: soon, slot: near } = await booked(4);
     const free = await elsewhere(soon, rangeOfSlot(near));
     await db.query("update interview_slots set starts_at = now() + interval '23 hours', ends_at = now() + interval '23 hours 45 minutes' where id = $1", [near.id]);
