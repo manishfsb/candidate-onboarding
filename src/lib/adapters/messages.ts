@@ -4,6 +4,7 @@ import { deliverTo } from "../demo-inbox";
 import { letterheadPngs, withLetterhead } from "../letterhead";
 import { googleHeaders } from "./google-auth";
 import { requestJson } from "./http";
+import { escapeSlack, slackApi } from "./slack";
 
 interface Message {
   to: string;
@@ -135,22 +136,9 @@ export async function sendEmail(message: Message & { subject: string; html?: str
   );
 }
 
-/** `to` is a Slack channel or user id. */
+/** `to` is a Slack channel or user id. The text is shown as written: a name cannot notify a whole channel. */
 export async function sendSlack(message: Message): Promise<SendResult> {
-  return sendOnce("slack", message, isLive.slack(), async () => {
-    // Slack reports most errors inside a successful reply.
-    const reply = await requestJson<{ ok: boolean; error?: string }>(
-      "Slack",
-      "https://slack.com/api/chat.postMessage",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}`,
-          "Content-Type": "application/json; charset=utf-8",
-        },
-        body: JSON.stringify({ channel: message.to, text: message.text }),
-      },
-    );
-    if (!reply.ok) throw new Error(`Slack refused the message: ${reply.error}`);
-  });
+  return sendOnce("slack", message, isLive.slack(), () =>
+    slackApi("chat.postMessage", { channel: message.to, text: escapeSlack(message.text) }),
+  );
 }
