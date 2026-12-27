@@ -4,9 +4,10 @@ import { isConfirmed } from "@/features/screening/research";
 import { StoredScreening } from "@/features/screening/score";
 import { ResearchResult, ScreeningResult } from "@/lib/contracts";
 import { getDb } from "@/lib/db";
-import { STATUS_LABELS, type Status } from "@/lib/status";
+import type { Status } from "@/lib/status";
 import { stageFields, stageJoins } from "./candidates";
-import { StatusBadge } from "./display";
+import { HiringStages } from "./hiring-stages";
+import { buildHiringTimeline, type HistoryEntry, type Round } from "./hiring-timeline";
 import { Avatar, Icon } from "./icons";
 import { LocalTime } from "./local-time";
 import { boardStage } from "./stages";
@@ -25,6 +26,7 @@ interface Profile {
   days: number;
   round: number | null;
   cleared: boolean;
+  cleared_at: Date | null;
   linkedin_url: string;
   portfolio_url: string | null;
   research: unknown;
@@ -153,7 +155,7 @@ export async function ProfilePanel({ applicationId, screening, research }: Slots
             (select case when not is_mock and result->>'state' is null then result end
              from research_profiles where application_id = a.id order by id desc limit 1) as research,
             a.screening_state, latest.result, latest.is_mock, p.previous_id, p.next_id, p.position, p.total,
-            ${stageFields}
+            won.at as cleared_at, ${stageFields}
      from applications a join candidates c on c.id = a.candidate_id
      join jobs j on j.id = a.job_id join peers p on p.id = a.id
      ${stageJoins}
@@ -163,17 +165,20 @@ export async function ProfilePanel({ applicationId, screening, research }: Slots
      where a.id = $1`, [applicationId],
   );
   if (!profile) return null;
-  const history = await db.query<{
-    id: number;
-    from_status: Status | null;
-    to_status: Status;
-    actor_name: string;
-    reason: string | null;
-    created_at: Date;
-  }>(
-    `select id, from_status, to_status, actor_name, reason, created_at
-     from status_history where application_id = $1 order by id desc`, [applicationId],
-  );
+  const [history, rounds] = await Promise.all([
+    db.query<HistoryEntry>(
+      `select from_status, to_status, actor_type, actor_name, reason, created_at
+       from status_history where application_id = $1 order by id`, [applicationId],
+    ),
+    db.query<Round>("select round, status, created_at from interviews where application_id = $1", [applicationId]),
+  ]);
+  const visits = buildHiringTimeline({
+    history, rounds, submitted: profile.submitted_at,
+    current: {
+      status: profile.status, stage: boardStage(profile.status, profile.round, profile.cleared),
+      days: profile.days, clearedAt: profile.cleared_at,
+    },
+  });
 
   return <>
     <Navigation profile={profile}/>
@@ -185,27 +190,7 @@ export async function ProfilePanel({ applicationId, screening, research }: Slots
     <ContactLinks profile={profile}/>
     <div className={s.dashboard}>
       <div className={s.overview}>
-        <section className={s.hiring}>
-          <h2>Hiring stages</h2>
-          <div className={s.stage}>
-            <StatusBadge status={boardStage(profile.status, profile.round, profile.cleared)}/>
-            <span>{profile.days} {profile.days === 1 ? "day" : "days"} in stage</span>
-            <a className={s.jump} href="#application-review">Review<Icon name="right" size={14}/></a>
-          </div>
-          <details className={s.history}>
-            <summary>
-              <Icon name="down" size={16}/>Activity ({history.length})
-            </summary>
-            <ol aria-label="Status history">
-              {history.map(entry => <li key={entry.id}>
-                <strong>{entry.from_status && `${STATUS_LABELS[entry.from_status]} → `}{STATUS_LABELS[entry.to_status]}</strong>
-                <span>{entry.actor_name} · <LocalTime at={entry.created_at}/></span>
-                {entry.reason && <p>{entry.reason}</p>}
-              </li>)}
-            </ol>
-            {!history.length && <p>No activity yet.</p>}
-          </details>
-        </section>
+        <HiringStages visits={visits}/>
         {screening}
         <Background profile={profile}/>
         {research}
