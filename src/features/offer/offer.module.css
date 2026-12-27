@@ -20,7 +20,9 @@
 .stack, .fields, .review, .pay { display: grid; gap: 16px; min-width: 0; align-content: start; }
 .stack { grid-template-columns: minmax(0,1fr); gap: 14px; }
 .fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
-.pay { grid-template-columns: minmax(0,1fr) auto; gap: 10px; }
+.pay { grid-template-columns: minmax(0,1fr) auto auto; gap: 10px; }
+.pay p { grid-column: 1 / -1; }
+.facts { list-style: disc; padding-left: 18px; font-size: 14px; }
 .panel form { max-width: 920px; }
 .stack label { font-size: 14px; font-weight: 550; min-width: 0; }
 .stack label span, .muted { color: var(--sub); font-weight: 400; }
@@ -48,9 +50,21 @@
 .buttons button:disabled { opacity: .6; cursor: wait; }
 .review { grid-template-columns: minmax(0, 1.5fr) minmax(290px, 1fr); align-items: start; gap: 24px; }
 .paper {
-  font: 17px/1.62 Georgia, serif; letter-spacing: 0; white-space: pre-wrap;
+  font: 16px/1.6 Georgia, serif; letter-spacing: 0; white-space: pre-wrap;
+  display: grid; gap: 15px; align-content: start;
   padding: clamp(18px, 2.5vw, 36px); border: 1px solid var(--line); border-radius: 12px;
   background: white; color: #202c40;
+}
+.logo {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
+  font: 700 27px/1 Arial, Helvetica, sans-serif; letter-spacing: -.045em; color: #171631;
+}
+.paper h4 { font-weight: 700; margin-top: 6px; }
+.paper u { text-underline-offset: 3px; }
+.signature { margin-top: 14px; font: 13px/1.5 Arial, Helvetica, sans-serif; color: var(--sub); break-inside: avoid; }
+.script {
+  font: 34px/1.3 "Snell Roundhand", "Segoe Script", "Brush Script MT", cursive; color: var(--ink);
+  border-bottom: 1px solid #8a97ad; margin-bottom: 6px; max-width: 340px; padding-inline: 4px;
 }
 .details { border-top: 1px solid var(--line); }
 .panel > .details { margin-top: 20px; }

@@ -19,11 +19,14 @@ import assert from "node:assert/strict";
 import { migrate, openLocal } from "@/lib/db";
 import { seedDemo } from "./helpers/demo";
 import { approve, deliver, lookup, readLink, saveDraft, sign, withdraw } from "@/features/offer/service";
-import { prepareLetter, Terms } from "@/features/offer/letter";
+import { matchesTerms, prepareLetter, template, Terms, type LetterTerms } from "@/features/offer/letter";
+import { findPay, loadJobPost, payWarning, readPost, suggest } from "@/features/offer/job-post";
+import snapshot from "@/lib/db/fixtures/niural-jobs.json";
 import { sha256 } from "@/lib/crypto";
 
 const id = "00000000-0000-4000-8000-000000000206";
-const terms = {
+const terms: LetterTerms = {
+  work_location: "New York City (On-site)", region: "us", pay_period: "year",
   job_title: "Designer", manager_name: "Sam Example", manager_email: "sam@example.com",
   start_date: "2099-07-01", base_salary: 98000.25, currency: "USD", compensation_structure: "Monthly",
   bonus: "Discretionary", equity: "400 shares", custom_terms: "Remote.\nTravel twice a year.",
@@ -36,7 +39,7 @@ const form = (fields: Record<string, string>) => {
 
 test("reject invalid pay, currency, email and dates", () => {
   for (const patch of [{ base_salary: 0 }, { base_salary: 0.015 }, { currency: "XYZ" },
-    { manager_email: "oops" }, { start_date: "2099-02-29" }, { start_date: "2000-01-01" }])
+    { manager_email: "oops" }, { work_location: "" }, { region: "mars" as "us" }, { compensation_structure: " " }, { start_date: "2099-02-29" }, { start_date: "2000-01-01" }])
     assert.equal(Terms.safeParse({ ...terms, ...patch }).success, false);
 });
 
@@ -116,18 +119,76 @@ test("require admin before reading the form and reject non-decimal salary input"
   vi.mocked(requireAdmin).mockRejectedValueOnce(new Error("Unauthorized"));
   await expect(manage(id, "", form({}))).rejects.toThrow("Unauthorized");
   vi.stubGlobal("__db", Promise.resolve({}));
-  await expect(manage(id, "", form({ intent: "draft", base_salary: "1e5" }))).resolves.toMatch(/annual pay/);
+  await expect(manage(id, "", form({ intent: "draft", base_salary: "1e5" }))).resolves.toMatch(/base pay/);
 });
 
-test("discard a generated letter that changes the approved salary", async () => {
-  const person = { full_name: "Alex Example", email: "alex@example.com", title: "Designer" };
-  const standard = await prepareLetter(person, terms, true);
-  vi.spyOn(ai, "generateObject").mockResolvedValueOnce({
-    isMock: false, model: "test", data: { confidence: "high", letter: standard.text.replace("98,000.25", "400") },
+const alex = { full_name: "Alex Example", email: "alex@example.com", title: "Designer" };
+const background = { summary: "Design payroll screens.", facts: ["Led a redesign of a banking app", "Figma"] };
+
+test.each([
+  ["an amount", "You will earn $400 a day.", ["Figma"], /number, link/],
+  ["a line break that could add a section", "Welcome.\n\nBonus. Free housing.", ["Figma"], /line break/],
+  ["a fact that is not in the resume", "Your work at NASA fits this role.", ["Worked at NASA"], /not backed/],
+  ["no source for its claims", "Your background fits this role.", [], /not backed/],
+])("replace a personal paragraph with %s", async (_, paragraph, facts_used, warning) => {
+  const spy = vi.spyOn(ai, "generateObject").mockResolvedValue({
+    isMock: false, model: "test", data: { confidence: "high", paragraph, facts_used },
   });
-  const result = await prepareLetter(person, terms);
-  expect(result.text).toBe(standard.text);
-  expect(result.review.warning).toMatch(/changed/);
+  const result = await prepareLetter(alex, terms, false, background);
+  expect(result.text).toBe(template(alex, terms));
+  expect(result.review.warning).toMatch(warning);
+  expect(spy).toHaveBeenCalledTimes(1);
+});
+
+test("only the personal paragraph can differ from the template", () => {
+  const personal = "Your redesign of a banking app fits this role well.";
+  const letter = template(alex, terms, personal);
+  expect(matchesTerms(letter, alex, terms)).toBe(true);
+  for (const [from, to] of [["98,000.25", "99,000.25"], ["three weeks", "six weeks"], ["at will", "guaranteed"], ["400 shares", "900 shares"],
+    ["Form I-9", "a form"], ["Alex Example", "Sam Example"], ["New York City", "Boston"], ["per year", "per hour"]])
+    expect(matchesTerms(letter.replace(from, to), alex, terms), from).toBe(false);
+  expect(matchesTerms(letter + "\n\nYou get a car.", alex, terms)).toBe(false);
+});
+
+test("US law appears only in US letters, and empty sections are left out", () => {
+  const us = template(alex, { ...terms, bonus: "", equity: undefined, custom_terms: "" });
+  expect(us).toMatch(/At-will employment/);
+  expect(us).not.toMatch(/Bonus\.|Equity\.|Additional terms/);
+  const nepal = template(alex, { ...terms, region: "other", work_location: "Nepal (Remote)", currency: "NPR" });
+  expect(nepal).toMatch(/labor law of the place where you work/);
+  expect(nepal).not.toMatch(/at will|At-will|I-9|401|United States/);
+});
+
+test("read pay, equity and place from the published job posts", () => {
+  const read = (slug: string) => {
+    const j = snapshot.jobs.find((job) => job.slug === slug)!;
+    const post = readPost({ ...j, location: `${j.locations.join(" or ")} (${j.workplace})`, responsibilities: [], requirements: [] });
+    return { post, start: suggest(post) };
+  };
+  expect(read("ai-product-operator-new-york-city").start).toMatchObject({ base_salary: 120000, pay_period: "year", currency: "USD", region: "us", equity: expect.stringContaining("four years") });
+  expect(read("product-manager-new-york-city").start.base_salary).toBe(140000);
+  expect(read("peo-customer-success-specialist-broker-partners-new-york-city").start).toMatchObject({ base_salary: 80000, equity: undefined });
+  expect(read("ai-product-operator-intern-new-york-city").start).toMatchObject({ base_salary: 25, pay_period: "hour" });
+  // On-target earnings include commission, so they are never used as base pay.
+  const sales = read("account-executive-san-francisco");
+  expect(sales.start.base_salary).toBeUndefined();
+  expect(sales.start.compensation_structure).toMatch(/on-target earnings are up to USD 350,000/);
+  expect(payWarning(sales.post, { ...terms, base_salary: 350000 })).toMatch(/below/);
+  expect(read("sales-engineer-san-francisco").start.work_location).toBeUndefined();
+  expect(read("manual-qa-nepal").start).toMatchObject({ base_salary: undefined, currency: undefined, region: "other" });
+  const { post } = read("ai-product-operator-new-york-city");
+  expect(payWarning(post, { ...terms, base_salary: 120000 })).toBeNull();
+  expect(payWarning(post, { ...terms, base_salary: 121000 })).toMatch(/outside/);
+  expect(payWarning(post, { ...terms, base_salary: 90000, currency: "EUR" })).toMatch(/USD/);
+});
+
+test("read pay from jobs written in the dashboard", () => {
+  const pay = (text: string) => findPay([{ text }]);
+  expect(pay("Salary: $80 - 120K")).toMatchObject({ low: 80000, high: 120000, kind: "year" });
+  expect(pay("The salary is $95,000.")).toMatchObject({ high: 95000 });
+  expect(pay("We pay $30 to $40 per hour.")).toMatchObject({ high: 40, kind: "hour" });
+  for (const text of ["We raised $52M in our Series A.", "Pay clients: manage $200M+ in payroll.", "Competitive salary", "Handle $500 refunds."])
+    expect(pay(text), text).toBeNull();
 });
 
 test.each(["flagged", "unverified quote", "unavailable", "low confidence"])(
@@ -135,11 +196,10 @@ test.each(["flagged", "unverified quote", "unavailable", "low confidence"])(
     const db = await openLocal();
     await migrate(db);
     await seedDemo(db);
-    const { person } = await lookup(db, id);
-    const { text } = await prepareLetter(person, terms, true);
-    const quote = mode === "unverified quote" ? "Missing quote" : "We look forward to welcoming you";
+    const { facts } = await loadJobPost(db, id);
+    const quote = mode === "unverified quote" ? "Missing quote" : "We look forward to working with you";
     const generate = vi.spyOn(ai, "generateObject").mockResolvedValueOnce({
-      model: "Claude", isMock: false, data: { letter: text, confidence: "high" },
+      model: "Claude", isMock: false, data: { paragraph: "Your background fits this role.", facts_used: facts.slice(0, 1), confidence: "high" },
     });
     if (mode === "unavailable") generate.mockRejectedValueOnce(new Error("Timeout"));
     else generate.mockResolvedValueOnce({

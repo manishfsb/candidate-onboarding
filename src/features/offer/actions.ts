@@ -26,7 +26,7 @@ export async function manage(id: string, revision: string, form: FormData) {
     const intent = form.get("intent");
     if (intent === "draft" || intent === "standard") {
       const raw = String(form.get("base_salary"));
-      if (!/^\d+(\.\d{1,2})?$/.test(raw)) return "Enter annual pay as a positive amount with up to two decimal places.";
+      if (!/^\d+(\.\d{1,2})?$/.test(raw)) return "Enter base pay as a positive amount with up to two decimal places.";
       const terms = Terms.parse({ ...Object.fromEntries(form), base_salary: Number(raw) });
       await saveDraft(db, id, revision, terms, intent === "standard");
     } else if (intent === "withdraw") {

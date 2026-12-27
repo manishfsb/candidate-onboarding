@@ -2,12 +2,12 @@ import { isIP } from "node:net";
 import { z } from "zod";
 import { sendEmail } from "@/lib/adapters/messages";
 import { config } from "@/lib/config";
-import { OfferTerms } from "@/lib/contracts";
 import { newToken, sha256 } from "@/lib/crypto";
 import type { Db } from "@/lib/db";
 import { transition } from "@/lib/status";
 import { deadlines, offerConfig, utc } from "./config";
-import { matchesTerms, prepareLetter, Terms, type Profile, type Review } from "./letter";
+import { loadJobPost } from "./job-post";
+import { matchesTerms, prepareLetter, Terms, type LetterTerms, type Profile, type Review } from "./letter";
 
 export class OfferError extends Error {}
 const stale = "The offer changed. Refresh this page before continuing.";
@@ -16,7 +16,7 @@ const unavailable = "This link is no longer available. Ask the hiring team for a
 type Applicant = Profile & { status: string; needed: number; done: number };
 type Offer = {
   id: string; application_id: string; status: "draft" | "sent" | "signed";
-  terms: OfferTerms & { review?: Review };
+  terms: LetterTerms & { review?: Review };
   letter_text: string; letter_hash: string; sign_token: string;
   reviewed_by: string; sent_at: Date; signed_at: Date; signature_name: string; signer_ip: string;
   delivery: string | null; mocked: boolean | null;
@@ -45,12 +45,13 @@ export function eligible(p: Applicant) {
   return p.status === "in_interview" && p.done === p.needed;
 }
 
-export async function saveDraft(db: Db, id: string, previous: string, input: OfferTerms, standard: boolean) {
+export async function saveDraft(db: Db, id: string, previous: string, input: z.input<typeof Terms>, standard: boolean) {
   const terms = Terms.parse(input);
   const { person, offer } = await lookup(db, id);
   if (!eligible(person)) throw new OfferError("Complete every interview round first.");
   if ((offer?.id ?? "") !== previous || (offer && offer.status !== "draft")) throw new OfferError(stale);
-  const { text, review } = await prepareLetter(person, terms, standard);
+  const { post, facts } = await loadJobPost(db, id);
+  const { text, review } = await prepareLetter(person, terms, standard, { summary: post.summary, facts });
   if (!matchesTerms(text, person, terms)) throw new OfferError("Check the candidate name and terms.");
   return db.tx(async t => {
     const current = await lookup(t, id, true);

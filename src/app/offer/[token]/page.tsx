@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import { accept } from "@/features/offer/actions";
 import { offerConfig, utc } from "@/features/offer/config";
 import { OfferForm } from "@/features/offer/form";
+import { LetterView } from "@/features/offer/letter-view";
 import { readLink } from "@/features/offer/service";
 import s from "@/features/offer/offer.module.css";
 
@@ -32,7 +33,7 @@ export default async function OfferPage({ params }: { params: Promise<{ token: s
       <p className={s.muted}>{signed ? "Signed" : "Issued"} {utc(signed ? offer.signed_at : offer.sent_at)}</p>
     </div>
     <div className={s.columns}>
-      <article aria-label="Offer letter" className={s.paper}>{offer.letter_text}</article>
+      <LetterView text={offer.letter_text} signature={signed ? { name: offer.signature_name, at: offer.signed_at } : undefined}/>
       <aside className={s.card}>
         {signed ? <div className={s.stack} role="status">
           <h2>Offer accepted</h2>
