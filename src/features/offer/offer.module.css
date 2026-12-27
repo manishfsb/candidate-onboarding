@@ -108,6 +108,6 @@
   .portal .paper, .card { border: none; box-shadow: none; padding: 10px 0; }
   .card { break-inside: avoid; }
 }
-.panel:has(> .edit[open]) .review form { display: none; }
-.panel > details > p { margin-bottom: 14px; }
+.panel:has(> .edit[open]) .review form, .answer:has(> .edit[open]) .review form { display: none; }
+.panel > details > p, .answer > details > p { margin-bottom: 14px; }
 @media(max-width: 980px) { .panel { scroll-margin-top: 116px; } }

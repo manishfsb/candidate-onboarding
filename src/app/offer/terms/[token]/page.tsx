@@ -39,7 +39,7 @@ export default async function TermsPage({ params }: { params: Promise<{ token: s
       </div>
       <p className={s.muted}>{person.title}</p>
     </div>
-    <div id="offer" className={s.panel}>
+    <div id="offer" className={s.answer}>
       {post && !offer.letter_text && <div className={s.card}><TermsForm terms={manager} title={person.title} post={post} action={action} label="Confirm and see the letter"/></div>}
       {post && offer.letter_text && <>
         <DraftReview offer={offer} post={post} action={action}/>

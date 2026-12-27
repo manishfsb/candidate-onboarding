@@ -301,6 +301,12 @@ test("replacing or turning off the link stops work that already started, also on
   await expect(approve(db, id, third.id, form({ reviewer: "Marcus Lee", confirmed: "on" }), token)).rejects.toThrow(/no longer available/);
   expect(await current()).toMatchObject({ id: third.id, status: "draft", letter_text: third.letter_text });
 
+  // The same draft can then go to someone else.
+  await ask("Rachel Stone");
+  const { id: same, terms: { request: next } } = await current();
+  expect(same).toBe(third.id);
+  expect((await readRequest(db, next!.token))!.offer.letter_text).toBe(third.letter_text);
+
   // Without a letter there is nothing to keep.
   await withdrawDraft(db);
   await ask("Dana Ellis");

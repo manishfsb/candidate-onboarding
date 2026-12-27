@@ -37,7 +37,7 @@ function AskManager({ request, delivery, suggested, action }: {
       </details>
       <p className={s.muted}>Until the offer is sent, {request.name} can change the terms and approve the letter.</p>
       <OfferForm intent="revoke" label="Turn off this link" busy="Turning off…" danger action={action}/>
-    </> : <><p className={s.muted}>They get a private link to the form, then see the letter and approve it. No login is needed.</p>{form}</>}
+    </> : <><p className={s.muted}>They get a private link to confirm the terms, see the letter and approve it. No login is needed.</p>{form}</>}
   </div></div>;
 }
 
@@ -80,6 +80,9 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
             <p className={s.muted}>Replace the draft to apply changes, or close this section to review the saved letter.</p>
             <TermsForm terms={offer.terms} title={person.title} post={post} action={action} label="Replace draft"/>
           </details>
+          {!request && <details className={s.details}><summary>Send this draft to the hiring manager</summary>
+            <AskManager suggested={lastInterviewer} action={action}/>
+          </details>}
         </> : <div className={s.stack}>
           {signed ? <p className={s.success}>Signed by <strong>{offer.signature_name}</strong> · {utc(offer.signed_at)} · IP {offer.signer_ip}</p> :
             <p>{expired ? "Signing closed" : "Sign before"} {utc(new Date(signBy))}. {expired && "Withdraw this offer to prepare a new one."}</p>}
