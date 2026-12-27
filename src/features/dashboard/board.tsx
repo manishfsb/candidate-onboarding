@@ -109,6 +109,9 @@ function StageBoard({ columns, size, board, onScroll, allJobs, showStage }: Boar
                 {scored && <span className={s.badge} title="AI score">
                   <Icon name="spark" size={16}/><span className="sr-only">AI score </span><strong>{row.score}</strong>
                 </span>}
+                {row.cleared && <span className={s.badge} role="img" title="The offer letter has not been sent yet" aria-label="The offer letter has not been sent yet">
+                  <Icon name="post" size={16}/><Icon name="hourglass" size={13}/>
+                </span>}
               </div>
               {allJobs && <span className={s.subtitle}>{row.title}</span>}
               {!scored && <Score row={row}/>}

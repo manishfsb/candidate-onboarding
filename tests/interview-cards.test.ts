@@ -5,6 +5,7 @@ import { listCandidates } from "@/features/dashboard/candidates";
 import { InterviewRows } from "@/features/dashboard/interview-rows";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import { seed } from "@/lib/db/seed";
+import { transition } from "@/lib/status";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [RACHEL, RILEY] = [id(1), id(900)];
@@ -127,6 +128,77 @@ describe("after an interview", () => {
     expect(stage).toBe("second");
     expect(interviews.map((i) => [i.round, i.vote])).toEqual([[2, null], [1, "yes"]]);
     expect(await html()).toContain("Yes</span>");
+  });
+});
+
+describe("moving to the offer stage", () => {
+  const vote = (interviewId: string, { recommendation = "hire", strong = true, settled = true, daysAgo = 0 } = {}) =>
+    db.query(`insert into feedback (interview_id, author, recommendation, strong, notes, settled_at)
+              values ($1, 'Rachel Stone', $2, $3, 'notes', case when $4 then now() - $5 * interval '1 day' end)`, [interviewId, recommendation, strong, settled, daysAgo]);
+  const past = (round: number) => interview({ round, status: "completed", hours: -300 + round * 48 });
+  const stage = async () => (await row()).stage;
+
+  it("happens by itself once every round has a strong yes, and not before", async () => {
+    await vote(await past(1), { daysAgo: 9 });
+    expect(await stage()).toBe("first");
+    await vote(await past(2), { daysAgo: 6 });
+    expect(await stage()).toBe("second");
+    const third = await past(3);
+    expect(await stage()).toBe("third");
+    await db.query("update applications set submitted_at = now() - interval '20 days'");
+    await db.query("update interviews set created_at = now() - interval '15 days'");
+    await vote(third, { daysAgo: 2 });
+    const found = await row();
+    // The saved status stays, so the letter still needs a person.
+    expect(found).toMatchObject({ stage: "offer", status: "in_interview", cleared: true, days: 2 });
+    expect(found.interviews.map((i) => i.vote)).toEqual(["strong_yes", "strong_yes", "strong_yes"]);
+    expect((await listCandidates({ stage: "offer" })).rows).toHaveLength(1);
+    expect((await listCandidates({ stage: "third" })).rows).toHaveLength(0);
+  });
+
+  it.each([
+    ["a plain yes", { strong: false }], ["an unsure vote", { recommendation: "unsure", strong: false }],
+    ["a no", { recommendation: "no_hire", strong: false }], ["a strong no", { recommendation: "no_hire" }],
+    ["a vote whose wording check is open", { settled: false }],
+  ])("does not happen with %s in any round", async (_, answer) => {
+    for (const odd of [1, 2, 3]) {
+      await db.query("delete from interviews");
+      for (const round of [1, 2, 3]) await vote(await past(round), round === odd ? answer : {});
+      expect(await stage()).toBe("third");
+    }
+  });
+
+  it("does not happen when a round has no feedback or a new interview is planned", async () => {
+    await vote(await past(1));
+    await past(2);
+    await vote(await past(3));
+    expect(await stage()).toBe("third");
+    await db.query("delete from interviews where round = 2");
+    expect(await stage()).toBe("third");
+    await vote(await past(2));
+    expect(await stage()).toBe("offer");
+    const extra = await interview({ round: 4, hours: 48 });
+    expect(await stage()).toBe("third");
+    await db.query("update interviews set status = 'cancelled' where id = $1", [extra]);
+    expect(await stage()).toBe("offer");
+  });
+
+  it("needs one strong yes when the job has one round", async () => {
+    await db.query("update applications set job_id = (select id from jobs where interview_rounds = 1 limit 1)");
+    await vote(await past(1));
+    expect(await stage()).toBe("offer");
+  });
+
+  it("does not undo a person: a withdrawn offer and a rejection stay where they were put", async () => {
+    for (const round of [1, 2, 3]) await vote(await past(round));
+    const by = { type: "human", name: "Hiring admin" } as const;
+    await transition(db, { applicationId: RILEY, to: "offer", actor: by, reason: "Approved" });
+    expect(await row()).toMatchObject({ stage: "offer", cleared: false });
+    expect((await row()).interviews).toHaveLength(3);
+    await transition(db, { applicationId: RILEY, to: "in_interview", actor: by, reason: "Withdrawn" });
+    expect(await stage()).toBe("third");
+    await transition(db, { applicationId: RILEY, to: "rejected", actor: by, reason: "Declined" });
+    expect(await stage()).toBe("rejected");
   });
 });
 
