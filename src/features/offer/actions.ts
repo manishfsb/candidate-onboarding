@@ -4,10 +4,10 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { getDb, type Db } from "@/lib/db";
 import { TransitionError } from "@/lib/status";
 import { Terms } from "./letter";
-import { OfferError, approve, deliver, saveDraft, sign, withdraw } from "./service";
+import { OfferError, approve, deliver, readRequest, requestTerms, saveDraft, sign, withdraw } from "./service";
 
 function message(error: unknown) {
   if (error instanceof OfferError || error instanceof TransitionError) return error.message;
@@ -18,30 +18,57 @@ function message(error: unknown) {
   return "We couldn’t confirm the change. Refresh the page to check its status before trying again.";
 }
 
+async function run(db: Db, id: string, revision: string, form: FormData): Promise<string> {
+  const intent = form.get("intent");
+  if (intent === "draft") {
+    const raw = String(form.get("base_salary"));
+    if (!/^\d+(\.\d{1,2})?$/.test(raw)) return "Enter base pay as a positive amount with up to two decimal places.";
+    await saveDraft(db, id, revision, Terms.parse({ ...Object.fromEntries(form), base_salary: Number(raw) }));
+  } else if (intent === "ask") {
+    try {
+      await requestTerms(db, id, form);
+    } catch (error) {
+      if (error instanceof OfferError || error instanceof z.ZodError) throw error;
+      return "The email could not be sent. Try again.";
+    }
+  } else if (intent === "withdraw") {
+    await withdraw(db, id, revision, form);
+  } else if (intent === "approve" || intent === "retry") {
+    if (intent === "approve") await approve(db, id, revision, form);
+    try {
+      await deliver(db, id, revision);
+    } catch {
+      return "Email delivery failed. Check the outbox and retry.";
+    }
+  } else return "Choose an offer action.";
+  return "";
+}
+
 export async function manage(id: string, revision: string, form: FormData) {
   await requireAdmin();
   try {
     z.uuid().parse(id);
-    const db = await getDb();
-    const intent = form.get("intent");
-    if (intent === "draft" || intent === "standard") {
-      const raw = String(form.get("base_salary"));
-      if (!/^\d+(\.\d{1,2})?$/.test(raw)) return "Enter base pay as a positive amount with up to two decimal places.";
-      const terms = Terms.parse({ ...Object.fromEntries(form), base_salary: Number(raw) });
-      await saveDraft(db, id, revision, terms, intent === "standard");
-    } else if (intent === "withdraw") {
-      await withdraw(db, id, revision, form);
-    } else if (intent === "approve" || intent === "retry") {
-      if (intent === "approve") await approve(db, id, revision, form);
-      try {
-        await deliver(db, id, revision);
-      } catch {
-        revalidatePath(`/admin/candidates/${id}`);
-        return "Email delivery failed. Check the outbox and retry.";
-      }
-    } else return "Choose an offer action.";
+    return await run(await getDb(), id, revision, form);
+  } catch (error) {
+    return message(error);
+  } finally {
     revalidatePath(`/admin/candidates/${id}`);
-    return "";
+  }
+}
+
+/** The hiring manager has no login. Their link allows two things for one candidate: confirm the terms, and approve the letter. */
+export async function answerRequest(token: string, revision: string, form: FormData) {
+  try {
+    const db = await getDb();
+    const found = await readRequest(db, token);
+    if (!found) return "This link is no longer available. Ask the recruiter for a new one.";
+    if (!["draft", "approve"].includes(String(form.get("intent")))) return "Choose an offer action.";
+    form.set("reviewer", found.request.name);
+    const result = await run(db, found.id, revision, form);
+    revalidatePath(`/admin/candidates/${found.id}`);
+    revalidatePath(`/offer/terms/${token}`);
+    // The offer is approved by now. The recruiter sees the failed email and can retry it.
+    return result.startsWith("Email delivery failed") ? "" : result;
   } catch (error) {
     return message(error);
   }

@@ -1,7 +1,7 @@
 import { test, expect, vi, afterEach } from "vitest";
 import * as ai from "@/lib/adapters/ai";
 import { deadlines } from "@/features/offer/config";
-import { manage, accept as signAction } from "@/features/offer/actions";
+import { answerRequest, manage, accept as signAction } from "@/features/offer/actions";
 import { requireAdmin } from "@/lib/auth";
 import * as messages from "@/lib/adapters/messages";
 import { headers } from "next/headers";
@@ -18,9 +18,9 @@ afterEach(() => {
 import assert from "node:assert/strict";
 import { migrate, openLocal } from "@/lib/db";
 import { seedDemo } from "./helpers/demo";
-import { approve, deliver, lookup, readLink, saveDraft, sign, withdraw } from "@/features/offer/service";
-import { matchesTerms, prepareLetter, template, Terms, type LetterTerms } from "@/features/offer/letter";
-import { findPay, loadJobPost, payWarning, readPost, suggest } from "@/features/offer/job-post";
+import { approve, deliver, lookup, readLink, readRequest, requestTerms, saveDraft, sign, withdraw } from "@/features/offer/service";
+import { matchesTerms, template, Terms, type LetterTerms } from "@/features/offer/letter";
+import { findPay, payWarning, readPost, suggest } from "@/features/offer/job-post";
 import snapshot from "@/lib/db/fixtures/niural-jobs.json";
 import { sha256 } from "@/lib/crypto";
 
@@ -52,12 +52,12 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   await seedDemo(db);
   const { person } = await lookup(db, id);
   const reviewer = { reviewer: "A Reviewer", confirmed: "on" };
-  await assert.rejects(saveDraft(db, id.slice(0, -1) + "5", "", terms, false), /every interview/);
-  const first = await saveDraft(db, id, "", terms, false);
+  await assert.rejects(saveDraft(db, id.slice(0, -1) + "5", "", terms), /every interview/);
+  const first = await saveDraft(db, id, "", terms);
   const draft = (await lookup(db, id)).offer;
-  assert.match(draft.terms.review!.warning!, /mocked/);
+  assert.match(draft.terms.review!.warning!, /did not check/);
   assert.equal(await readLink(db, draft.sign_token), null);
-  const second = await saveDraft(db, id, first, terms, true);
+  const second = await saveDraft(db, id, first, terms);
   await assert.rejects(approve(db, id, first, form(reviewer)), /changed/);
   await assert.rejects(approve(db, id, second, form({ reviewer: "A Reviewer" })), /Confirm/);
   await approve(db, id, second, form(reviewer));
@@ -65,7 +65,7 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   await db.query("update offers set sent_at=now()-interval '20 days' where id=$1", [second]);
   assert.equal(await readLink(db, old.sign_token), null);
   await withdraw(db, id, second, form({ ...reviewer, reason: "Change start date" }));
-  const final = await saveDraft(db, id, "", terms, true);
+  const final = await saveDraft(db, id, "", terms);
   await approve(db, id, final, form(reviewer));
   await assert.rejects(approve(db, id, final, form(reviewer)), /changed/);
   vi.spyOn(messages, "sendEmail").mockRejectedValueOnce(new Error("Offline"));
@@ -75,7 +75,7 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   const { sign_token: token, letter_hash: hash, letter_text: letter } = (await lookup(db, id)).offer;
   assert.equal(await readLink(db, old.sign_token), null);
   assert.equal(await readLink(db, token + "a"), null);
-  assert.equal(hash, sha256(letter));
+  assert.equal(hash, sha256(letter!));
   const accept = (signature = person.full_name, consent = "on", digest = hash) =>
     sign(db, token, digest, form({ signature, consent }), "203.0.113.9", "Mock browser");
   await assert.rejects(accept("Wrong Person"), /full name/);
@@ -123,28 +123,12 @@ test("require admin before reading the form and reject non-decimal salary input"
 });
 
 const alex = { full_name: "Alex Example", email: "alex@example.com", title: "Designer" };
-const background = { summary: "Design payroll screens.", facts: ["Led a redesign of a banking app", "Figma"] };
-
-test.each([
-  ["an amount", "You will earn $400 a day.", ["Figma"], /number, link/],
-  ["a line break that could add a section", "Welcome.\n\nBonus. Free housing.", ["Figma"], /line break/],
-  ["a fact that is not in the resume", "Your work at NASA fits this role.", ["Worked at NASA"], /not backed/],
-  ["no source for its claims", "Your background fits this role.", [], /not backed/],
-])("replace a personal paragraph with %s", async (_, paragraph, facts_used, warning) => {
-  const spy = vi.spyOn(ai, "generateObject").mockResolvedValue({
-    isMock: false, model: "test", data: { confidence: "high", paragraph, facts_used },
-  });
-  const result = await prepareLetter(alex, terms, false, background);
-  expect(result.text).toBe(template(alex, terms));
-  expect(result.review.warning).toMatch(warning);
-  expect(spy).toHaveBeenCalledTimes(1);
-});
-
-test("only the personal paragraph can differ from the template", () => {
-  const personal = "Your redesign of a banking app fits this role well.";
-  const letter = template(alex, terms, personal);
+test("the letter must match the template and the form exactly", async () => {
+  const letter = template(alex, terms);
+  expect(letter).toContain("At Niural, we understand how important it is that each person brings");
+  expect(letter).not.toMatch(/Microsoft/);
   expect(matchesTerms(letter, alex, terms)).toBe(true);
-  for (const [from, to] of [["98,000.25", "99,000.25"], ["three weeks", "six weeks"], ["at will", "guaranteed"], ["400 shares", "900 shares"],
+  for (const [from, to] of [["98,000.25", "99,000.25"], ["three weeks", "six weeks"], ["Together we can", "Together we might"], ["at will", "guaranteed"], ["400 shares", "900 shares"],
     ["Form I-9", "a form"], ["Alex Example", "Sam Example"], ["New York City", "Boston"], ["per year", "per hour"]])
     expect(matchesTerms(letter.replace(from, to), alex, terms), from).toBe(false);
   expect(matchesTerms(letter + "\n\nYou get a car.", alex, terms)).toBe(false);
@@ -191,34 +175,100 @@ test("read pay from jobs written in the dashboard", () => {
     expect(pay(text), text).toBeNull();
 });
 
-test.each(["flagged", "unverified quote", "unavailable", "low confidence"])(
-  "require and record a human reason when Claude's check is %s", async mode => {
-    const db = await openLocal();
-    await migrate(db);
-    await seedDemo(db);
-    const { facts } = await loadJobPost(db, id);
-    const quote = mode === "unverified quote" ? "Missing quote" : "We look forward to working with you";
-    const generate = vi.spyOn(ai, "generateObject").mockResolvedValueOnce({
-      model: "Claude", isMock: false, data: { paragraph: "Your background fits this role.", facts_used: facts.slice(0, 1), confidence: "high" },
-    });
-    if (mode === "unavailable") generate.mockRejectedValueOnce(new Error("Timeout"));
-    else generate.mockResolvedValueOnce({
-      model: "Claude", isMock: false, data: mode === "low confidence" ? { confidence: "low", flags: [] }
-        : { confidence: "high", flags: [{ quote, concern: "Check this wording" }] },
-    });
-    const revision = await saveDraft(db, id, "", terms, false);
-    const review = (await lookup(db, id)).offer.terms.review!;
-    if (mode === "unverified quote" || mode === "unavailable") expect(review.check).toBeUndefined();
-    if (mode === "flagged") expect(review.check?.flags[0].quote).toBe(quote);
-    const reviewer = { reviewer: "Sam Example", confirmed: "on" };
-    await expect(approve(db, id, revision, form(reviewer))).rejects.toThrow(/Explain/);
-    expect((await lookup(db, id)).offer.status).toBe("draft");
-    const reason = "I compared each statement with the approved form.";
-    await approve(db, id, revision, form({ ...reviewer, reason }));
-    const [event] = await db.query("select reason from status_history where application_id=$1 and to_status='offer'", [id]);
-    expect(event.reason).toContain(reason);
-  },
-);
+test.each(["flagged", "low confidence", "unverified quote", "unavailable"])("a person decides when Claude's check of the typed terms is %s", async mode => {
+  const db = await openLocal();
+  await migrate(db);
+  await seedDemo(db);
+  const generate = vi.spyOn(ai, "generateObject");
+  if (mode === "unavailable") generate.mockRejectedValue(new Error("Timeout"));
+  else generate.mockResolvedValue({ model: "Claude", isMock: false, data: mode === "low confidence" ? { confidence: "low", flags: [] }
+    : { confidence: "high", flags: [{ quote: mode === "flagged" ? "400 shares" : "Missing quote", concern: "Check this" }] } });
+  const revision = await saveDraft(db, id, "", terms);
+  const { review } = (await lookup(db, id)).offer.terms;
+  const reviewer = { reviewer: "Sam Example", confirmed: "on" };
+  if (mode === "unverified quote" || mode === "unavailable") {
+    expect(review!.check).toBeUndefined();
+    expect(review!.warning).toMatch(/did not check/);
+    return;
+  }
+  await expect(approve(db, id, revision, form(reviewer))).rejects.toThrow(/Explain/);
+  expect((await lookup(db, id)).offer.status).toBe("draft");
+  const reason = "The board approved this grant.";
+  await approve(db, id, revision, form({ ...reviewer, reason }));
+  const [event] = await db.query("select reason from status_history where application_id=$1 and to_status='offer'", [id]);
+  expect(event.reason).toContain(reason);
+});
+
+test("the hiring manager gets an email, confirms the terms, sees the letter and approves it", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "");
+  vi.stubEnv("GOOGLE_CLIENT_ID", "");
+  vi.stubEnv("APP_URL", "https://hiring.example.com");
+  const db = await openLocal();
+  vi.stubGlobal("__db", Promise.resolve(db));
+  await migrate(db);
+  await seedDemo(db);
+  const manager = { manager_name: "Dana Ellis", manager_email: "Dana@Example.com " };
+  const typed = Object.fromEntries(Object.entries(terms).map(([key, value]) => [key, String(value)]));
+  const draft = form({ ...typed, intent: "draft" }), send = () => form({ intent: "approve", confirmed: "on" });
+  const current = async () => (await lookup(db, id)).offer;
+  const gone = /no longer available/;
+
+  await expect(requestTerms(db, id.slice(0, -1) + "5", form(manager))).rejects.toThrow(/every interview/);
+  await expect(manage(id, "", form({ intent: "ask", manager_name: "Dana Ellis", manager_email: "nope" }))).resolves.toMatch(/manager email/);
+  expect(await current()).toBeUndefined();
+  await expect(manage(id, "", form({ intent: "ask", ...manager }))).resolves.toBe("");
+  const old = (await current()).terms.request!.token;
+  const [mail] = await db.query<{ recipient: string; body: string }>("select recipient, body from messages where dedupe_key=$1", ["offer-terms:" + sha256(old)]);
+  expect(mail.recipient).toBe("dana@example.com");
+  expect(mail.body).toContain(`https://hiring.example.com/offer/terms/${old}`);
+
+  // Asking again replaces the link.
+  await expect(manage(id, "", form({ intent: "ask", ...manager }))).resolves.toBe("");
+  const { id: asked, terms: { request }, sign_token: hidden } = await current();
+  const token = request!.token;
+  expect(await readRequest(db, old)).toBeNull();
+  await expect(answerRequest(old, asked, draft)).resolves.toMatch(gone);
+  expect(token).not.toBe(hidden);
+  expect(await readRequest(db, hidden)).toBeNull();
+  expect(await readLink(db, token)).toBeNull();
+
+  // Nothing can be approved before there is a letter, and the link cannot do what only a recruiter may do.
+  await expect(answerRequest(token, asked, send())).resolves.toMatch(/new draft/);
+  for (const intent of ["withdraw", "retry", "ask"])
+    await expect(answerRequest(token, asked, form({ intent, reason: "x", ...manager }))).resolves.toMatch(/Choose/);
+  await expect(answerRequest(token, asked, form({ ...typed, intent: "draft", start_date: "" }))).resolves.toMatch(/start date/);
+
+  await expect(answerRequest(token, asked, draft)).resolves.toBe("");
+  const letter = await current();
+  expect(letter.letter_text).toContain("USD 98,000.25");
+  expect(letter.terms.request!.token).toBe(token);
+  await expect(answerRequest(token, asked, send())).resolves.toMatch(/changed/);
+  await expect(answerRequest(token, letter.id, form({ intent: "approve", confirmed: "on", reviewer: "Somebody Else" }))).resolves.toBe("");
+  const sent = await current();
+  expect(sent).toMatchObject({ status: "sent", reviewed_by: "Dana Ellis", delivery: "sent" });
+  await expect(answerRequest(token, sent.id, draft)).resolves.not.toBe("");
+  expect((await current()).status).toBe("sent");
+  expect((await readRequest(db, token))!.offer.status).toBe("sent");
+
+  await withdraw(db, id, sent.id, form({ reviewer: "Rachel Stone", reason: "Position changed" }));
+  expect(await readRequest(db, token)).toBeNull();
+});
+
+test("the form link stops after 14 days, and a failed email says so", async () => {
+  vi.stubEnv("GOOGLE_CLIENT_ID", "");
+  const db = await openLocal();
+  vi.stubGlobal("__db", Promise.resolve(db));
+  await migrate(db);
+  await seedDemo(db);
+  const ask = () => manage(id, "", form({ intent: "ask", manager_name: "Dana Ellis", manager_email: "dana@example.com" }));
+  vi.spyOn(messages, "sendEmail").mockRejectedValueOnce(new Error("Offline"));
+  await expect(ask()).resolves.toMatch(/could not be sent/);
+  await expect(ask()).resolves.toBe("");
+  const { token } = (await lookup(db, id)).offer.terms.request!;
+  expect(await readRequest(db, token)).not.toBeNull();
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 15 * 86_400_000);
+  expect(await readRequest(db, token)).toBeNull();
+});
 
 test.each([
   ["Vercel's own header, never the one a visitor can set", "1", { "x-vercel-forwarded-for": "198.51.100.7", "x-forwarded-for": "203.0.113.50" }, "198.51.100.7"],
@@ -233,7 +283,7 @@ test.each([
   await migrate(db);
   await seedDemo(db);
   const { person } = await lookup(db, id);
-  const revision = await saveDraft(db, id, "", terms, true);
+  const revision = await saveDraft(db, id, "", terms);
   await approve(db, id, revision, form({ reviewer: "A Reviewer", confirmed: "on" }));
   const { sign_token, letter_hash } = (await lookup(db, id)).offer;
   vi.mocked(headers).mockResolvedValue(new Headers({ ...sent, "user-agent": "Mock browser" } as Record<string, string>));

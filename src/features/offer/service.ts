@@ -6,7 +6,7 @@ import { newToken, sha256 } from "@/lib/crypto";
 import type { Db } from "@/lib/db";
 import { transition } from "@/lib/status";
 import { deadlines, offerConfig, utc } from "./config";
-import { loadJobPost } from "./job-post";
+import { offerEmail, termsEmail } from "./emails";
 import { matchesTerms, prepareLetter, Terms, type LetterTerms, type Profile, type Review } from "./letter";
 
 export class OfferError extends Error {}
@@ -14,10 +14,13 @@ const stale = "The offer changed. Refresh this page before continuing.";
 const unavailable = "This link is no longer available. Ask the hiring team for a new link.";
 
 type Applicant = Profile & { status: string; needed: number; done: number };
+/** Who was asked for the terms. The token opens the form without a login. It is never the candidate's token. */
+export type TermsRequest = { token: string; name: string; email: string; sent_at: string };
 type Offer = {
   id: string; application_id: string; status: "draft" | "sent" | "signed";
-  terms: LetterTerms & { review?: Review };
-  letter_text: string; letter_hash: string; sign_token: string;
+  terms: LetterTerms & { review?: Review; request?: TermsRequest };
+  /** Empty while the hiring manager has been asked but has not answered. */
+  letter_text: string | null; letter_hash: string; sign_token: string;
   reviewed_by: string; sent_at: Date; signed_at: Date; signature_name: string; signer_ip: string;
   delivery: string | null; mocked: boolean | null;
   /** The candidate's own copy, sent after signing. */
@@ -45,14 +48,12 @@ export function eligible(p: Applicant) {
   return p.status === "in_interview" && p.done === p.needed;
 }
 
-export async function saveDraft(db: Db, id: string, previous: string, input: z.input<typeof Terms>, standard: boolean) {
+export async function saveDraft(db: Db, id: string, previous: string, input: z.input<typeof Terms>) {
   const terms = Terms.parse(input);
   const { person, offer } = await lookup(db, id);
   if (!eligible(person)) throw new OfferError("Complete every interview round first.");
   if ((offer?.id ?? "") !== previous || (offer && offer.status !== "draft")) throw new OfferError(stale);
-  const { post, facts } = await loadJobPost(db, id);
-  const { text, review } = await prepareLetter(person, terms, standard, { summary: post.summary, facts });
-  if (!matchesTerms(text, person, terms)) throw new OfferError("Check the candidate name and terms.");
+  const { text, review } = await prepareLetter(person, terms);
   return db.tx(async t => {
     const current = await lookup(t, id, true);
     if (!eligible(current.person) || person.full_name !== current.person.full_name || person.email !== current.person.email
@@ -61,15 +62,49 @@ export async function saveDraft(db: Db, id: string, previous: string, input: z.i
     if (offer) await t.query("update offers set status='withdrawn' where id=$1", [offer.id]);
     const [created] = await t.query<{ id: string }>(
       `insert into offers (application_id,terms,letter_text,sign_token) values ($1,$2,$3,$4) returning id`,
-      [id, JSON.stringify({ ...terms, review }), text, newToken()]);
+      [id, JSON.stringify({ ...terms, review, request: current.offer?.terms.request }), text, newToken()]);
     return created.id;
   });
 }
 
 const reviewerName = z.string().trim().min(2).max(offerConfig.maxNameLength);
+// Named like the form fields, so an error says which one to check.
+const Manager = z.object({ manager_name: reviewerName, manager_email: z.string().trim().toLowerCase().pipe(z.email()) });
+export const requestUntil = (request: TermsRequest) => Date.parse(request.sent_at) + offerConfig.linkDays * 86_400_000;
+
+/** Emails the hiring manager a private link to the form. Asking again replaces the link. */
+export async function requestTerms(db: Db, id: string, form: FormData) {
+  const { manager_name, manager_email } = Manager.parse(Object.fromEntries(form));
+  const request: TermsRequest = { token: newToken(), name: manager_name, email: manager_email, sent_at: new Date().toISOString() };
+  const person = await db.tx(async t => {
+    const { person, offer } = await lookup(t, id, true);
+    if (!eligible(person)) throw new OfferError("Complete every interview round first.");
+    if (offer && offer.status !== "draft") throw new OfferError(stale);
+    if (offer) await t.query("update offers set terms=$2 where id=$1", [offer.id, JSON.stringify({ ...offer.terms, request })]);
+    else await t.query("insert into offers (application_id,terms,sign_token) values ($1,$2,$3)", [id, JSON.stringify({ request }), newToken()]);
+    return person;
+  });
+  await sendEmail({
+    applicationId: id, dedupeKey: "offer-terms:" + sha256(request.token), to: request.email,
+    ...termsEmail({ manager: request.name, candidate: person.full_name, job: person.title, token: request.token, until: utc(new Date(requestUntil(request))) }),
+  });
+}
+
+/** What the hiring manager's link opens. Null when the link is wrong, old, replaced or withdrawn. */
+export async function readRequest(db: Db, token: string) {
+  if (!/^[a-zA-Z0-9_-]{32}$/.test(token)) return null;
+  const [row] = await db.query<{ application_id: string }>(
+    "select application_id from offers where status <> 'withdrawn' and terms->'request'->>'token'=$1", [token]);
+  if (!row) return null;
+  const { person, offer } = await lookup(db, row.application_id);
+  const request = offer?.terms.request;
+  if (!request || request.token !== token || Date.now() >= requestUntil(request)) return null;
+  if (offer.status === "draft" && !eligible(person)) return null;
+  return { id: row.application_id, person, offer, request };
+}
+
 export function needsReason(review: Review) {
-  if (!review.check) return review.source !== "Standard letter";
-  return review.check.flags.length > 0 || review.check.confidence === "low" || review.confidence === "low";
+  return Boolean(review.check && (review.check.flags.length > 0 || review.check.confidence === "low"));
 }
 
 export async function approve(db: Db, id: string, revision: string, form: FormData) {
@@ -82,10 +117,10 @@ export async function approve(db: Db, id: string, revision: string, form: FormDa
     const terms = Terms.safeParse(offer.terms);
     const review = offer.terms.review;
     if (!terms.success || person.full_name !== review?.candidate || person.email !== review.recipient ||
-      !matchesTerms(offer.letter_text, person, terms.data)) {
+      !offer.letter_text || !matchesTerms(offer.letter_text, person, terms.data)) {
       throw new OfferError("The profile, start date or letter needs a new draft. Edit the terms and draft again.");
     }
-    if (needsReason(review) && !reason) throw new OfferError("Explain how you verified the promises in this letter.");
+    if (needsReason(review) && !reason) throw new OfferError("Explain why the flagged terms are fine.");
     await transition(t, { applicationId: id, to: "offer", actor: { type: "human", name: reviewer },
       reason: ["Cleared interviews and approved the offer.", review.warning, reason].filter(Boolean).join(" ") });
     await t.query(
@@ -117,8 +152,8 @@ export async function deliver(db: Db, id: string, revision: string) {
   const recipient = offer.terms.review?.recipient ?? person.email;
   if (!signed) {
     await sendEmail({
-      applicationId: id, dedupeKey: "offer:" + revision, to: recipient, subject: "Your offer from Niural",
-      text: `Dear ${candidate},\n\nWe’re pleased to offer you the role of ${offer.terms.job_title} at Niural. Please review and sign before ${utc(new Date(signBy))}. Keep this link private.\n\n${config.appUrl()}/offer/${offer.sign_token}\n\nNiural Hiring Team`,
+      applicationId: id, dedupeKey: "offer:" + revision, to: recipient,
+      ...offerEmail({ candidate, job: offer.terms.job_title, token: offer.sign_token, signBy: utc(new Date(signBy)) }),
     });
     return;
   }
@@ -162,7 +197,7 @@ export async function readLink(db: Db, token: string, lock = false) {
   const valid = offer.status === "sent" ? person.status === "offer" && Date.now() < signBy
     : offer.status === "signed" && Date.now() < expires;
   if (!valid) return null;
-  return { offer, candidate: offer.terms.review?.candidate ?? person.full_name, signBy, expires };
+  return { offer, letter: offer.letter_text, candidate: offer.terms.review?.candidate ?? person.full_name, signBy, expires };
 }
 
 const normalized = (s: string) => s.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();

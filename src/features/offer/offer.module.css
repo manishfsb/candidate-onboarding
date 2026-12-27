@@ -22,7 +22,6 @@
 .fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .pay { grid-template-columns: minmax(0,1fr) auto auto; gap: 10px; }
 .pay p { grid-column: 1 / -1; }
-.facts { list-style: disc; padding-left: 18px; font-size: 14px; }
 .panel form { max-width: 920px; }
 .stack label { font-size: 14px; font-weight: 550; min-width: 0; }
 .stack label span, .muted { color: var(--sub); font-weight: 400; }
@@ -38,14 +37,13 @@
 .consent { display: flex; gap: 10px; align-items: flex-start; }
 .stack .consent { font-weight: 400; cursor: pointer; }
 .consent input { flex: none; margin-top: 2px; width: 18px; height: 18px; accent-color: var(--blue); }
+.ask { border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 20px; }
 .buttons button {
   padding: 11px 18px; min-height: 44px; border-radius: 8px; font-size: 14px;
   font-weight: 620; cursor: pointer;
 }
 .primary { background: var(--blue); color: white; }
 .primary:enabled:hover { background: #1d3ca4; }
-.secondary { border: 1px solid var(--line); color: var(--blue); }
-.secondary:hover { background: #edf2ff; }
 .danger { background: #a52b24; color: white; }
 .buttons button:disabled { opacity: .6; cursor: wait; }
 .review { grid-template-columns: minmax(0, 1.5fr) minmax(290px, 1fr); align-items: start; gap: 24px; }

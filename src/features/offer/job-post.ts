@@ -1,13 +1,11 @@
 import type { Db } from "@/lib/db";
 import snapshot from "@/lib/db/fixtures/niural-jobs.json";
-import { ScreeningResult } from "@/lib/contracts";
 import type { Region } from "./letter";
 
 /** What the job post says about pay. `kind` is "target" when the amount includes commission, so it is not base pay. */
 export interface Pay { quote: string; low: number; high: number; kind: "year" | "hour" | "target" }
 
 export interface JobPost {
-  summary: string;
   pay: Pay | null;
   equity: boolean;
   /** Empty when the post names several places, so a person has to choose. */
@@ -47,7 +45,6 @@ export function readPost(job: { id: string; location: string; summary: string; r
   ];
   const several = / or /i.test(job.location);
   return {
-    summary: job.summary,
     pay: findPay(lines),
     equity: lines.some(({ text }) => offersEquity(text)),
     location: several ? "" : job.location,
@@ -56,18 +53,11 @@ export function readPost(job: { id: string; location: string; summary: string; r
   };
 }
 
-/** The job post, and what the candidate's resume says. Screening opinions such as the score are left out. */
-export async function loadJobPost(db: Db, applicationId: string): Promise<{ post: JobPost; facts: string[] }> {
+export async function loadJobPost(db: Db, applicationId: string): Promise<JobPost> {
   const [job] = await db.query<Parameters<typeof readPost>[0]>(
     `select j.id, j.location, j.summary, j.responsibilities, j.requirements
      from applications a join jobs j on j.id=a.job_id where a.id=$1`, [applicationId]);
-  const [screening] = await db.query<{ result: unknown }>(
-    "select result from screenings where application_id=$1 order by id desc limit 1", [applicationId]);
-  const resume = ScreeningResult.safeParse(screening?.result).data;
-  return {
-    post: readPost(job),
-    facts: resume ? [...new Set([...resume.achievements, ...resume.skills, ...resume.employers].map((f) => f.trim()).filter(Boolean))].slice(0, 30) : [],
-  };
+  return readPost(job);
 }
 
 /** Our guess at a usual startup grant. The job posts promise equity but give no amounts. */

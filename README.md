@@ -28,9 +28,9 @@ Useful to know:
 
 ## Offers and signatures
 
-Open a candidate profile after all required interview rounds are completed. The form starts from the job post: the title, the place, equity if the post offers it, and the highest pay in the range. On-target earnings include commission, so a person enters the base pay for those roles. A reviewer completes the form, confirms clearance and approves the exact letter.
+When all required interview rounds are complete, the recruiter emails the hiring manager a private form link from the candidate's profile. The manager needs no login. The form starts from the job post: the title, the place, equity if the post offers it, and the highest pay in the range. On-target earnings include commission, so a person enters the base pay for those roles. The manager confirms the terms, sees the finished letter and approves it, which emails the candidate. The recruiter can also do all of this on the profile. The link works for 14 days, for one candidate. Asking again or withdrawing the offer ends it.
 
-Every letter uses one template with the logo, compensation, benefits, employment and condition sections. US letters have at-will and Form I-9 wording. Letters for other countries refer to local labor law. Claude writes one personal paragraph from the resume and the role, and names the resume facts it used. Code checks that those facts exist, that the paragraph has no numbers or links, and that the rest matches the template word for word. A second Claude call quotes possible extra promises or unsupported claims. The benefits, equity and legal wording are samples and need a lawyer's review before real use. Reviewers can replace the draft with a standard letter. They must explain their approval of any Claude draft with a flag, low confidence or a missing promise check. The activity history records their reason. Codex helped implement and test this phase.
+Every letter uses one template with the logo, compensation, benefits, employment and condition sections. US letters have at-will and Form I-9 wording. Letters for other countries refer to local labor law. Code fills in the template and checks the exact text again before sending. Claude checks what the manager typed for contradictions, vague promises and notes that a candidate should not see. It quotes each problem, and the approver must explain why a flagged term is fine. The history records that reason. The benefits, equity and legal wording are samples and need a lawyer's review before real use. Codex and Claude helped implement and test this phase.
 
 The custom signing page keeps the letter, approval and signature in one database transaction history without requiring another account or a signing vendor. The emailed link is private. Anyone with it can read the letter and type the displayed name. This demonstrates consent and record integrity with mock people, without independent identity verification. Keep the admin outbox and request logs private. Set `APP_URL` to the public origin and use HTTPS when deployed.
 
@@ -44,7 +44,7 @@ With the server stopped, run `node --import tsx src/features/offer/seed-local.ts
 DATABASE_URL= SUPABASE_URL= SUPABASE_SECRET_KEY= GOOGLE_CLIENT_ID= GOOGLE_CLIENT_SECRET= GOOGLE_REFRESH_TOKEN= DEMO_INBOX= APP_URL=http://localhost:3003 npm run dev -- --port 3003
 ```
 
-Open the mock signing link on the profile. With Google credentials enabled the shared adapter sends via Gmail. Without an Anthropic key, the standard letter and a visible manual check replace the two Claude calls. These fallbacks allow testing without contacting anyone.
+Open the mock signing link on the profile. With Google credentials enabled the shared adapter sends via Gmail. Without an Anthropic key, the letter is the same and a warning asks for a manual check of the typed terms. These fallbacks allow testing without contacting anyone.
 
 - Run `npm test -- tests/offer.test.ts` for isolated database tests.
-- Run `node --import tsx --env-file-if-exists=.env.local src/features/offer/eval.ts` for six rule checks and, with a key, four draft and eight promise checks on made-up data. They include a hostile resume and a hostile job post.
+- Run `node --import tsx --env-file-if-exists=.env.local src/features/offer/eval.ts` for six rule checks and, with a key, eleven checks of typed terms on made-up data, including hostile text.

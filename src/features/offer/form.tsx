@@ -3,13 +3,12 @@
 import { useState, useTransition, type ReactNode } from "react";
 import s from "./offer.module.css";
 
-export function OfferForm({ action, children, intent, label, busy, standard, danger }: {
+export function OfferForm({ action, children, intent, label, busy, danger }: {
   action: (form: FormData) => Promise<string>;
   children?: ReactNode;
   intent: string;
   label: string;
   busy: string;
-  standard?: boolean;
   danger?: boolean;
 }) {
   const [pending, start] = useTransition();
@@ -35,7 +34,6 @@ export function OfferForm({ action, children, intent, label, busy, standard, dan
         <button className={danger ? s.danger : s.primary} type="submit" name="intent" value={intent}>
           {pending ? busy : label}
         </button>
-        {standard && <button className={s.secondary} type="submit" name="intent" value="standard">Use standard letter</button>}
       </div>
     </fieldset>
   </form>;

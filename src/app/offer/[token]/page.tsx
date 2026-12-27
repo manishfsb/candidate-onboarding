@@ -21,7 +21,7 @@ export default async function OfferPage({ params }: { params: Promise<{ token: s
       <p>Use the latest link in your email. If it still doesn’t open, ask the hiring team for a new link.</p>
     </div>
   </div>;
-  const { offer, candidate, signBy, expires } = link;
+  const { offer, letter, candidate, signBy, expires } = link;
   const signed = offer.status === "signed";
 
   return <div className={s.portal}>
@@ -33,7 +33,7 @@ export default async function OfferPage({ params }: { params: Promise<{ token: s
       <p className={s.muted}>{signed ? "Signed" : "Issued"} {utc(signed ? offer.signed_at : offer.sent_at)}</p>
     </div>
     <div className={s.columns}>
-      <LetterView text={offer.letter_text} signature={signed ? { name: offer.signature_name, at: offer.signed_at } : undefined}/>
+      <LetterView text={letter} signature={signed ? { name: offer.signature_name, at: offer.signed_at } : undefined}/>
       <aside className={s.card}>
         {signed ? <div className={s.stack} role="status">
           <h2>Offer accepted</h2>

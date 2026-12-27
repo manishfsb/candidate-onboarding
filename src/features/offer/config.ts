@@ -3,7 +3,6 @@ export const offerConfig = {
   maxSalary: 999_999_999_999,
   maxTermLength: 2000,
   maxNameLength: 200,
-  maxProseLength: 700,
 };
 
 export const today = () => new Date().toISOString().slice(0, 10);
