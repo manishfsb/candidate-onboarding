@@ -22,7 +22,7 @@
 .fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .pay { grid-template-columns: minmax(0,1fr) auto auto; gap: 10px; }
 .pay p { grid-column: 1 / -1; }
-.panel form { max-width: 920px; }
+.panel form:not(:has(.write)) { max-width: 920px; }
 .stack label { font-size: 14px; font-weight: 550; min-width: 0; }
 .stack label span, .muted { color: var(--sub); font-weight: 400; }
 .muted { font-size: 13px; }
@@ -49,7 +49,7 @@
 .review { grid-template-columns: minmax(0, 1.5fr) minmax(290px, 1fr); align-items: start; gap: 24px; }
 .paper {
   font: 16px/1.6 Georgia, serif; letter-spacing: 0; white-space: pre-wrap;
-  display: grid; gap: 15px; align-content: start;
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 15px; align-content: start;
   padding: clamp(18px, 2.5vw, 36px); border: 1px solid var(--line); border-radius: 12px;
   background: white; color: #202c40;
 }
@@ -116,6 +116,33 @@
   .portal .paper, .card { border: none; box-shadow: none; padding: 10px 0; }
   .card { break-inside: avoid; }
 }
-.panel:has(> .edit[open]) .review form, .answer:has(> .edit[open]) .review form { display: none; }
+.edit { margin-bottom: 14px; }
+.edit summary { cursor: pointer; color: var(--blue); font-weight: 600; padding-block: 8px; width: fit-content; }
+.edit[open] summary span:first-child, .edit:not([open]) summary span:last-child, .edit[open] + .review { display: none; }
+
+/* The editable letter. Each wrapper repeats the typed text, invisible, so the field is as wide and tall as its words. */
+.write + .stack { position: sticky; top: 24px; }
+.blank, .blankArea, .choice, .sample { background: #edf2ff; border-bottom: 1.5px solid #7f97e6; border-radius: 4px 4px 0 0; }
+.blank, .choice { display: inline-grid; max-width: 100%; vertical-align: baseline; }
+.blank { overflow: hidden; }
+.blankArea { display: grid; margin-top: 4px; }
+.blank::after, .blankArea::after { content: attr(data-value); visibility: hidden; grid-area: 1 / 1; padding: 0 5px; }
+.blank::after { white-space: pre; min-height: 1.6em; }
+.blankArea::after { white-space: pre-wrap; padding-block: 4px; }
+.blank input, .blankArea textarea { grid-area: 1 / 1; width: 100%; min-width: 0; padding: 0 5px; font: inherit; color: var(--ink); background: none; }
+.blankArea textarea { padding-block: 4px; resize: none; overflow: hidden; }
+.choice { position: relative; }
+.choice select { font: inherit; color: var(--ink); background: none; appearance: none; padding: 0 20px 0 5px; cursor: pointer; }
+.choice::after { content: "▾"; position: absolute; right: 5px; color: var(--blue); pointer-events: none; }
+.write :is(input, textarea)::placeholder { color: #53627b; font-style: italic; opacity: 1; }
+.write :is(.blank, .blankArea, .choice):hover { background: #dfe8ff; }
+.write :is(.blank, .blankArea, .choice):focus-within { background: white; outline: 2px solid #577cfa; outline-offset: 1px; }
+.write :is(input, textarea, select):focus-visible { outline: none; }
+.sample { padding: 0 5px; }
+/* The date reads as in the letter until someone edits it. */
+.date { min-width: 9.5em; cursor: pointer; }
+.date:not(:focus-within)::after { visibility: visible; }
+.date input { cursor: pointer; }
+.date:not(:focus-within) input { opacity: 0; }
 .panel > details > p, .answer > details > p { margin-bottom: 14px; }
 @media(max-width: 980px) { .panel { scroll-margin-top: 116px; } }

@@ -76,18 +76,21 @@ const sections: Record<Region, { benefits: string; employment: [string, string];
   },
 };
 
-/** The same letter for everyone. Only the form's answers change. */
-export function template(person: Profile, t: LetterTerms) {
-  const pay = t.base_salary.toLocaleString("en-US", { maximumFractionDigits: 2 });
-  const start = new Date(t.start_date).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
-  const { benefits, employment, conditions } = sections[t.region];
+export const FIELDS = ["job_title", "work_location", "start_date", "manager_name", "manager_email", "currency", "base_salary", "pay_period", ...FREE_TEXT] as const;
+type Answers = Record<(typeof FIELDS)[number] | "full_name", string>;
+/** Marks where each answer goes, such as {{job_title}}. The editable letter puts a field there. */
+export const BLANKS = Object.fromEntries(["full_name", ...FIELDS].map(key => [key, `{{${key}}}`])) as Answers;
+
+/** The paragraphs of the letter. The same for everyone. Only the answers change. */
+export function wording(t: Answers, region: Region): string[] {
+  const { benefits, employment, conditions } = sections[region];
   return [
-    `Dear ${person.full_name},`,
-    `We are pleased to offer you the position of ${t.job_title} at Niural. Your work location is ${t.work_location}. Your start date is ${start}, and you will report to ${t.manager_name} (${t.manager_email}).`,
+    `Dear ${t.full_name},`,
+    `We are pleased to offer you the position of ${t.job_title} at Niural. Your work location is ${t.work_location}. Your start date is ${t.start_date}, and you will report to ${t.manager_name} (${t.manager_email}).`,
     team,
     confidential,
     "Compensation",
-    `Base pay. Your starting pay is ${t.currency} ${pay} per ${t.pay_period}, less applicable taxes.`,
+    `Base pay. Your starting pay is ${t.currency} ${t.base_salary} per ${t.pay_period}, less applicable taxes.`,
     `Pay structure. ${t.compensation_structure}`,
     t.bonus && `Bonus. ${t.bonus}`,
     t.equity && `Equity. ${t.equity}`,
@@ -101,7 +104,16 @@ export function template(person: Profile, t: LetterTerms) {
     `If you have questions, please contact ${t.manager_name} before signing. To accept this offer, please sign this letter.`,
     "We look forward to working with you.",
     "Sincerely,\nNiural Hiring Team",
-  ].filter(Boolean).join("\n\n");
+  ].filter(Boolean);
+}
+
+export function template(person: Profile, t: LetterTerms) {
+  return wording({
+    ...t, full_name: person.full_name,
+    base_salary: t.base_salary.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(t.base_salary) ? 0 : 2, maximumFractionDigits: 2 }),
+    start_date: new Date(t.start_date).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" }),
+    bonus: t.bonus ?? "", equity: t.equity ?? "", custom_terms: t.custom_terms ?? "",
+  }, t.region).join("\n\n");
 }
 
 export const matchesTerms = (text: string | null, person: Profile, terms: LetterTerms) => text === template(person, terms);

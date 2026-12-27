@@ -21,7 +21,8 @@ function message(error: unknown) {
 async function run(db: Db, id: string, revision: string, form: FormData, link?: string): Promise<string> {
   const intent = form.get("intent");
   if (intent === "draft") {
-    const raw = String(form.get("base_salary"));
+    const typed = String(form.get("base_salary")).trim();
+    const raw = /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(typed) ? typed.replaceAll(",", "") : typed;
     if (!/^\d+(\.\d{1,2})?$/.test(raw)) return "Enter base pay as a positive amount with up to two decimal places.";
     await saveDraft(db, id, revision, Terms.parse({ ...Object.fromEntries(form), base_salary: Number(raw) }), link);
   } else if (intent === "ask") {

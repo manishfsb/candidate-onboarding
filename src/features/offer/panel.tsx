@@ -4,7 +4,7 @@ import { sha256 } from "@/lib/crypto";
 import { getDb } from "@/lib/db";
 import { manage } from "./actions";
 import { deadlines, offerConfig, utc } from "./config";
-import { DraftReview } from "./draft-review";
+import { DraftReview, EditLetter } from "./draft-review";
 import { OfferForm } from "./form";
 import { loadJobPost } from "./job-post";
 import { LetterView } from "./letter-view";
@@ -16,12 +16,12 @@ function Reviewer() {
   return <label>Your name<input required minLength={2} maxLength={offerConfig.maxNameLength} name="reviewer" autoComplete="name"/></label>;
 }
 
-/** Emails a private form link, so the hiring manager needs no login. */
+/** Emails a private link, so the hiring manager needs no login. */
 function AskManager({ request, delivery, suggested, action }: {
   request?: TermsRequest; delivery?: { status: string; is_mock: boolean }; suggested?: { name: string; email: string }; action: (data: FormData) => Promise<string>;
 }) {
   const start = request ?? suggested;
-  const form = <OfferForm intent="ask" label={request ? "Send a new link" : "Email the form"} busy="Sending…" action={action}>
+  const form = <OfferForm intent="ask" label={request ? "Send a new link" : "Email the letter"} busy="Sending…" action={action}>
     <div className={s.fields}>
       <label>Hiring manager<input name="manager_name" required minLength={2} maxLength={offerConfig.maxNameLength} defaultValue={start?.name}/></label>
       <label>Email<input name="manager_email" type="email" required defaultValue={start?.email}/></label>
@@ -31,13 +31,13 @@ function AskManager({ request, delivery, suggested, action }: {
     <h3>Ask the hiring manager</h3>
     {request ? <>
       {delivery?.status !== "sent" ? <p className={s.warning}>The email to {request.name} · {request.email} {["sending", "stuck"].includes(delivery?.status ?? "") ? "may not have arrived" : "did not go out"}. Send a new link.</p>
-        : <p>{delivery.is_mock && <><MockLabel/> </>}The form was emailed to {request.name} · {request.email} · {utc(new Date(request.sent_at))}. The link works until {utc(new Date(requestUntil(request)))}.</p>}
+        : <p>{delivery.is_mock && <><MockLabel/> </>}The letter was emailed to {request.name} · {request.email} · {utc(new Date(request.sent_at))}. The link works until {utc(new Date(requestUntil(request)))}.</p>}
       <details className={s.details}><summary>Ask again or ask someone else</summary>
         <p className={s.muted}>The earlier link stops working.</p>{form}
       </details>
       <p className={s.muted}>Until the offer is sent, {request.name} can change the terms and approve the letter.</p>
       <OfferForm intent="revoke" label="Turn off this link" busy="Turning off…" danger action={action}/>
-    </> : <><p className={s.muted}>They get a private link to confirm the terms, see the letter and approve it. No login is needed.</p>{form}</>}
+    </> : <><p className={s.muted}>They get a private link to fill in the letter, see the PDF and approve it. No login is needed.</p>{form}</>}
   </div></div>;
 }
 
@@ -75,17 +75,14 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
         <p className={s.muted}>Available after all interview rounds are complete ({person.done} of {person.needed}).</p>
         : !offer || waiting ? <>
           <AskManager request={request} delivery={asked} suggested={lastInterviewer} action={action}/>
-          <details className={s.details}><summary>Fill in the form yourself</summary>
-            <TermsForm title={person.title} post={post} action={action} label="Create the letter"/>
+          <details className={s.details}><summary>Fill in the letter yourself</summary>
+            <TermsForm candidate={person.full_name} title={person.title} post={post} action={action} label="Create the letter"/>
           </details>
         </>
         : draft ? <>
           {request && <AskManager request={request} delivery={asked} action={action}/>}
+          <EditLetter><TermsForm terms={offer.terms} candidate={person.full_name} title={person.title} post={post} action={action} label="Update the letter"/></EditLetter>
           <DraftReview offer={offer} post={post} pdf={pdf} action={action}><Reviewer/></DraftReview>
-          <details className={`${s.details} ${s.edit}`}><summary>Edit terms and replace draft</summary>
-            <p className={s.muted}>Replace the draft to apply changes, or close this section to review the saved letter.</p>
-            <TermsForm terms={offer.terms} title={person.title} post={post} action={action} label="Replace draft"/>
-          </details>
           {!request && <details className={s.details}><summary>Send this draft to the hiring manager</summary>
             <AskManager suggested={lastInterviewer} action={action}/>
           </details>}
