@@ -106,7 +106,11 @@ describe("who is on the list", () => {
     expect(kinds({ interviews, offer: offer({ created_at: ago(30) }) })).toEqual(["you:offer_draft"]);
     const sent = (hours: number) => kinds({ status: "offer", interviews, offer: offer({ status: "sent", sent_at: ago(hours) }) });
     expect(sent(5)).toEqual([]);
-    expect(sent(30)).toEqual(["others:offer_unsigned"]);
+    expect(sent(6.9 * 24)).toEqual([]); // time to think
+    expect(sent(7 * 24)).toEqual(["others:offer_unsigned"]);
+    // The start date closes the link sooner than the usual 14 days.
+    expect(kinds({ status: "offer", interviews, offer: offer({ status: "sent", sent_at: ago(5), terms: { start_date: "2026-12-29" } }) })).toEqual(["others:offer_unsigned!"]);
+    expect(kinds({ status: "offer", offer: offer({ status: "sent", sent_at: ago(30) }), unsent: [{ kind: "offer", channel: "email", status: "failed", subject: "Your offer", attempted_at: ago(30) }] })).toEqual(["you:message_failed"]);
     expect(sent(12 * 24)).toEqual(["others:offer_unsigned!"]);
     expect(sent(15 * 24)).toEqual(["you:offer_expired!"]);
   });
@@ -141,6 +145,8 @@ describe("who is on the list", () => {
       for (const screening_state of ["pending", "running", "done", "failed"] as const)
         for (const o of offers)
           for (const rounds of [[], ...states.map((s) => [interview(s)]), ...states.map((s) => [interview(), interview({ ...s, round: 2 }), interview({ ...s, round: 3 })])]) {
+            // Someone with an open offer has time to think. That has its own test.
+            if (status === "offer" && o?.status === "sent") continue;
             seen++;
             expect(findNeeds(person({ status, screening_state, offer: o, interviews: rounds }), now).length, JSON.stringify({ status, screening_state, o, rounds })).toBeGreaterThan(0);
           }
@@ -172,7 +178,7 @@ describe("the daily message", () => {
   let db: Db;
   beforeAll(async () => { db = await openLocal(); await migrate(db); await seedDemo(db); get.db = db; });
   beforeEach(async () => {
-    for (const key of ["SLACK_BOT_TOKEN", "SLACK_HR_CHANNEL", "ANTHROPIC_API_KEY", "CRON_SECRET"]) vi.stubEnv(key, "");
+    for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN", "DEMO_INBOX", "ANTHROPIC_API_KEY", "CRON_SECRET"]) vi.stubEnv(key, "");
     await db.query("delete from messages");
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
@@ -199,9 +205,9 @@ describe("the daily message", () => {
     expect(await at(`${day}T16:00:00Z`)).toBe("sent");
     expect(await at(`${day}T17:00:00Z`)).toBe("already sent");
     expect(await at(`${next}T16:00:00Z`)).toBe("sent");
-    const sent = await db.query<{ channel: string; body: string }>("select channel, body from messages order by created_at");
+    const sent = await db.query<{ channel: string; recipient: string; body: string }>("select channel, recipient, body from messages order by created_at");
     expect(sent).toHaveLength(2);
-    expect(sent[0]).toMatchObject({ channel: "slack" });
+    expect(sent[0]).toMatchObject({ channel: "email", recipient: "recruiting@example.com" });
     expect(sent[0].body).toContain("Start here");
   });
 
@@ -262,6 +268,8 @@ describe("the daily message", () => {
     expect(text).toContain("11 candidates are held up");
     expect(text).toContain("1. 6 people have no interview being arranged. The longest wait is 2 days.");
     expect(text.match(/no interview being arranged/g)).toHaveLength(1);
+    expect(text).toContain("Person 0, Person 1, Person 2, Person 3, Person 4, Person 5\n");
+    expect(text).toContain("/admin/candidates?stage=third");
   });
 
   it("names each person once and leaves nobody out", () => {

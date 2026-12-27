@@ -1,12 +1,15 @@
 import { z } from "zod";
+import { stageKeys, stages } from "@/features/dashboard/stages";
 import { generateObject } from "@/lib/adapters/ai";
-import { sendSlack } from "@/lib/adapters/messages";
+import { googleHeaders } from "@/lib/adapters/google-auth";
+import { requestJson } from "@/lib/adapters/http";
+import { sendEmail } from "@/lib/adapters/messages";
 import { config, isLive } from "@/lib/config";
 import { getDb } from "@/lib/db";
 import { limits } from "./config";
 import { ageOf, foldRows, needsYou, profileOf, type ListRow, type Waiting } from "./index";
 
-/** The daily message to the recruiters. Rules decide who is on it. Claude only says where to start, and why. */
+/** The daily email to the recruiting inbox. Rules decide who is on it. Claude only says where to start, and why. */
 
 export interface Pick { row: ListRow; why: string }
 
@@ -101,13 +104,25 @@ export async function whereToStart(list: Waiting[], now: Date): Promise<{ picks:
   }
 }
 
-const link = ({ people: [first], text }: ListRow) => config.appUrl() + (text ? "/admin/candidates" : profileOf(first));
+/** A folded row opens the board at their stage, when they are all in the same one. */
+function link({ people, text }: ListRow): string {
+  const [first] = people;
+  if (!text) return config.appUrl() + profileOf(first);
+  const stage = people.every((p) => p.stage === first.stage) && stageKeys.find((key) => stages[key] === first.stage);
+  return `${config.appUrl()}/admin/candidates${stage ? `?stage=${stage}` : ""}`;
+}
+
+/** The people behind a folded row, so the reader knows who it is about. */
+const namesOf = ({ people, text }: ListRow) =>
+  text ? `\n   ${people.slice(0, limits.digestNames).map((p) => p.name).join(", ")}${people.length > limits.digestNames ? ` and ${people.length - limits.digestNames} more` : ""}` : "";
 
 function lineOf(row: ListRow, now: Date): string {
   const need = needOf(row);
   const more = row.people[0].needs.length - 1;
-  return `• ${need.urgent ? "Urgent: " : ""}${headed(row, textOf(row), now)}${!row.text && more ? ` And ${more} more.` : ""}\n   Next: ${row.suggestion ?? need.suggestion}\n   ${link(row)}`;
+  return `• ${need.urgent ? "Urgent: " : ""}${headed(row, textOf(row), now)}${!row.text && more ? ` And ${more} more.` : ""}${namesOf(row)}\n   Next: ${row.suggestion ?? need.suggestion}\n   ${link(row)}`;
 }
+
+const subjectOf = (list: Waiting[]) => `Needs you today: ${list.length} ${list.length === 1 ? "candidate is" : "candidates are"} held up`;
 
 export function digestText(list: Waiting[], { picks }: { picks: Pick[] }, now: Date): string {
   const picked = new Set(picks.flatMap(({ row }) => row.people));
@@ -115,13 +130,13 @@ export function digestText(list: Waiting[], { picks }: { picks: Pick[] }, now: D
   const shown = rest.slice(0, limits.digestLines);
   const part = (title: string, group: "you" | "others") => {
     const lines = shown.filter((row) => row.people[0].needs[0].group === group).map((row) => lineOf(row, now));
-    return lines.length ? [`${title}\n${lines.join("\n")}`] : [];
+    return lines.length ? [title, ...lines] : [];
   };
   const start = ({ row, why }: Pick, n: number) =>
-    `${n + 1}. ${headed(row, why, now)}\n   Next: ${row.suggestion ?? needOf(row).suggestion}\n   ${link(row)}`;
+    `${n + 1}. ${headed(row, why, now)}${namesOf(row)}\n   Next: ${row.suggestion ?? needOf(row).suggestion}\n   ${link(row)}`;
   return [
-    `Needs you today: ${list.length} ${list.length === 1 ? "candidate is" : "candidates are"} held up.`,
-    `Start here\n${picks.map(start).join("\n")}`,
+    `${subjectOf(list)}.`,
+    "Start here", ...picks.map(start),
     ...part("Also waiting for you", "you"),
     ...part("Waiting for someone else", "others"),
     ...(rest.length > shown.length ? [`And ${rest.length - shown.length} more.`] : []),
@@ -136,17 +151,23 @@ function clock(now: Date) {
   return { day: `${part.year}-${part.month}-${part.day}`, hour: Number(part.hour) };
 }
 
+/** The Google account that sends every email is the recruiting inbox. Its main calendar carries its address. */
+export async function recruitingInbox(): Promise<string> {
+  if (!isLive.google()) return "recruiting@example.com";
+  const { id } = await requestJson<{ id?: string }>("Google Calendar", "https://www.googleapis.com/calendar/v3/calendars/primary", { headers: await googleHeaders() });
+  if (!id?.includes("@")) throw new Error("Google did not say which address the recruiting account has");
+  return id;
+}
+
 export type DigestResult = { result: "sent" | "too early" | "already sent" | "nothing waits"; people?: number };
 
 /**
- * Sends one message a day to the HR channel in Slack. A timer can call this as often as it likes:
+ * Sends one email a day to the recruiting inbox. A timer can call this as often as it likes:
  * the message has one key per day. A failed one is sent again on the next call.
  */
 export async function sendDigest(now = new Date()): Promise<DigestResult> {
   const { day, hour } = clock(now);
   if (hour < limits.digestHour) return { result: "too early" };
-  const channel = process.env.SLACK_HR_CHANNEL?.trim();
-  if (!channel && isLive.slack()) throw new Error("SLACK_HR_CHANNEL is empty");
   const db = await getDb();
   const dedupeKey = `needs-you:${day}`;
   // Asked first, so a repeated call does not pay for Claude again.
@@ -155,6 +176,6 @@ export async function sendDigest(now = new Date()): Promise<DigestResult> {
   const list = await needsYou(db, now);
   if (!list.length) return { result: "nothing waits" };
   const text = digestText(list, await whereToStart(list, now), now);
-  const sent = await sendSlack({ to: channel || "hr-channel", text, dedupeKey });
+  const sent = await sendEmail({ to: await recruitingInbox(), subject: subjectOf(list), text, dedupeKey });
   return sent === "sent" ? { result: "sent", people: list.length } : { result: "already sent" };
 }

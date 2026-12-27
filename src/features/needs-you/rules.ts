@@ -176,7 +176,7 @@ export function findNeeds(p: Facts, now: Date): Need[] {
       const { signBy } = deadlines(sent_at, terms.start_date!);
       const left = (signBy - now.getTime()) / HOUR;
       if (left <= 0) add({ kind: "offer_expired", group: "you", urgent: true, since: new Date(signBy), section: "offer", text: "The offer was not signed in time, so the link has stopped working.", suggestion: "Talk to them, then withdraw it or prepare a new one." });
-      else if (waited(sent_at) || left <= limits.signingHours) add({
+      else if (hours(sent_at) >= limits.offerDays * 24 || left <= limits.signingHours) add({
         kind: "offer_unsigned", group: "others", urgent: left <= limits.signingHours, since: sent_at, section: "offer",
         text: `${p.name} has not signed the offer. It closes on ${longDate(new Date(signBy).toISOString().slice(0, 10))}.`, suggestion: "Call them and ask if they have questions." });
     }
@@ -213,6 +213,8 @@ export function findNeeds(p: Facts, now: Date): Need[] {
   /** The last safety net: nobody can sit in a stage unseen, whatever the rules above missed. */
   function quiet() {
     if (["onboarded", "rejected"].includes(p.status)) return;
+    // The candidate has time to think. `offer` speaks up when it is over.
+    if (p.status === "offer" && p.offer?.status === "sent") return;
     if (p.interviews.some((i) => i.status === "confirmed" && i.ends_at && i.ends_at > now && !i.not_held_at)) return;
     const since = last([p.stage_since, p.screening_started_at, p.offer?.created_at, p.offer?.sent_at, p.offer?.terms.request?.sent_at, p.onboarding?.joined_at,
       ...p.interviews.flatMap((i) => [i.created_at, i.offered_at, i.ends_at, i.feedback_at, i.settled_at, ...i.requests.map((r) => r.at)])]);

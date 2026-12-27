@@ -34,7 +34,7 @@ export interface ListRow { people: [Waiting, ...Waiting[]]; text?: string; sugge
 
 /** What a row says about several people at once. Only kinds that happen in bulk are folded. */
 const FOLDED: Partial<Record<Kind, [text: string, suggestion: string]>> = {
-  below_threshold: ["people scored below the pass mark, and nobody has decided yet.", "Read the evidence, then shortlist or reject."],
+  below_threshold: ["people have been in Screened for more than a day, and nobody has decided yet.", "Read the evidence, then shortlist or reject."],
   not_invited: ["people have no interview being arranged.", "Press “Send interview times” on each profile."],
   choose_time: ["people have not chosen an interview time.", "Reminders go out by themselves. Call the ones who already got one."],
   screening_failed: ["applications could not be screened.", "Try again on each profile."],

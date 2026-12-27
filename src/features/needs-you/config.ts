@@ -6,7 +6,9 @@ export const limits = {
   appMinutes: 60,
   /** An unanswered calendar invite matters once the interview is this close. */
   inviteHours: 24,
-  /** An offer that closes this soon is urgent. */
+  /** An offer is a big decision, so nobody is chased for a signature before this. */
+  offerDays: 7,
+  /** An offer that closes this soon is urgent, also before `offerDays`. */
   signingHours: 72,
   /** Open onboarding checks are urgent this long before the first day. */
   startDays: 3,
@@ -16,6 +18,8 @@ export const limits = {
   digestHour: 9,
   digestZone: "America/New_York",
   digestLines: 12,
+  /** Names shown for a folded row. */
+  digestNames: 8,
   /** How many people the message puts first. */
   digestPicks: 3,
 };
