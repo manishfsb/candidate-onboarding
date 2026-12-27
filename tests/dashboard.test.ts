@@ -17,6 +17,7 @@ import { boardMoves } from "@/features/dashboard/overrides";
 import { ProfilePanel } from "@/features/dashboard/panel";
 import { buildTimeline } from "@/features/dashboard/timeline";
 import { readStoredFile } from "@/lib/adapters/storage";
+import { newSession, SESSION_COOKIE } from "@/lib/auth";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import postings from "@/lib/db/fixtures/niural-jobs.json";
 import { seed } from "@/lib/db/seed";
@@ -40,7 +41,7 @@ vi.mock("@/lib/adapters/storage", () => ({
 }));
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const admin = `Basic ${Buffer.from("admin:test-password").toString("base64")}`;
+const admin = () => `${SESSION_COOKIE}=${newSession().value}`;
 let db: Db;
 
 beforeAll(async () => {
@@ -51,7 +52,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  auth.set("authorization", admin);
+  auth.set("cookie", admin());
   await db.query("truncate interviewers, candidates cascade");
   await seedDemo(db);
   vi.clearAllMocks();
@@ -393,9 +394,9 @@ describe("job creation", () => {
 
   it("requires admin access, validates fields, and publishes at most once per submission", async () => {
     const form = new FormData();
-    auth.delete("authorization");
+    auth.delete("cookie");
     await expect(publishJob(null, form)).rejects.toThrow("Not allowed");
-    auth.set("authorization", admin);
+    auth.set("cookie", admin());
     expect(await publishJob(null, form)).toHaveProperty("error");
     for (const [key, value] of Object.entries({
       requestId: id(800), title: "Test job", team: "Engineering", location: "Remote", summary: "Build tools",
@@ -663,7 +664,7 @@ describe("status changes", () => {
   });
 
   it("checks admin access even before validating a change", async () => {
-    auth.delete("authorization");
+    auth.delete("cookie");
     await expect(changeStatus(new FormData())).rejects.toThrow("Not allowed");
     await expect(submit(202, "screened", "shortlisted")).rejects.toThrow("Not allowed");
     expect(await decisions()).toEqual([]);
@@ -690,7 +691,7 @@ function download(applicationId = id(201)) {
 
 describe("private resumes", () => {
   it("checks credentials inside the route before accessing storage", async () => {
-    auth.delete("authorization");
+    auth.delete("cookie");
     expect((await download()).status).toBe(401);
     expect(readStoredFile).not.toHaveBeenCalled();
   });

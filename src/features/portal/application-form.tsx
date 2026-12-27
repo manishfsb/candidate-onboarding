@@ -98,7 +98,7 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
         <h1 tabIndex={-1} ref={successRef} className="text-3xl font-bold tracking-tight">Application received</h1>
         <p className="mt-4">We received your demo submission for {receipt.title}. No details were sent to Niural.</p>
         <p className="mt-3">We keep only the first application for each email address and role. Repeat submissions won’t replace your resume or send another email.</p>
-        <Link href="/" className="mt-6 inline-block font-semibold text-blue-800 underline">View open roles</Link>
+        <Link href="/careers" className="mt-6 inline-block font-semibold text-blue-800 underline">View open roles</Link>
       </section>
     </div>
   );

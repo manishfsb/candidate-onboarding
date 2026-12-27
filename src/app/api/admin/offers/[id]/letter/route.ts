@@ -6,7 +6,7 @@ import { letterOf, lookup } from "@/features/offer/service";
 
 /** The letter for the recruiter. `id` is the application. */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  if (!isAdmin(request.headers.get("authorization"))) return new Response("Sign in to view letters.", { status: 401 });
+  if (!isAdmin(request.headers)) return new Response("Sign in to view letters.", { status: 401 });
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) return letterResponse(request, null);
   const found = await lookup(await getDb(), id).catch(() => null);

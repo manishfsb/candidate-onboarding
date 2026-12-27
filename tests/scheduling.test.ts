@@ -23,6 +23,7 @@ import { settle } from "@/features/scheduling/settle";
 import { findInterview, interviewsOf, needPerson, slotsOf, type Interview } from "@/features/scheduling/store";
 import { currentName, OTHER_US_ZONES, ROLE_ZONES, zoneLabel, zonePlace, zoneShort } from "@/features/scheduling/zones";
 import postings from "@/lib/db/fixtures/niural-jobs.json";
+import { newSession, SESSION_COOKIE } from "@/lib/auth";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import { transition } from "@/lib/status";
 import { seedDemo } from "./helpers/demo";
@@ -121,7 +122,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  auth.set("authorization", `Basic ${Buffer.from("admin:test-password").toString("base64")}`);
+  auth.set("cookie", `${SESSION_COOKIE}=${newSession().value}`);
   vi.spyOn(console, "error").mockImplementation(() => {});
   google.events.clear();
   Object.assign(google, { meetings: [], notified: [], created: [], answer: "needs_action", interviewer: "needs_action", fail: null, loseAnswer: null, onHold: null });
@@ -783,7 +784,7 @@ describe("cancelling", () => {
     expect(google.events.size).toBe(0);
     await startNow(app(3));
     expect(await current(3)).toMatchObject({ status: "awaiting_candidate", offered_at: expect.any(Date) });
-    auth.delete("authorization");
+    auth.delete("cookie");
     await expect(startNow(app(3))).rejects.toThrow("Not allowed");
   });
 });

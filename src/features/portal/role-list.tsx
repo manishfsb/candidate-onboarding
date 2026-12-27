@@ -68,7 +68,7 @@ export function RoleList({ jobs }: { jobs: (Listing & { locations: string[] })[]
         )}
       </div>
       {jobs.length > 0 && !roles.length && (
-        <form action="/" method="get" className="py-6 text-slate-700">
+        <form action="/careers" method="get" className="py-6 text-slate-700">
           No roles match your search.{" "}
           <button type="submit" className="cursor-pointer text-blue-800 underline">Clear filters</button>
         </form>
