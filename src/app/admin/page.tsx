@@ -6,6 +6,7 @@ import { Avatar, Icon } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
 import { boardStage, stages } from "@/features/dashboard/stages";
 import s from "@/features/dashboard/workspace.module.css";
+import { WaitingLists, waitingRows } from "@/features/needs-you/waiting-lists";
 
 const templateTitles = {
   Engineering: "Senior Software Engineer I - Backend",
@@ -23,7 +24,8 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
     if (typeof value === "string" && value) saved.set(key, value);
   }
   if (saved.size) redirect("/admin/candidates?" + saved);
-  const [roles, events, recent] = await Promise.all([listRoles(), upcomingEvents(), activity(true)]);
+  const now = new Date();
+  const [roles, events, recent, waiting] = await Promise.all([listRoles(), upcomingEvents(), activity(true), waitingRows(now)]);
   const open = roles.filter(job => job.status === "open");
   const templates = Object.entries(templateTitles).map(([team, title]) =>
     open.find(job => job.team === team && job.title === title) ?? open.find(job => job.team === team)
@@ -33,8 +35,9 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
   return <div className={s.page}>
     <header className={s.greeting}>
       <div><h1>Hi, admin</h1><p>{open.length} open {open.length === 1 ? "job" : "jobs"} · {count} {count === 1 ? "application" : "applications"}</p></div>
-      <div className={s.today}><Icon name="calendar" size={17}/><LocalTime at={new Date()} dateOnly/></div>
+      <div className={s.today}><Icon name="calendar" size={17}/><LocalTime at={now} dateOnly/></div>
     </header>
+    <WaitingLists rows={waiting} now={now}/>
     <section className={s.templates}>
       <h2>Create a new job</h2>
       <div>
