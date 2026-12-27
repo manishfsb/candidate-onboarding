@@ -36,7 +36,7 @@ export function JobInfo({ job }: { job: Listing }) {
   );
 }
 
-export function BackLink({ href = "/", children = "All open roles" }) {
+export function BackLink({ href = "/careers", children = "All open roles" }) {
   return (
     <Link href={href} className="mb-6 inline-flex min-h-10 items-center gap-2 text-sm font-medium text-blue-800 hover:underline">
       <Icon name="arrow" className="size-4 rotate-180" />{children}

@@ -5,62 +5,135 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { AdminNavigation } from "@/features/dashboard/navigation";
 import RootLayout, { metadata as publicMetadata } from "@/app/layout";
-import { isAdmin, isCronRequest, requireAdmin } from "@/lib/auth";
+import LoginPage from "@/app/login/page";
+import { signIn, signOut } from "@/features/signin/actions";
+import { config as settings } from "@/lib/config";
+import { dashboardPath, isAdmin, isCronRequest, newSession, requireAdmin, SESSION_COOKIE } from "@/lib/auth";
 import { config, proxy } from "@/proxy";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/admin", useSearchParams: () => new URLSearchParams() }));
-const sent = vi.hoisted(() => ({ authorization: null as string | null }));
-vi.mock("next/headers", () => ({
-  headers: async () => new Headers(sent.authorization ? { authorization: sent.authorization } : {}),
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/admin", useSearchParams: () => new URLSearchParams(),
+  redirect: (url: string) => { throw new Error("redirect " + url); },
 }));
+const sent = vi.hoisted(() => ({ headers: new Headers() }));
+const jar = vi.hoisted(() => ({ set: vi.fn(), delete: vi.fn() }));
+vi.mock("next/headers", () => ({ headers: async () => sent.headers, cookies: async () => jar }));
 
-const basic = (user: string, password: string) => `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
-const recruiter = basic("admin", "test-password");
-const visit = (path: string, authorization?: string) =>
-  proxy(new NextRequest(`http://localhost${path}`, { headers: authorization ? { authorization } : {} }));
+const withSession = (value: string) => ({ cookie: `other=1; ${SESSION_COOKIE}=${value}` });
+const recruiter = () => withSession(newSession().value);
+const basic = `Basic ${Buffer.from("admin:test-password").toString("base64")}`;
+const visit = (path: string, headers: Record<string, string> = {}, method = "GET") =>
+  proxy(new NextRequest(`http://localhost${path}`, { headers, method }));
 const allowed = (response: Response) => response.headers.get("x-middleware-next") === "1";
 
 beforeEach(() => {
   vi.stubEnv("ADMIN_PASSWORD", "test-password");
-  sent.authorization = null;
+  sent.headers = new Headers();
+  vi.clearAllMocks();
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 
 describe.each(["development", "production"])("dashboard access in %s", (mode) => {
   beforeEach(() => vi.stubEnv("NODE_ENV", mode));
 
-  it("asks anonymous visitors to sign in", () => {
-    const response = visit("/admin");
-    expect(response.status).toBe(401);
-    expect(response.headers.get("www-authenticate")).toMatch(/^Basic/);
+  it("sends anonymous visitors to the sign-in page, and back afterwards", () => {
+    expect(visit("/admin").headers.get("location")).toBe("http://localhost/login");
+    expect(visit("/admin/candidates?role=1&tab=post").headers.get("location"))
+      .toBe("http://localhost/login?next=%2Fadmin%2Fcandidates%3Frole%3D1%26tab%3Dpost");
+  });
+
+  it("refuses downloads and actions without a redirect", () => {
+    expect(visit("/api/admin/resumes/1").status).toBe(401);
+    expect(visit("/admin", {}, "POST").status).toBe(401);
   });
 
   it.each([
-    ["a wrong password", basic("admin", "wrong")],
-    ["a wrong user name", basic("someone", "test-password")],
-    ["an empty password", basic("admin", "")],
-    ["another sign-in method", "Bearer test-password"],
-  ])("refuses %s", (_name, authorization) => {
-    expect(visit("/admin", authorization).status).toBe(401);
+    ["a made-up session", () => withSession("made-up")],
+    ["an empty session", () => withSession("")],
+    ["a longer expiry with the old signature", () => withSession(newSession().value.replace(/^\d+/, "9999999999999"))],
+    ["the old browser password prompt", () => ({ authorization: basic })],
+  ])("refuses %s", (_name, headers) => {
+    expect(visit("/admin", headers()).status).toBe(307);
   });
 
   it("lets a signed-in recruiter through", () => {
-    expect(allowed(visit("/admin", recruiter))).toBe(true);
+    expect(allowed(visit("/admin", recruiter()))).toBe(true);
+    expect(allowed(visit("/admin", recruiter(), "POST"))).toBe(true);
   });
 
   it.each([["missing", undefined], ["empty", ""], ["blank", "  "]])("stays closed when the password is %s", async (_name, value) => {
+    const old = recruiter();
     vi.stubEnv("ADMIN_PASSWORD", value);
-    for (const authorization of [undefined, basic("admin", ""), basic("admin", "  "), basic("admin", "undefined")]) {
-      expect(visit("/admin", authorization).status).toBe(403);
-      expect(isAdmin(authorization ?? null)).toBe(false);
+    for (const headers of [{}, old]) {
+      expect(allowed(visit("/admin", headers))).toBe(false);
+      expect(isAdmin(new Headers(headers))).toBe(false);
     }
+    for (const password of ["", "  ", "undefined"]) expect(await submit({ password })).toHaveProperty("error");
     await expect(requireAdmin()).rejects.toThrow("Not allowed");
+    expect(await loginPage()).toContain("Set ADMIN_PASSWORD");
   });
 
   it("checks server actions as well as pages", async () => {
     await expect(requireAdmin()).rejects.toThrow("Not allowed");
-    sent.authorization = recruiter;
+    sent.headers = new Headers(recruiter());
     await expect(requireAdmin()).resolves.toBeUndefined();
+  });
+});
+
+function submit(fields: Record<string, string>) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries({ username: "admin", password: "test-password", ...fields })) form.set(key, value);
+  return signIn(null, form);
+}
+const loginPage = async (next?: string) => renderToStaticMarkup(await LoginPage({ searchParams: Promise.resolve({ next }) }));
+
+describe("sign-in", () => {
+  it.each<Record<string, string>>([{ password: "wrong" }, { password: "" }, { username: "someone" }, { username: "admin:test", password: "password" }])("refuses %o", async (fields) => {
+    expect(await submit(fields)).toHaveProperty("error");
+    expect(jar.set).not.toHaveBeenCalled();
+  });
+
+  it("signs in with a cookie that scripts cannot read, and opens the page that was asked for", async () => {
+    sent.headers = new Headers({ "x-forwarded-proto": "https" });
+    await expect(submit({ next: "/admin/outbox" })).rejects.toThrow("redirect /admin/outbox");
+    const [name, value, options] = jar.set.mock.calls[0];
+    expect(name).toBe(SESSION_COOKIE);
+    expect(options).toEqual({ httpOnly: true, sameSite: "lax", secure: true, path: "/" });
+    expect(allowed(visit("/admin", withSession(value)))).toBe(true);
+  });
+
+  it("lasts longer with Remember me, and ends in both cases", async () => {
+    vi.useFakeTimers();
+    await expect(submit({})).rejects.toThrow("redirect /admin");
+    await expect(submit({ remember: "on" })).rejects.toThrow("redirect /admin");
+    const [short, long] = jar.set.mock.calls.map((call) => withSession(call[1]));
+    expect(jar.set.mock.calls[1][2].maxAge).toBe(settings.signIn.rememberedDays * 86400);
+    vi.advanceTimersByTime(settings.signIn.hours * 3600_000);
+    expect([short, long].map((headers) => allowed(visit("/admin", headers)))).toEqual([false, true]);
+    vi.advanceTimersByTime(settings.signIn.rememberedDays * 86400_000);
+    expect(allowed(visit("/admin", long))).toBe(false);
+  });
+
+  it("ends every session when the password changes", () => {
+    const old = recruiter();
+    vi.stubEnv("ADMIN_PASSWORD", "new-password");
+    expect(allowed(visit("/admin", old))).toBe(false);
+  });
+
+  it("signs out", async () => {
+    await expect(signOut()).rejects.toThrow("redirect /login");
+    expect(jar.delete).toHaveBeenCalledWith(SESSION_COOKIE);
+  });
+
+  it.each(["https://evil.example", "//evil.example", "/administrator", "/login", "", undefined, ["/admin"]])("does not send people to %o", (next) => {
+    expect(dashboardPath(next)).toBe("/admin");
+  });
+
+  it("offers the open roles, and skips the form for a signed-in recruiter", async () => {
+    const html = await loginPage();
+    for (const text of ['href="/careers"', "Username", "Remember me", "Continue with Google"]) expect(html).toContain(text);
+    sent.headers = new Headers(recruiter());
+    await expect(loginPage("/admin/outbox")).rejects.toThrow("redirect /admin/outbox");
   });
 });
 
@@ -68,7 +141,7 @@ describe("which addresses need sign-in", () => {
   it.each(["/admin", "/admin/", "/admin/outbox", "/admin/candidates/1", "/admin/any/new/page", "/admin?x=1", "/api/admin", "/api/admin/export"])(
     "%s does", (url) => expect(proxyRunsOn({ config, url })).toBe(true),
   );
-  it.each(["/", "/jobs/ai-product-operator", "/jobs/ai-product-operator/apply", "/api/applications"])(
+  it.each(["/login", "/careers", "/jobs/ai-product-operator", "/jobs/ai-product-operator/apply", "/api/applications"])(
     "%s does not", (url) => expect(proxyRunsOn({ config, url })).toBe(false),
   );
 });
@@ -76,7 +149,7 @@ describe("which addresses need sign-in", () => {
 describe("navigation", () => {
   it("shows applicants nothing about internal tools", () => {
     const html = renderToStaticMarkup(RootLayout({ children: "page" }));
-    expect(html).toContain('href="/"');
+    expect(html).toContain('href="/careers"');
     expect(html).toContain("Careers");
     expect(html + JSON.stringify(publicMetadata)).not.toMatch(/admin|dashboard|outbox|onboarding|slack/i);
   });
@@ -86,7 +159,7 @@ describe("navigation", () => {
     expect(html).toContain('href="/admin"');
     expect(html).toContain('href="/admin/candidates"');
     expect(html).toContain('href="/admin/notifications"');
-    expect(html).not.toContain('href="/"');
+    expect(html).not.toContain('href="/careers"');
   });
 });
 
@@ -105,6 +178,6 @@ describe("timed jobs", () => {
     vi.stubEnv("CRON_SECRET", "job-secret");
     expect(isCronRequest(job("Bearer job-secret"))).toBe(true);
     expect(isCronRequest(job("Bearer wrong"))).toBe(false);
-    expect(isCronRequest(job(recruiter))).toBe(false);
+    expect(isCronRequest(job(basic))).toBe(false);
   });
 });

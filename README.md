@@ -16,8 +16,8 @@ npm run dev
 
 There are two separate areas:
 
-- **Careers pages:** http://localhost:3000. Open to everyone, with no links to the dashboard.
-- **Hiring dashboard:** http://localhost:3000/admin. Sign in as `admin` with your `ADMIN_PASSWORD`. It stays closed until that is set.
+- **Hiring dashboard:** http://localhost:3000. Sign in as `admin` with your `ADMIN_PASSWORD`. It stays closed until that is set. A sign-in lasts 12 hours, or 30 days with "Remember me". Changing the password signs everyone out. The Google button is a placeholder and says so when clicked.
+- **Careers pages:** http://localhost:3000/careers. Open to everyone, with no links to the dashboard. The sign-in page links here.
 
 Useful to know:
 

@@ -120,6 +120,6 @@ export async function publishJob(_: PublishError | null, form: FormData): Promis
     return { error: "Could not publish this job. Check the interviewer and try again.", fields };
   }
   revalidatePath("/admin", "layout");
-  revalidatePath("/");
+  revalidatePath("/careers");
   redirect("/admin/candidates?role=" + job.requestId + "&tab=post");
 }

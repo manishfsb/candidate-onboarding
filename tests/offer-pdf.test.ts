@@ -10,6 +10,7 @@ import { fitsPdf, template, type LetterTerms } from "@/features/offer/letter";
 import { letterPdf } from "@/features/offer/letter-pdf";
 import { approve, deliver, lookup, requestTerms, revokeRequest, saveDraft, sign, withdraw } from "@/features/offer/service";
 import * as messages from "@/lib/adapters/messages";
+import { newSession, SESSION_COOKIE } from "@/lib/auth";
 import { migrate, openLocal } from "@/lib/db";
 import { seedDemo } from "./helpers/demo";
 
@@ -96,7 +97,7 @@ test("each link opens only its own letter, and only while it works", async () =>
   const url = "http://localhost/letter";
   const manager = async (token: string) => managerLetter(new Request(url), { params: Promise.resolve({ token }) });
   const candidate = async (token: string) => candidateLetter(new Request(url), { params: Promise.resolve({ token }) });
-  const admin = async (password?: string, key = id) => adminLetter(new Request(url, { headers: password ? { authorization: "Basic " + btoa("admin:" + password) } : {} }),
+  const admin = async (session?: string, key = id) => adminLetter(new Request(url, { headers: session ? { cookie: `${SESSION_COOKIE}=${session}` } : {} }),
     { params: Promise.resolve({ id: key }) });
   const current = async () => (await lookup(db, id)).offer;
   const read = async (response: Response) => pages(Buffer.from(await response.arrayBuffer())).join("");
@@ -118,8 +119,8 @@ test("each link opens only its own letter, and only while it works", async () =>
     expect(response.status).toBe(404);
   expect((await admin()).status).toBe(401);
   expect((await admin("wrong")).status).toBe(401);
-  expect((await admin("test-password", "nope")).status).toBe(404);
-  expect((await admin("test-password")).status).toBe(200);
+  expect((await admin(newSession().value, "nope")).status).toBe(404);
+  expect((await admin(newSession().value)).status).toBe(200);
 
   await revokeRequest(db, id, draft);
   expect((await manager(token)).status).toBe(404);
@@ -132,7 +133,7 @@ test("each link opens only its own letter, and only while it works", async () =>
   expect(signed).toMatch(new RegExp(squash(person.full_name) + "Candidatesignature[A-Z][a-z]+\\d{1,2},20\\d\\dat\\d{1,2}:\\d\\d[AP]MUTCDatesigned"));
   expect(signed).toContain(offer.letter_hash);
   expect(signed).toContain("SignedfromIPaddress:203.0.113.9");
-  const recruiters = await read(await admin("test-password"));
+  const recruiters = await read(await admin(newSession().value));
   expect(recruiters).toContain("SignedfromIPaddress:203.0.113.9");
 
   // The page shows the PDF. The download button saves the same file.
