@@ -42,18 +42,9 @@
 .mark[data-level=none] { background: #ffe9eb; color: #8c1c2c; }
 .proof { margin: 0 0 10px 27px; color: var(--sub); font-size: 13px; line-height: 1.5; }
 .proof p + p, .proof ul { margin-top: 6px; }
-.level { align-self: start; border-radius: 7px; padding: 2px 9px; font-size: 12px; font-weight: 600; white-space: nowrap; background: #edf0f5; color: #48556c; }
-.level:is([data-level=strong],[data-level=solid],[data-level=high]) { background: #dff5ec; color: #0d5f46; }
-.level:is([data-level=partial],[data-level=medium]) { background: #fff1d3; color: #734b00; }
-.level[data-level=none] { background: #ffe9eb; color: #8c1c2c; }
 .findings { margin-top: 18px; border-top: 1px solid #ecf0f6; padding-top: 16px; }
-.profiles { margin-top: 14px; }
-.profiles details { padding: 9px 0; border-top: 1px solid #ecf0f6; font-size: 13px; }
-.profiles summary { cursor: pointer; font-weight: 600; }
-.profiles summary .level { margin-left: 8px; }
-.profiles a, .conflicts a { color: var(--blue); font-size: 13px; font-weight: 500; text-decoration: underline; }
-.profiles p { margin-top: 6px; color: var(--sub); line-height: 1.55; }
-.differs { margin-top: 16px; }
+.found a, .conflicts a { color: var(--blue); font-size: 13px; font-weight: 500; text-decoration: underline; }
+.differs, .found { margin-top: 16px; }
 .conflicts { margin-top: 8px; }
 .conflicts > li { margin-top: 8px; border-radius: 9px; padding: 10px 12px; background: #fff6e0; line-height: 1.55; }
 .conflicts > li[data-severity=major] { background: #ffeef0; }
