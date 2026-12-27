@@ -182,7 +182,7 @@ function Ratings({ ratings, score, threshold }: { ratings: Requirement[]; score:
   const gaps = lowest.filter(missing);
   const ways = exact ? waysToPass(ratings, threshold) : null;
   const close = ways !== null && ways.count <= CLOSE_ITEMS;
-  const need = ways && (ways.count === gaps.length ? (gaps.length === 1 ? "this" : `all ${gaps.length}`) : `any ${ways.count}`);
+  const need = ways && (ways.count === gaps.length ? (gaps.length === 1 ? "this" : `all ${gaps.length}`) : `any ${ways.count === 1 ? "one" : ways.count}`);
   return (
     <>
       <div className={close ? s.close : undefined}>
