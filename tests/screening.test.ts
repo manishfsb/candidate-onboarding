@@ -1240,10 +1240,20 @@ describe("panel", () => {
     );
     await startScreening(id);
     const html = await panel(id);
-    for (const text of ["90", "The candidate fits.", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "High confidence", "since 2022", `href="${url}"`, "UTC"])
+    for (const text of ["90", "The candidate fits.", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "Found on LinkedIn", "Leads operations", "since 2022", `href="${url}"`, "UTC"])
       expect(html).toContain(text);
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("Mocked");
+  });
+
+  it("leaves unconfirmed profiles to the icons at the top of the page", async () => {
+    const id = await newApplication();
+    answers(facts(), assessment(90), report());
+    await startScreening(id);
+    const html = await panel(id);
+    expect(html).toContain("One. Two.");
+    expect(html).toContain("Researched");
+    expect(html).not.toMatch(/No match|Not confirmed|LinkedIn|GitHub|Nothing fits/);
   });
 
   it("offers to screen a candidate who has no score", async () => {

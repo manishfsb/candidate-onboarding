@@ -15,6 +15,9 @@ export const ScreeningResult = z.object({
 });
 export type ScreeningResult = z.infer<typeof ScreeningResult>;
 
+/** If a section of a LinkedIn page agrees with the resume. Many pages hide it from people who are not signed in. */
+export const SectionCheck = z.enum(["agrees", "differs", "not_visible"]);
+
 export const ResearchResult = z.object({
   profiles: z.array(
     z.object({
@@ -23,6 +26,8 @@ export const ResearchResult = z.object({
       confidence: z.enum(["high", "medium", "low", "no_match"]),
       match_reason: z.string(),
       findings: z.array(z.string()),
+      /** LinkedIn only. Missing on older research. */
+      sections: z.object({ experience: SectionCheck, education: SectionCheck }).optional(),
     }),
   ),
   discrepancies: z.array(

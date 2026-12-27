@@ -640,10 +640,51 @@ describe("profile", () => {
   it("distinguishes personal sites from GitHub and leaves missing profiles as placeholders", async () => {
     const website = await profile(205);
     expect(website).toContain("grace-kim.example.com");
+    expect(website).toMatch(/X<small>Not provided/);
     expect(website).toMatch(/GitHub<small>Not provided/);
     const github = await profile(203);
     expect(github).toMatch(/Website<small>Not provided/);
-    expect(github).toMatch(/GitHub<small>github.com/);
+    expect(github).toMatch(/GitHub<small>Not checked yet<\/small><small>github.com · from the candidate/);
+    // Mocked research proves nothing about a profile.
+    expect(github).not.toMatch(/data-confirmed/);
+  });
+
+  it("shows on each icon whether research confirmed the profile, and why", async () => {
+    const save = (profiles: object[], over: object = {}) => db.query(
+      "insert into research_profiles (application_id, result, model, is_mock) values ($1, $2, 'test', false)",
+      [id(203), JSON.stringify({ profiles, discrepancies: [], brief: "Brief.", ...over })]);
+    const result = (platform: string, confidence: string, url: string | null, match_reason: string) =>
+      ({ platform, confidence, url, match_reason, findings: [] });
+    const icon = async (name: string) => {
+      const html = await profile(203);
+      const label = html.indexOf(`aria-label="${name}`);
+      const start = html.lastIndexOf("<", label);
+      return html.slice(start, html.indexOf("</a>", start) + 1 || undefined).split(/(?=<a |<span role="link")/)[0];
+    };
+    await db.query("update applications set linkedin_url = 'https://www.linkedin.com/in/Priya/', portfolio_url = 'https://github.com/priya' where id = $1", [id(203)]);
+    await save([
+      result("linkedin", "high", "https://linkedin.com/in/priya", "Same employers and school."),
+      result("github", "low", "https://github.com/priya", "The page could not be opened."),
+      result("x", "no_match", null, "Only other people were found."),
+    ]);
+    expect(await icon("LinkedIn")).toMatch(/data-confirmed="true".*Confirmed · high confidence.*Same employers and school\./);
+    expect(await icon("GitHub")).toMatch(/href="https:\/\/github.com\/priya".*data-confirmed="false".*Not confirmed.*could not be opened/);
+    const x = await icon("X");
+    expect(x).toMatch(/aria-disabled="true".*No match found.*Only other people were found\./);
+    expect(x).not.toMatch(/href|data-confirmed/);
+
+    await save([{ ...result("linkedin", "medium", "https://linkedin.com/in/priya", "Same school."), sections: { experience: "not_visible", education: "agrees" } }]);
+    expect(await icon("LinkedIn")).toMatch(/Experience hidden · Education ✓/);
+
+    // Found online only: a confirmed account becomes a link, and a weak match does not.
+    await save([result("x", "medium", "https://x.com/priya", "Links to the same site."), result("linkedin", "high", "https://linkedin.com/in/other", "Fits the resume.")]);
+    expect(await icon("X")).toMatch(/href="https:\/\/x.com\/priya".*data-confirmed="true".*found online/);
+    expect(await icon("LinkedIn")).toMatch(/in\/Priya\/".*data-confirmed="false".*Research confirmed a different address/);
+    await save([result("x", "low", "https://x.com/someone", "Same name only.")]);
+    expect(await icon("X")).toMatch(/aria-disabled="true".*Not confirmed.*Same name only\./);
+    // Running or failed research says nothing yet.
+    await save([], { state: "failed" });
+    expect(await icon("LinkedIn")).toMatch(/Not checked yet/);
   });
 
   it("shows X and GitHub from the resume, and says where each link came from", async () => {
@@ -655,7 +696,7 @@ describe("profile", () => {
     const html = await profile(205);
     expect(html).toContain('href="https://x.com/quietbuilder"');
     expect(html).toContain('href="https://github.com/nightowl42"');
-    expect(html.match(/From the resume/g)).toHaveLength(2);
+    expect(html.match(/on the resume/g)).toHaveLength(2);
   });
 
   it("never links to unsafe or invalid candidate URLs", async () => {
