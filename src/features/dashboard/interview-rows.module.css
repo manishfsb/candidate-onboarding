@@ -1,4 +1,4 @@
-.rows { border-top: 1px solid var(--line); margin-top: 13px; padding-top: 12px; display: grid; gap: 10px; color: var(--sub); font-size: 12px; }
+.rows { container-type: inline-size; border-top: 1px solid var(--line); margin-top: 13px; padding-top: 12px; display: grid; gap: 10px; color: var(--sub); font-size: 12px; }
 .row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; }
 .row > span[role=img] { display: grid; }
 .row[data-earlier] { border-top: 1px dashed var(--line); padding-top: 10px; }
@@ -29,3 +29,9 @@
 .vote[data-vote=unsure], .row > .pending, .faces .pending { color: #855000; background: #fff1d6; }
 .vote[data-vote=no] { color: #ab2437; background: #fdeaed; }
 .vote[data-vote=strong_no] { color: white; background: #ba3048; }
+
+/* A narrow tile shows the icon. The words stay for screen readers and in the tooltip. */
+@container (max-width: 220px) {
+  .vote { position: relative; padding: 5px 8px; }
+  .vote span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}

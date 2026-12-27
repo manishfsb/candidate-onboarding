@@ -19,7 +19,7 @@ function Face({ id, name, mark, note }: { id: string; name: string } & Attendee)
 
 function VoteBadge({ vote }: { vote: Vote }) {
   const [icon, label] = votes[vote];
-  return <span className={s.vote} data-vote={vote}><Icon name={icon} size={13}/>{label}</span>;
+  return <span className={s.vote} data-vote={vote} title={label}><Icon name={icon} size={13}/><span>{label}</span></span>;
 }
 
 /** A picture or symbol that stands for words. The words are in its tooltip. */
