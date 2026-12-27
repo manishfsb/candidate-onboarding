@@ -18,7 +18,7 @@ import { assumedSpeaker, contains, personalQuestion, personalTopics, turnsOf, wh
 import { RecordingNotice } from "@/features/interview/recording-notice";
 import { dropSummary, givenUp, runStep, type Steps } from "@/features/interview/steps";
 import { isLate, loadRound, roundsOf, type Round } from "@/features/interview/store";
-import { checkSummary, fairNotes, plainDisagreements, whyPaused } from "@/features/interview/summary";
+import { checkSummary, fairNotes, plainDisagreements, sourcesFor, whyPaused } from "@/features/interview/summary";
 import { hmacSha256 } from "@/lib/crypto";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import { transition } from "@/lib/status";
@@ -181,6 +181,20 @@ describe("what Claude returns is checked", () => {
 
   it("adds an obvious personal remark that Claude missed", () => {
     expect(keepProven({ flags: [], summary: "" }, { notes: "Good SQL. She is pregnant.", transcript: null }).flags).toMatchObject([{ kind: "personal", quote: "She is pregnant." }]);
+  });
+
+  it("never counts a difference found online against someone by itself", () => {
+    const sources = sourcesFor([], {
+      screening: { score: 70, threshold: 60, result: { strengths: [], gaps: ["No SQL"] } },
+      research: { profiles: [], brief: "", discrepancies: [{ resume_says: "Lead", online_says: "Associate", source_url: "https://example.com", severity: "major" }] },
+    } as never);
+    const id = (label: string) => sources.find((source) => source.label === label)!.id;
+    const point = (text: string, ...labels: string[]) => ({ text, sources: labels.map(id) });
+    const { against } = checkSummary({
+      headline: "", disagreements: [], for: [], open_questions: [], action: "discuss", action_reason: "",
+      against: [point("The title is different online", "Research"), point("No SQL", "Resume gap")],
+    }, sources, []);
+    expect(against.map((p) => p.text)).toEqual(["No SQL"]);
   });
 
   it("drops summary points without real sources, and suggests no decision without feedback", () => {

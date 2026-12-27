@@ -310,7 +310,7 @@ function Findings({ row }: { row: ResearchRow }) {
           <Bullets items={profile.findings} />
         </div>
       ))}
-      <p className={s.note}>Researched <LocalTime at={row.created_at} /></p>
+      <p className={s.note}>Researched <LocalTime at={row.created_at} />. Background only. Never decide on this alone.</p>
     </>
   );
 }

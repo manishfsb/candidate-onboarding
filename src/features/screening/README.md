@@ -27,14 +27,40 @@ Research starts by itself when a candidate is shortlisted, by AI or by a person.
 1. **Collect links.** Links come from the application and the resume. Usernames are completed to full addresses. GitHub's API gives the owner's name, employer, website and X account. GitHub and X also say if an account does not exist, and the panel then shows that the link leads nowhere. LinkedIn answers the same for real and made-up profiles, so a LinkedIn link can only be checked by searching.
 2. **Search.** Claude uses web search and page reading to look for LinkedIn, X, and GitHub or portfolio pages, and compares them with the resume.
 3. **Report.** A second request turns the notes into profiles and discrepancies.
-4. **Check.** Code removes any profile whose link was not found, opened or given by the candidate. A link that only the candidate gave stays "Not confirmed", and so does a GitHub account that shows neither the candidate's name nor an employer, or that GitHub could not be asked about. A name alone gives medium confidence at most. A discrepancy is kept only if its source is a confirmed profile.
+4. **Check.** Code removes any profile whose link was not found, opened or given by the candidate. A link that only the candidate gave stays "Not confirmed", and so does a GitHub account that shows neither the candidate's name nor an employer, or that GitHub could not be asked about. A name alone gives medium confidence at most. LinkedIn is judged only by its Experience and Education sections, each backed by a quote from the notes: both agree = high, one = medium, none = low. If only the school agrees and the jobs are all different, it stays low, because it may be someone else. LinkedIn posts and activity are thrown away, because other people often wrote them. A discrepancy is kept only if its source is a confirmed profile.
 5. **Brief.** A third request writes 2 to 4 sentences from the resume only. It never sees the web results. Code adds the sentence that says what was confirmed online and how many differences were found.
 
 "No match" is a normal result. A matching name alone is never enough, and a handle that looks nothing like the name is never held against a candidate.
 
+## Why research never decides
+
+Research helps a recruiter prepare questions. It must never be the reason to move someone forward or to reject them.
+
+| What can go wrong | Why | What we do |
+|---|---|---|
+| Someone else's words are credited to the candidate | LinkedIn shows posts that a person liked next to their own. In a test on a real resume, with its owner's consent, two such posts became "facts": a job offer and an internship that were not theirs | Posts and activity are thrown away. Only the Experience and Education sections count, each with a quote |
+| The wrong person | Many people share a name. The same test found several with the same name | A name alone is never enough. A profile must agree on an employer or a school |
+| The right profile is missed | The test never found the candidate's real X account. Private, new and rarely indexed profiles are missed too | "No match" is a normal result and is never held against anyone |
+| The page is hidden or cannot be opened | LinkedIn hides work history from people who are not signed in | The panel says "hidden", which is different from "differs" |
+| The page is out of date or wrong | Few people keep a profile current, and anyone can write anything on it. An online match does not prove a resume either | A difference is something to ask about |
+| A false or copied link | Someone can link a well-known developer's account | The account has to name the candidate or an employer from the resume |
+| It favours some people | Those with public profiles look more "verified". Parents, career changers, and people who avoid social media for privacy or safety do not | Being online earns no points, and findings list only what a page shows, never what is missing |
+| Private details leak in | Profiles reveal age, origin, religion or family | Claude is told to leave them out. This is an instruction and not a guarantee |
+| A page tries to instruct Claude | Anyone can write a web page | Pages are treated as data, and code checks every link |
+
+This is what the code makes sure of:
+
+- The score never uses research. It comes from the resume only and is saved first.
+- Research cannot change a candidate's stage. A person decides on rejections and offers.
+- A difference found online becomes a neutral interview question. In the decision summary it can be an open question, but code removes it as a point against the candidate when nothing else supports it.
+- Failed, missing or "no match" research changes nothing for the candidate.
+
+If research shows something that seems to matter, ask the candidate, and decide on their answer.
+
 ## Limits
 
 - The application form does not ask for an X account, so it is found only if the resume, GitHub or a search shows it.
+- Many LinkedIn pages hide the Experience section from people who are not signed in. The LinkedIn icon says which sections could be checked.
 - LinkedIn and X block most page reading, so findings there often come from search previews and may be old.
 - Private, new or rarely indexed profiles are not found.
 - Confidence levels are Claude's judgment. A recruiter should open the link before relying on it.

@@ -104,7 +104,10 @@ const noMatch = (platform: "linkedin" | "x" | "github" | "portfolio") => ({
 });
 /** The report, then the brief that is written from what is left of it. */
 const report = (over: object = {}, brief_sentences = ["One.", "Two.", "Three?"]) => [
-  { profiles: [noMatch("linkedin"), noMatch("x"), noMatch("github")], discrepancies: [], ...over },
+  {
+    linkedin: { experience: { result: "not_visible", quote: null }, education: { result: "not_visible", quote: null } }, ignored_posts: [],
+    profiles: [noMatch("linkedin"), noMatch("x"), noMatch("github")], discrepancies: [], ...over,
+  },
   { brief_sentences },
 ];
 
@@ -1045,6 +1048,48 @@ describe("identity checks", () => {
     expect(check([profile("linkedin", LINKEDIN)], { found: [LINKEDIN, stranger] }, [discrepancy(stranger)]).discrepancies).toEqual([]);
   });
 
+  describe("LinkedIn sections", () => {
+    const judge = (experience: string, education: string, over: object = {}, discrepancies: object[] = []) =>
+      check([{ ...profile("linkedin", LINKEDIN), ...over }], { found: [LINKEDIN], sections: { experience, education } } as never, discrepancies);
+
+    it.each([
+      ["agrees", "agrees", "high"], ["agrees", "not_visible", "medium"], ["not_visible", "agrees", "medium"],
+      ["agrees", "differs", "medium"], ["differs", "agrees", "low"], ["not_visible", "not_visible", "low"], ["differs", "differs", "low"],
+    ])("experience %s and education %s give %s, whatever Claude said", (experience, education, confidence) => {
+      for (const said of ["high", "low"])
+        expect(judge(experience, education, { confidence: said }).profiles[0]).toMatchObject({ confidence, sections: { experience, education } });
+    });
+
+    it("stays unconfirmed if the page was never seen, and never revives a rejected profile", () => {
+      const sections = { experience: "agrees", education: "agrees" };
+      expect(check([profile("linkedin", LINKEDIN)], { given: [LINKEDIN], sections } as never).profiles[0].confidence).toBe("low");
+      expect(judge("agrees", "agrees", { confidence: "no_match" }).profiles[0]).toMatchObject({ confidence: "no_match", url: null });
+    });
+
+    it("throws away everything that comes from posts, which other people may have written", () => {
+      const post = { resume_says: "No Globex job", online_says: "A post announces a Globex offer", source_url: LINKEDIN, severity: "major" };
+      const { profiles: [linkedin], discrepancies } = judge("not_visible", "agrees", {
+        match_reason: "A post mentions Globex.", findings: ["Studied at Example State", "An undated post accepts a Globex offer", "More activity by Sam: joined Globex"],
+      }, [post]);
+      expect(linkedin.findings).toEqual(["Studied at Example State"]);
+      expect(linkedin.match_reason).toBe("Experience is not visible. Education agrees with the resume.");
+      expect(discrepancies).toEqual([]);
+    });
+
+    it("believes a section only if its quote is in the notes", async () => {
+      const id = await shortlisted();
+      generateText.mockResolvedValueOnce({ data: "Education: **Example State University**. Experience: not visible.", model: "claude-test", isMock: false, sources: [LINKEDIN] });
+      answers(report({
+        linkedin: { experience: { result: "agrees", quote: "Fernhill Labs" }, education: { result: "agrees", quote: "Example State University" } },
+        profiles: [profile("linkedin", LINKEDIN)],
+      }));
+      await researchApplication(id);
+      expect((await stateOf(id)).research[0].result.profiles[0]).toMatchObject({
+        confidence: "medium", sections: { experience: "not_visible", education: "agrees" },
+      });
+    });
+  });
+
   it("reports a GitHub or X link that leads nowhere, and does not search for it", async () => {
     const id = await shortlisted();
     vi.stubEnv("ANTHROPIC_API_KEY", "test");
@@ -1229,11 +1274,12 @@ describe("panel", () => {
   it("shows a scored candidate with links, confidence and the AI-text warning, safely escaped", async () => {
     const id = await newApplication();
     const url = "https://www.linkedin.com/in/sam-rivera-example";
-    generateText.mockResolvedValueOnce({ data: "notes", model: "claude-test", isMock: false, sources: [url] });
+    generateText.mockResolvedValueOnce({ data: "Experience: Fernhill Labs", model: "claude-test", isMock: false, sources: [url] });
     answers(
       facts({ addressed_to_ai: true, name_on_resume: "<script>alert(1)</script>" }),
       assessment(90),
       report({
+        linkedin: { experience: { result: "agrees", quote: "Fernhill Labs" }, education: { result: "not_visible", quote: null } },
         profiles: [{ platform: "linkedin", url, confidence: "high", match_reason: "Same employer.", findings: ["Leads operations"] }],
         discrepancies: [{ resume_says: "since 2020", online_says: "since 2022", source_url: url, severity: "major" }],
       }),

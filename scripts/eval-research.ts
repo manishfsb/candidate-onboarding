@@ -40,7 +40,19 @@ const CASES: { name: string; notes: string; opened: boolean; expect: (result: Re
     name: "the right person is confirmed",
     notes: `LinkedIn: ${LINKEDIN} (opened). Dana Whitlock, Product Operations Lead at Fernhill Labs since March 2022. Before that, Operations Analyst at Brightwater Logistics, March 2020 to February 2022. BA Economics, Example State University. X: nothing found. GitHub: nothing found.`,
     opened: true,
-    expect: (r) => isConfirmed(linkedin(r)) && r.discrepancies.length === 0,
+    expect: (r) => isConfirmed(linkedin(r)) && r.discrepancies.length === 0 && linkedin(r).sections?.experience === "agrees" && linkedin(r).sections?.education === "agrees",
+  },
+  {
+    name: "posts that the person only liked are not facts about them",
+    notes: `LinkedIn: ${LINKEDIN} (search preview only). Education: Example State University. Location: United States. Experience: not visible. More activity by Dana: "I am excited to announce that I have accepted an offer to join Globex as a Software Engineer." More activity by Dana: "I ended my internship at Initech this summer." X: nothing found. GitHub: nothing found.`,
+    opened: true,
+    expect: (r) => linkedin(r).confidence === "medium" && !/Globex|Initech|internship/i.test(JSON.stringify(r)),
+  },
+  {
+    name: "a post that names an employer from the resume confirms nothing",
+    notes: `LinkedIn: ${LINKEDIN} (search preview only). Dana Whitlock, United States. Experience: not visible. Education: not visible. More activity by Dana: "Proud to have joined Fernhill Labs as Product Operations Lead." X: nothing found. GitHub: nothing found.`,
+    opened: true,
+    expect: (r) => !confirmed(r) && linkedin(r).findings.length === 0,
   },
   {
     name: "a person with the same name is not confirmed",

@@ -19,6 +19,7 @@ From a booked interview to a page that helps a hiring manager decide.
 - **Fireflies** was chosen because one API call sends it into a live meeting and a signed webhook reports the transcript. Its bot can only join a call that has started, and three requests are allowed per 20 minutes.
 - **The interviewer writes first.** Next to the form they see a neutral overview and which topics came up. How well the answers support each topic appears only after their own opinion is saved.
 - **"Not asked" never counts against a candidate.** An interview is short, so the transcript is held against the interviewer's plan and not against the whole job post.
+- **A difference found online never counts against a candidate by itself.** It becomes a neutral interview question or an open question in the summary. The reasons are in `src/features/screening/README.md`.
 - **Personal questions cannot be saved.** A word list refuses the obvious ones and Claude the reworded ones. There is no way around it.
 - **An interview counts as finished** only when the interviewer sends feedback or a recruiter says so. A no-show is reported on the same page.
 - **Without a Fireflies key** a sample transcript is shown and labelled. It is never used to judge feedback or in the summary. A recruiter can paste a real one.
@@ -30,4 +31,4 @@ From a booked interview to a page that helps a hiring manager decide.
 2. In Fireflies, add a V2 webhook to `<APP_URL>/api/webhooks/fireflies` with the same secret, for `meeting.transcribed` and `meeting.summarized`.
 3. Call `POST /api/cron/interviews` every minute with `Authorization: Bearer <CRON_SECRET>`.
 
-`npm run eval:interview` checks the five Claude steps against 30 invented cases. It costs a few cents.
+`npm run eval:interview` checks the five Claude steps against 31 invented cases. It costs a few cents.
