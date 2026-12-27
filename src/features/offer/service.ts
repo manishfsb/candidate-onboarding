@@ -5,7 +5,7 @@ import { config } from "@/lib/config";
 import { newToken, sha256 } from "@/lib/crypto";
 import type { Db } from "@/lib/db";
 import { transition } from "@/lib/status";
-import { deadlines, offerConfig, utc } from "./config";
+import { ACCEPTANCE, deadlines, offerConfig, utc } from "./config";
 import { offerEmail, termsEmail } from "./emails";
 import type { Letter } from "./letter-pdf";
 import { matchesTerms, prepareLetter, Terms, type LetterTerms, type Profile, type Review } from "./letter";
@@ -142,6 +142,13 @@ export function needsReason(review: Review) {
   return Boolean(review.check && (review.check.flags.length > 0 || review.check.confidence === "low"));
 }
 
+/** False when the letter needs a new draft: the profile changed, the wording changed, or Claude has not checked it. */
+export function upToDate(offer: Offer, person: Profile) {
+  const { review } = offer.terms;
+  return Boolean(review?.check) && review?.candidate === person.full_name && review.recipient === person.email
+    && matchesTerms(offer.letter_text, person, offer.terms);
+}
+
 export async function approve(db: Db, id: string, revision: string, form: FormData, link?: string) {
   const reviewer = reviewerName.parse(form.get("reviewer"));
   const reason = z.string().trim().max(offerConfig.maxTermLength).parse(form.get("reason") ?? "");
@@ -225,6 +232,7 @@ function signedCopy(offer: Offer, candidate: string) {
     `Dear ${candidate},`,
     "Thank you for signing. Keep this email. It is your copy of the signed offer.",
     `Signed by: ${offer.signature_name}\nSigned at: ${utc(offer.signed_at)}\nIP address: ${offer.signer_ip}\nLetter fingerprint (SHA-256): ${offer.letter_hash}`,
+    `Accepted: ${ACCEPTANCE}`,
     "The letter you signed:",
     "----------",
     offer.letter_text,

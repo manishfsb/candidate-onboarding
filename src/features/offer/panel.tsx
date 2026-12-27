@@ -4,11 +4,12 @@ import { sha256 } from "@/lib/crypto";
 import { getDb } from "@/lib/db";
 import { manage } from "./actions";
 import { deadlines, offerConfig, utc } from "./config";
-import { DraftReview, EditLetter } from "./draft-review";
+import { DraftReview } from "./draft-review";
 import { OfferForm } from "./form";
 import { loadJobPost } from "./job-post";
+import { LetterSteps } from "./letter-steps";
 import { LetterView } from "./letter-view";
-import { eligible, lookup, messageStatus, pdfVersion, requestUntil, type TermsRequest } from "./service";
+import { eligible, lookup, messageStatus, pdfVersion, requestUntil, upToDate, type TermsRequest } from "./service";
 import { TermsForm } from "./terms-form";
 import s from "./offer.module.css";
 
@@ -66,24 +67,19 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
     { key: "signed", name: "The manager alert", to: offer.terms.manager_email, state: offer.delivery },
     { key: "signed-copy", name: "The signed copy", to: candidateEmail, state: offer.copy },
   ] : [{ key: "offer", name: "The signing link", to: candidateEmail, state: offer.delivery }];
-  return <Panel key={offer?.id ?? "new"} title="Offer letter">
+  return <Panel title="Offer letter">
     <div id="offer" className={s.panel}>
       <div className={s.heading}>
         {(eligible(person) || (offer && !draft)) && <span className={signed ? s.green : s.tag}>{status}</span>}
       </div>
       {(!offer || draft) && !eligible(person) ?
         <p className={s.muted}>Available after all interview rounds are complete ({person.done} of {person.needed}).</p>
-        : !offer || waiting ? <>
-          <AskManager request={request} delivery={asked} suggested={lastInterviewer} action={action}/>
-          <details className={s.details}><summary>Fill in the letter yourself</summary>
-            <TermsForm candidate={person.full_name} title={person.title} post={post} action={action} label="Create the letter"/>
-          </details>
-        </>
-        : draft ? <>
-          {request && <AskManager request={request} delivery={asked} action={action}/>}
-          <EditLetter><TermsForm terms={offer.terms} candidate={person.full_name} title={person.title} post={post} action={action} label="Update the letter"/></EditLetter>
-          <DraftReview offer={offer} post={post} pdf={pdf} action={action}><Reviewer/></DraftReview>
-          {!request && <details className={s.details}><summary>Send this draft to the hiring manager</summary>
+        : !offer || draft ? <>
+          {(request || !offer || waiting) && <AskManager key={"ask" + offer?.id} request={request} delivery={asked} suggested={lastInterviewer} action={action}/>}
+          <LetterSteps key="letter" id={offer?.id ?? ""} reuse={Boolean(offer && upToDate(offer, person))} folded={!offer || waiting ? "Fill in the letter yourself" : undefined}
+            editor={<TermsForm terms={waiting ? undefined : offer?.terms} candidate={person.full_name} title={person.title} post={post} action={action}/>}
+            saved={offer?.letter_text && <DraftReview offer={offer} post={post} pdf={pdf} action={action}><Reviewer/></DraftReview>}/>
+          {offer && !waiting && !request && <details className={s.details}><summary>Send this draft to the hiring manager</summary>
             <AskManager suggested={lastInterviewer} action={action}/>
           </details>}
         </> : <div className={s.stack}>
