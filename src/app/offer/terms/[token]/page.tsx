@@ -2,10 +2,11 @@ import type { Metadata } from "next";
 import { getDb } from "@/lib/db";
 import { answerRequest } from "@/features/offer/actions";
 import { utc } from "@/features/offer/config";
-import { DraftReview, EditLetter } from "@/features/offer/draft-review";
+import { DraftReview } from "@/features/offer/draft-review";
 import { loadJobPost } from "@/features/offer/job-post";
+import { LetterSteps } from "@/features/offer/letter-steps";
 import { LetterView } from "@/features/offer/letter-view";
-import { pdfVersion, readRequest } from "@/features/offer/service";
+import { pdfVersion, readRequest, upToDate } from "@/features/offer/service";
 import { TermsForm } from "@/features/offer/terms-form";
 import s from "@/features/offer/offer.module.css";
 
@@ -32,20 +33,18 @@ export default async function TermsPage({ params }: { params: Promise<{ token: s
   const pdf = `/offer/terms/${token}/letter.pdf${pdfVersion(offer)}`;
   const manager = { manager_name: request.name, manager_email: request.email };
 
-  return <div className={s.portal} key={offer.id + offer.status}>
+  return <div className={s.portal} key={offer.status}>
     <div className={s.lead}>
       <div>
-        <p className={s.kicker}>Niural · {!draft ? "Offer sent" : offer.letter_text ? "Step 2 of 2: check the letter" : "Step 1 of 2: fill in the letter"}</p>
+        <p className={s.kicker}>Niural · {draft ? "Confirm the offer" : "Offer sent"}</p>
         <h1>Offer for {person.full_name}</h1>
       </div>
       <p className={s.muted}>{person.title}</p>
     </div>
     <div id="offer" className={s.answer}>
-      {post && !offer.letter_text && <TermsForm terms={manager} candidate={person.full_name} title={person.title} post={post} action={action} label="Confirm the letter"/>}
-      {post && offer.letter_text && <>
-        <EditLetter><TermsForm terms={offer.terms} candidate={person.full_name} title={person.title} post={post} action={action} label="Update the letter"/></EditLetter>
-        <DraftReview offer={offer} post={post} pdf={pdf} action={action}/>
-      </>}
+      {post && <LetterSteps id={offer.id} reuse={upToDate(offer, person)}
+        editor={<TermsForm terms={offer.letter_text ? offer.terms : manager} candidate={person.full_name} title={person.title} post={post} action={action}/>}
+        saved={offer.letter_text && <DraftReview offer={offer} post={post} pdf={pdf} action={action}/>}/>}
       {!draft && <div className={s.columns}>
         <LetterView text={offer.letter_text ?? ""} pdf={pdf} signature={offer.status === "signed" ? { name: offer.signature_name, at: offer.signed_at } : undefined}/>
         <aside className={s.card}><div className={s.stack} role="status">

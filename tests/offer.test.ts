@@ -18,13 +18,14 @@ afterEach(() => {
 import assert from "node:assert/strict";
 import { migrate, openLocal } from "@/lib/db";
 import { seedDemo } from "./helpers/demo";
-import { approve, deliver, lookup, readLink, readRequest, requestTerms, saveDraft, sign, withdraw } from "@/features/offer/service";
+import { approve, deliver, lookup, readLink, readRequest, requestTerms, saveDraft, sign, upToDate, withdraw } from "@/features/offer/service";
 import { BLANKS, FIELDS, matchesTerms, template, Terms, wording, type LetterTerms } from "@/features/offer/letter";
 import { findEquity, findPay, payWarning, readPost, suggest } from "@/features/offer/job-post";
 import snapshot from "@/lib/db/fixtures/niural-jobs.json";
 import { sha256 } from "@/lib/crypto";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { LetterSteps } from "@/features/offer/letter-steps";
 import { DraftReview } from "@/features/offer/draft-review";
 import { TermsForm } from "@/features/offer/terms-form";
 
@@ -131,7 +132,7 @@ test("the editable letter has every field once and the same words as the saved l
   const post = readPost({ id: "", location: "New York City", summary: "", responsibilities: [], requirements: [] });
   const full = { ...terms, base_salary: 1234567.5, bonus: "A bonus.", equity: "Some equity.", custom_terms: "More terms." };
   for (const region of ["us", "other"] as const) {
-    const html = renderToStaticMarkup(createElement(TermsForm, { terms: { ...full, region }, candidate: alex.full_name, title: "Designer", post, action: async () => "", label: "Save" }));
+    const html = renderToStaticMarkup(createElement(TermsForm, { terms: { ...full, region }, candidate: alex.full_name, title: "Designer", post, action: async () => "" }));
     for (const key of [...FIELDS, "region"]) expect(html.split(`name="${key}"`), key).toHaveLength(2);
     expect(html).toContain('value="1,234,567.50"');
     // Every saved paragraph appears in the editable letter once its fields are filled in.
@@ -140,10 +141,29 @@ test("the editable letter has every field once and the same words as the saved l
     expect(filled).toBe(template(alex, { ...full, region }));
     expect(html).toContain(region === "us" ? "Form I-9 and show" : "The labor law of the place");
   }
-  const blank = renderToStaticMarkup(createElement(TermsForm, { candidate: "{{job_title}}", title: "Designer", post: { ...post, region: "" }, action: async () => "", label: "Save" }));
+  const blank = renderToStaticMarkup(createElement(TermsForm, { candidate: "{{job_title}}", title: "Designer", post: { ...post, region: "" }, action: async () => "" }));
   expect(blank).toContain("Dear {{job_title}},");
   expect(blank).toContain("Choose the employment rules to see this part.");
   expect(blank).toContain("choose a start date");
+});
+
+test("the page opens on the editable letter, even when a saved letter exists", () => {
+  for (const reuse of [true, false]) {
+    const html = renderToStaticMarkup(createElement(LetterSteps, { id: "a", reuse, editor: "The fields", saved: "The PDF" }));
+    expect(html).toContain("The fields");
+    expect(html).not.toMatch(/The PDF|Edit the letter/);
+  }
+});
+
+test("a saved letter is reused only while it still fits", async () => {
+  const review = { candidate: alex.full_name, recipient: alex.email, check: { model: "Claude", confidence: "high", flags: [] } };
+  const offer = (patch = {}, text = template(alex, terms)) => ({ letter_text: text, terms: { ...terms, review, ...patch } }) as unknown as Parameters<typeof upToDate>[0];
+  expect(upToDate(offer(), alex)).toBe(true);
+  expect(upToDate(offer({ review: { ...review, check: undefined } }), alex)).toBe(false);
+  expect(upToDate(offer(), { ...alex, email: "new@example.com" })).toBe(false);
+  expect(upToDate(offer(), { ...alex, full_name: "Alex New" })).toBe(false);
+  expect(upToDate(offer({}, template(alex, terms) + " Old wording."), alex)).toBe(false);
+  expect(upToDate({ letter_text: null, terms: {} } as unknown as Parameters<typeof upToDate>[0], alex)).toBe(false);
 });
 
 test("base pay may be typed with commas, in the right places only", async () => {

@@ -116,9 +116,8 @@
   .portal .paper, .card { border: none; box-shadow: none; padding: 10px 0; }
   .card { break-inside: avoid; }
 }
-.edit { margin-bottom: 14px; }
-.edit summary { cursor: pointer; color: var(--blue); font-weight: 600; padding-block: 8px; width: fit-content; }
-.edit[open] summary span:first-child, .edit:not([open]) summary span:last-child, .edit[open] + .review { display: none; }
+.back { display: block; color: var(--blue); font-weight: 600; padding-block: 8px; margin-bottom: 10px; cursor: pointer; }
+.back:hover { text-decoration: underline; }
 
 /* The editable letter. Each wrapper repeats the typed text, invisible, so the field is as wide and tall as its words. */
 .write + .stack { position: sticky; top: 24px; }

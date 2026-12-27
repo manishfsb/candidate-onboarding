@@ -142,6 +142,13 @@ export function needsReason(review: Review) {
   return Boolean(review.check && (review.check.flags.length > 0 || review.check.confidence === "low"));
 }
 
+/** False when the letter needs a new draft: the profile changed, the wording changed, or Claude has not checked it. */
+export function upToDate(offer: Offer, person: Profile) {
+  const { review } = offer.terms;
+  return Boolean(review?.check) && review?.candidate === person.full_name && review.recipient === person.email
+    && matchesTerms(offer.letter_text, person, offer.terms);
+}
+
 export async function approve(db: Db, id: string, revision: string, form: FormData, link?: string) {
   const reviewer = reviewerName.parse(form.get("reviewer"));
   const reason = z.string().trim().max(offerConfig.maxTermLength).parse(form.get("reason") ?? "");
