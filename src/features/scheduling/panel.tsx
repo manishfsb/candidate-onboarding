@@ -1,4 +1,4 @@
-import { MockLabel, Panel } from "@/components/panel";
+import { MockLabel } from "@/components/panel";
 import { LocalTime } from "@/features/dashboard/local-time";
 import { RunButton } from "@/features/screening/run-button";
 import { isLive } from "@/lib/config";
@@ -17,54 +17,74 @@ const RSVP = {
   tentative: "Answered Maybe to the calendar invite",
 };
 
-/** Where scheduling stands, what Claude understood, and what a recruiter can do about it. */
-export async function SchedulingPanel({ applicationId }: { applicationId: string }) {
+/** Shown inside the hiring stages of the candidate. */
+export interface SchedulingParts {
+  /** What is being arranged and what a recruiter can do about it. It belongs to the current stage. */
+  now: React.ReactNode;
+  /** The messages about finished and cancelled interviews, by round. */
+  past: Record<number, React.ReactNode>;
+}
+
+export async function schedulingParts(applicationId: string): Promise<SchedulingParts> {
   const db = await getDb();
   const [application] = await db.query<{ status: Status; rounds: number }>(
     "select a.status, j.interview_rounds as rounds from applications a join jobs j on j.id = a.job_id where a.id = $1",
     [applicationId],
   );
   const interviews = await interviewsOf(db, applicationId);
+  const open = interviews.filter(isOpen);
   const canStart =
-    application && ["shortlisted", "in_interview"].includes(application.status) &&
-    !interviews.some((i) => ["awaiting_candidate", "awaiting_interviewer", "confirmed"].includes(i.status)) &&
+    application && ["shortlisted", "in_interview"].includes(application.status) && !open.length &&
     new Set(interviews.filter((i) => i.status === "completed").map((i) => i.round)).size < application.rounds;
-  if (!interviews.length && !canStart) return null;
 
-  return (
-    <Panel title="Scheduling">
+  const past: SchedulingParts["past"] = {};
+  for (const round of new Set(interviews.map((i) => i.round))) {
+    const told = interviews.filter((i) => i.round === round && !isOpen(i) && (i.status === "cancelled" || i.requests.length > 0));
+    if (told.length) past[round] = <div key={round} className={s.panel}>{told.map((i) => <Past key={i.id} i={i} />)}</div>;
+  }
+  if (!open.length && !canStart) return { now: null, past };
+  return {
+    now: (
+      // The daily message and the homepage link to this id.
       <div id="scheduling" className={s.panel}>
-        {!isLive.google() && <p><MockLabel /> No Google key, so calendar events and emails are not real.</p>}
         {canStart && (
           <form action={startNow.bind(null, applicationId)} className={s.actions}>
             <p className={s.sub}>No interview is being arranged.</p>
             <RunButton label="Send interview times" busy="Finding times..." />
           </form>
         )}
-        {await Promise.all(interviews.map(async (i) => <InterviewCard key={i.id} i={i} slots={await slotsOf(db, i.id)} />))}
+        {await Promise.all(open.map(async (i) => <InterviewCard key={i.id} i={i} slots={await slotsOf(db, i.id)} />))}
+        {!isLive.google() && <p className={s.mock}><MockLabel /> No Google key, so calendar events and emails are not real.</p>}
       </div>
-    </Panel>
-  );
+    ),
+    past,
+  };
 }
 
+const isOpen = (i: Interview) => !["completed", "cancelled"].includes(i.status);
+
+function Past({ i }: { i: Interview }) {
+  const title = i.status === "cancelled" ? `Cancelled: ${interviewType(i.round)} with ${i.interviewer_name}` : "Messages about the time";
+  if (!i.requests.length) return <p className={s.cancel}>{title}</p>;
+  return <details className={s.cancel}><summary>{title}</summary>{i.requests.map((r) => <Message key={r.id} r={r} i={i} />)}</details>;
+}
+
+/** A booked interview has its own card with the interviewer and the time. */
 function headline(i: Interview) {
   switch (i.status) {
     case "awaiting_candidate": return i.offered_at ? `Waiting for ${i.candidate_name} to choose a time` : i.flagged_at ? "The invitation may not have arrived" : "Finding times";
     case "awaiting_interviewer": return `Waiting for ${i.interviewer_name} to confirm a time`;
-    case "confirmed": return "Booked";
-    case "completed": return "Interview finished";
-    case "cancelled": return "Cancelled";
   }
 }
 
 function InterviewCard({ i, slots }: { i: Interview; slots: Awaited<ReturnType<typeof slotsOf>> }) {
-  const active = !["completed", "cancelled"].includes(i.status);
   const notices = openNotices(i);
-  const shown = slots.filter((slot) => slot.status !== "released");
+  const title = headline(i);
+  const shown = slots.filter((slot) => slot.status !== "released" && slot.status !== "confirmed");
   return (
     <article>
-      <h3>{interviewType(i.round)} with {i.interviewer_name}: {headline(i)}</h3>
-      {active && notices.map((notice) => (
+      {title && <h3>{interviewType(i.round)} with {i.interviewer_name}: {title}</h3>}
+      {notices.map((notice) => (
         <div key={notice} role="alert" className={s.attention}>
           <strong>Needs you.</strong> {notice}
         </div>
@@ -75,7 +95,7 @@ function InterviewCard({ i, slots }: { i: Interview; slots: Awaited<ReturnType<t
             <li key={slot.id}>
               <LocalTime at={slot.starts_at} />{" "}
               <span className={s.sub}>
-                {slot.status === "held" ? "held for the candidate" : slot.status === "awaiting_interviewer" ? "waiting for the interviewer" : "confirmed"}
+                {slot.status === "held" ? "held for the candidate" : "waiting for the interviewer"}
               </span>
             </li>
           ))}
@@ -88,26 +108,22 @@ function InterviewCard({ i, slots }: { i: Interview; slots: Awaited<ReturnType<t
           {i.meet_link && <> · <a href={i.meet_link}>Meeting link</a></>}
         </p>
       )}
-      {i.nudge_sent_at && active && <p className={s.sub}>Reminder sent <LocalTime at={i.nudge_sent_at} /></p>}
+      {i.nudge_sent_at && <p className={s.sub}>Reminder sent <LocalTime at={i.nudge_sent_at} /></p>}
       {i.requests.map((r) => <Message key={r.id} r={r} i={i} />)}
-      {active && (
-        <>
-          <div className={s.actions}>
-            <form action={checkNow.bind(null, i.id)}><RunButton label="Check now" busy="Checking..." /></form>
-            {i.status !== "confirmed" && (i.offered_at || i.flagged_at || notices.length > 0) && (
-              <form action={sendNewTimes.bind(null, i.id)}><RunButton label="Send new times" busy="Finding times..." /></form>
-            )}
-            {notices.length > 0 && <form action={markHandled.bind(null, i.id)}><RunButton label="Mark as handled" busy="Saving..." /></form>}
-          </div>
-          <details className={s.cancel}>
-            <summary>Cancel this interview</summary>
-            <form action={cancelInterview.bind(null, i.id)}>
-              <input name="note" required maxLength={2000} aria-label="Reason for cancelling" placeholder="Reason, saved in the history" />
-              <RunButton label="Cancel interview" busy="Cancelling..." />
-            </form>
-          </details>
-        </>
-      )}
+      <div className={s.actions}>
+        <form action={checkNow.bind(null, i.id)}><RunButton label="Check now" busy="Checking..." /></form>
+        {i.status !== "confirmed" && (i.offered_at || i.flagged_at || notices.length > 0) && (
+          <form action={sendNewTimes.bind(null, i.id)}><RunButton label="Send new times" busy="Finding times..." /></form>
+        )}
+        {notices.length > 0 && <form action={markHandled.bind(null, i.id)}><RunButton label="Mark as handled" busy="Saving..." /></form>}
+      </div>
+      <details className={s.cancel}>
+        <summary>Cancel this interview</summary>
+        <form action={cancelInterview.bind(null, i.id)}>
+          <input name="note" required maxLength={2000} aria-label="Reason for cancelling" placeholder="Reason, saved in the history" />
+          <RunButton label="Cancel interview" busy="Cancelling..." />
+        </form>
+      </details>
     </article>
   );
 }

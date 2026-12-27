@@ -67,6 +67,7 @@
 }
 .content:has(> h1) > section:first-of-type { border-radius: 16px 16px 0 0; border-top: 0; }
 .content:has(> h1) > section:last-child { border-radius: 0 0 16px 16px; }
+.content:has(> h1) > section:first-of-type:last-child { border-radius: 16px; }
 @media(max-width: 600px) {
   .content:has(> h1) { grid-template-columns: 58px minmax(0,1fr); column-gap: 12px; }
   .content > h1 + p { font-size: 13px; }

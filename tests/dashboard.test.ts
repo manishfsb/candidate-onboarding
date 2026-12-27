@@ -528,12 +528,11 @@ describe("stage details", () => {
   const slots = { screening: "SCREENING", research: "RESEARCH" };
 
   it("opens on the current stage, with the decision above the stages", async () => {
-    const html = await profile(203);
+    const html = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), scheduling: { now: "ARRANGE", past: {} } }));
     expect(html.match(/aria-expanded="true"/g)).toHaveLength(1);
     expect(html).toMatch(/aria-current="step"><button type="button" aria-expanded="true"/);
     expect(aside(html)).toContain('data-status="shortlisted"');
     expect(aside(html)).toContain("Score 88 meets the threshold");
-    expect(aside(html)).toContain('href="#scheduling"');
     expect(aside(html)).not.toContain("<textarea");
     expect(html.indexOf("<textarea")).toBeGreaterThan(0);
     expect(html.indexOf("<textarea")).toBeLessThan(html.indexOf("Hiring stages"));
@@ -546,7 +545,25 @@ describe("stage details", () => {
     const show = async (interviews?: Record<number, string>) => aside(renderToStaticMarkup(await ProfilePanel({ applicationId: row.id, interviews })));
     const html = await show({ 1: "Feedback 1", 2: "Feedback 2", 3: "Feedback 3" });
     expect(html.match(/Feedback \d/g)).toEqual([`Feedback ${round}`]);
-    expect(await show()).toMatch(/not booked yet[\s\S]*href="#scheduling"/);
+    expect(await show()).toContain("not booked yet");
+  });
+
+  it("puts scheduling in the current stage, and older messages in the stage of their round", async () => {
+    const parts = { now: "ARRANGE", past: { 1: "MESSAGES" } };
+    const where = (html: string, text: string) => panels(html).filter(panel => panel.text.includes(text)).map(({ name }) => name);
+    const shortlisted = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), scheduling: parts }));
+    // A first interview that was never booked has no stage of its own.
+    expect([where(shortlisted, "ARRANGE"), where(shortlisted, "MESSAGES")]).toEqual([["Shortlisted"], ["Shortlisted"]]);
+
+    const { rows } = await listCandidates();
+    const signed = rows.find(({ status }) => status === "offer_signed")!;
+    const html = renderToStaticMarkup(await ProfilePanel({ applicationId: signed.id, scheduling: { now: null, past: parts.past } }));
+    expect(where(html, "MESSAGES")).toEqual(["First Interview"]);
+
+    const booking = rows.find(({ status, stage }) => status === "in_interview" && ["first", "second", "third"].includes(stage))!;
+    const current = aside(renderToStaticMarkup(await ProfilePanel({ applicationId: booking.id, scheduling: { now: "ARRANGE", past: {} } })));
+    expect(current).toContain("ARRANGE");
+    expect(current).not.toContain("not booked yet");
   });
 
   it("puts the background under Applied, and the screening and research under Shortlisted", async () => {
@@ -650,10 +667,10 @@ describe("career timeline", () => {
 
 describe("profile", () => {
   it("renders the same initial timestamps when browsers format dates differently", async () => {
-    const server = await profile(203);
+    const server = await profile(208);
     const locale = vi.spyOn(Date.prototype, "toLocaleString").mockReturnValue("Dec 23, 2026 at 9:20 PM UTC");
     try {
-      expect(await profile(203)).toBe(server);
+      expect(await profile(208)).toBe(server);
       expect(server).toMatch(/<time dateTime="(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})[^"]*">\1 \2 UTC<\/time>/);
     } finally {
       locale.mockRestore();
@@ -663,7 +680,7 @@ describe("profile", () => {
   it("shows structured background, supplied profiles and history with a link to the resume", async () => {
     const html = await profile(203);
     for (const text of [
-      "priya.nair@example.com", "UTC", "LinkedIn", "Website", "GitHub",
+      "priya.nair@example.com", "LinkedIn", "Website", "GitHub",
       "Cobalt Payments", "Juniper Health", "7 years", "TypeScript", "BA, Example State University",
       "Automated invoice review", "Mocked", "Shortlisted details", "Hiring stages",
       "Applied", "Screened", "Claude", "Score 88 meets the threshold", "Undo shortlist",

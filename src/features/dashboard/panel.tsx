@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { MockLabel } from "@/components/panel";
 import { isConfirmed } from "@/features/screening/research";
+import type { SchedulingParts } from "@/features/scheduling/panel";
 import { relevantSkills, StoredScreening } from "@/features/screening/score";
 import { ResearchResult, ScreeningResult } from "@/lib/contracts";
 import { getDb } from "@/lib/db";
@@ -183,23 +184,32 @@ function ContactLinks({ profile, applicationId }: { profile: Profile; applicatio
 }
 
 /** The parts of the profile that belong to each stage, in the order of the visits. */
-function stageContents(visits: StageVisit[], profile: Profile, { screening, research, interviews }: Omit<Slots, "applicationId">): StageContent[] {
+function stageContents(visits: StageVisit[], profile: Profile, { screening, research, interviews, scheduling }: Omit<Slots, "applicationId">): StageContent[] {
   const jump = (id: string, text: string) => <a className={stageStyles.more} href={`#${id}`}>{text}<Icon name="down" size={14}/></a>;
   const review = <>{screening}{research}</>;
   const wasScreened = visits.some(({ stage }) => stage === "screened" || stage === "shortlisted");
-  return visits.map(({ stage, round }, index) => {
-    const isCurrent = index === 0;
-    if (round !== undefined) return { own: interviews?.[round] ?? <>
-      <p className={stageStyles.empty}>{isCurrent ? "This interview is not booked yet." : "No feedback was recorded for this interview."}</p>
-      {isCurrent && jump("scheduling", "Scheduling")}
-    </> };
-    // Until there is a stage for the screening, its progress and its errors belong to Applied.
-    if (stage === "applied") return { cards: <>{!wasScreened && review}<Background profile={profile}/></> };
-    if (stage === "screened") return { cards: review };
-    if (stage === "shortlisted") return { own: isCurrent && jump("scheduling", "Scheduling"), cards: review };
-    if (stage === "offer" && (profile.has_offer || isCurrent)) return { own: jump("offer", "Offer letter") };
-    if ((stage === "offer_signed" || stage === "onboarded") && profile.has_offer) return { own: jump("onboarding", "Onboarding") };
-    return {};
+  // Messages about a round belong to its latest visit. A first interview that was never booked has no stage of its own.
+  const homes = new Map(Object.keys(scheduling?.past ?? {}).map(Number).map(round => {
+    const own = visits.findIndex(visit => visit.round === round);
+    return [round, own >= 0 ? own : Math.max(0, visits.findIndex(({ stage }) => stage === "shortlisted"))];
+  }));
+  const ownOf = ({ stage, round }: StageVisit, isCurrent: boolean) => {
+    if (round !== undefined) return interviews?.[round] ?? (isCurrent && scheduling?.now ? null
+      : <p className={stageStyles.empty}>{isCurrent ? "This interview is not booked yet." : "No feedback was recorded for this interview."}</p>);
+    if (stage === "offer" && (profile.has_offer || isCurrent)) return jump("offer", "Offer letter");
+    if ((stage === "offer_signed" || stage === "onboarded") && profile.has_offer) return jump("onboarding", "Onboarding");
+    return null;
+  };
+  return visits.map((visit, index) => {
+    const own = ownOf(visit, index === 0);
+    const now = index === 0 && scheduling?.now;
+    const past = [...homes].filter(([, home]) => home === index).map(([round]) => scheduling!.past[round]);
+    return {
+      own: (own || now || past.length > 0) && <>{own}{now}{past}</>,
+      // Until there is a stage for the screening, its progress and its errors belong to Applied.
+      cards: visit.stage === "applied" ? <>{!wasScreened && review}<Background profile={profile}/></>
+        : visit.stage === "screened" || visit.stage === "shortlisted" ? review : undefined,
+    };
   });
 }
 
@@ -211,9 +221,11 @@ interface Slots {
   research?: React.ReactNode;
   /** Phase 4's feedback and notes for each interview round. */
   interviews?: Record<number, React.ReactNode>;
+  /** Phase 3's controls for the current stage, and the messages about earlier rounds. */
+  scheduling?: SchedulingParts;
 }
 
-export async function ProfilePanel({ applicationId, screening, research, interviews }: Slots) {
+export async function ProfilePanel({ applicationId, screening, research, interviews, scheduling }: Slots) {
   const db = await getDb();
   const [profile] = await db.query<Profile>(
     `with peers as (
@@ -263,6 +275,6 @@ export async function ProfilePanel({ applicationId, screening, research, intervi
     <ContactLinks profile={profile} applicationId={applicationId}/>
     <StatusForm key={applicationId} applicationId={applicationId} status={profile.status}/>
     <HiringStages key={`stages-${applicationId}`} visits={visits}
-      contents={stageContents(visits, profile, { screening, research, interviews })}/>
+      contents={stageContents(visits, profile, { screening, research, interviews, scheduling })}/>
   </>;
 }

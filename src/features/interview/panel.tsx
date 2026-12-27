@@ -81,7 +81,7 @@ function Decision({ round, finished, disagreements, moreRounds }: { round: Round
       {unsettled && <p className={s.sub}>Waiting for {unsettled.author} to {unsettled.bias_check ? "edit or keep the flagged passages" : "get the wording check"}.</p>}
       {working && <p role="status" className={s.sub}>The summary is written once the transcript has been analysed. <AutoRefresh /></p>}
       <Failed round={round} step="summary" text="The summary could not be written." />
-      {paused && <p className={s.warning}><strong>The next round has not been started by itself.</strong> {paused} To go ahead, use “Send interview times” under Scheduling.</p>}
+      {paused && <p className={s.warning}><strong>The next round has not been started by itself.</strong> {paused} To go ahead, open the current hiring stage and use “Send interview times”.</p>}
     </section>
   );
 }

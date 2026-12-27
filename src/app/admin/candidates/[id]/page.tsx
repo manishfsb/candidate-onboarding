@@ -3,7 +3,7 @@ import { ProfilePanel } from "@/features/dashboard/panel";
 import { InterviewPanel, roundCards } from "@/features/interview/panel";
 import { OfferPanel } from "@/features/offer/panel";
 import { OnboardingPanel } from "@/features/onboarding/panel";
-import { SchedulingPanel } from "@/features/scheduling/panel";
+import { schedulingParts } from "@/features/scheduling/panel";
 import { ResearchPanel, ScreeningPanel } from "@/features/screening/panel";
 import { getDb } from "@/lib/db";
 
@@ -29,8 +29,8 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
         screening={<ScreeningPanel applicationId={id} />}
         research={<ResearchPanel applicationId={id} />}
         interviews={await roundCards(id)}
+        scheduling={await schedulingParts(id)}
       />
-      <SchedulingPanel applicationId={id} />
       <InterviewPanel applicationId={id} />
       <OfferPanel applicationId={id} />
       <OnboardingPanel applicationId={id} />
