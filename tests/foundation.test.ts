@@ -197,6 +197,74 @@ describe("status changes", () => {
       expect(await onboard()).toEqual({ changed: true, from: "offer_signed" });
     }));
 
+  describe("and the job", () => {
+    const jobOf = async (t: Db, n: number) => (await t.query<{ id: string; status: string }>(
+      "select j.id, j.status from jobs j join applications a on a.job_id = j.id where a.id = $1", [app(n)]))[0];
+    const candidate = { type: "candidate", name: "Candidate" } as const;
+    const sign = (t: Db, n = 7) => transition(t, { applicationId: app(n), to: "offer_signed", actor: candidate });
+    const withdraw = (t: Db, n = 7) => transition(t, { applicationId: app(n), to: "rejected", actor: human, reason: "Took another job" });
+    const finish = async (t: Db, n = 7) => {
+      await t.query("insert into onboarding (application_id, joined_at) values ($1, now()) on conflict (application_id) do update set joined_at = now()", [app(n)]);
+      for (const check of ONBOARDING_CHECKS)
+        await t.query("insert into onboarding_check_results (application_id, check_id, result, recorded_by) values ($1, $2, 'cleared', 'Rachel Stone')", [app(n), check]);
+      await transition(t, { applicationId: app(n), to: "onboarded", actor: system });
+    };
+    /** Only the candidate under test, on an open job. */
+    const alone = async (t: Db) => {
+      const { id } = await jobOf(t, 7);
+      await t.query("delete from status_history where application_id in (select id from applications where job_id = $1 and id <> $2 and status in ('offer_signed', 'onboarded'))", [id, app(7)]);
+      await t.query("update applications set status = 'rejected' where job_id = $1 and id <> $2 and status in ('offer_signed', 'onboarded')", [id, app(7)]);
+      await t.query("update jobs set status = 'open' where id = $1", [id]);
+      return id;
+    };
+
+    it("pauses when an offer is signed, and closes when that person is onboarded", () => undone(async (t) => {
+      await alone(t);
+      await sign(t);
+      expect((await jobOf(t, 7)).status).toBe("paused");
+      await finish(t);
+      expect((await jobOf(t, 7)).status).toBe("closed");
+    }));
+
+    it("stays paused while a check is missing", () => undone(async (t) => {
+      await alone(t);
+      await sign(t);
+      await expect(transition(t, { applicationId: app(7), to: "onboarded", actor: system })).rejects.toThrow(/0 of 4/);
+      expect((await jobOf(t, 7)).status).toBe("paused");
+    }));
+
+    it("opens again when the hire withdraws, unless someone else has signed", () => undone(async (t) => {
+      const job = await alone(t);
+      await sign(t);
+      await withdraw(t);
+      expect((await jobOf(t, 7)).status).toBe("open");
+
+      await t.query("update applications set status = 'offer' where id = $1", [app(7)]);
+      await t.query("update applications set job_id = $2, status = 'offer_signed' where id = $1", [app(8), job]);
+      await sign(t);
+      await withdraw(t);
+      expect((await jobOf(t, 7)).status).toBe("paused");
+      await withdraw(t, 8);
+      expect((await jobOf(t, 7)).status).toBe("open");
+    }));
+
+    it("is not opened or paused again once it is closed", () => undone(async (t) => {
+      const job = await alone(t);
+      await t.query("update jobs set status = 'closed' where id = $1", [job]);
+      await sign(t);
+      expect((await jobOf(t, 7)).status).toBe("closed");
+      await withdraw(t);
+      expect((await jobOf(t, 7)).status).toBe("closed");
+    }));
+
+    it("is left alone by every other change", () => undone(async (t) => {
+      const before = await jobOf(t, 2);
+      await transition(t, { applicationId: app(2), to: "shortlisted", actor: human, reason: "Great portfolio" });
+      await transition(t, { applicationId: app(2), to: "rejected", actor: human, reason: "Not now" });
+      expect(await jobOf(t, 2)).toEqual(before);
+    }));
+  });
+
   it("allows an offer once all rounds are completed", () =>
     undone(async (t) => {
       await transition(t, { applicationId: app(6), to: "offer", actor: human, reason: "Hire" });

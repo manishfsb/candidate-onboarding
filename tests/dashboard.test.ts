@@ -192,6 +192,20 @@ describe("candidate list", () => {
     expect(rows).toHaveLength(5);
   });
 
+  it("names the person a job is paused or closed for", async () => {
+    const [signed] = await db.query<{ id: string; job_id: string; name: string }>(
+      `select a.id, a.job_id, c.full_name as name from applications a join candidates c on c.id = a.candidate_id
+       where a.status = 'offer_signed' limit 1`);
+    const show = async (status: string) => {
+      await db.query("update jobs set status = $2 where id = $1", [signed.job_id, status]);
+      return page({ role: signed.job_id });
+    };
+    expect(await show("open")).not.toContain("signed the offer");
+    expect(await show("paused")).toMatch(new RegExp(`<a title="Paused because ${signed.name} signed the offer[^"]*" href="/admin/candidates/${signed.id}"`));
+    await db.query("update applications set status = 'onboarded' where id = $1", [signed.id]);
+    expect(await show("closed")).toContain(`title="Closed because ${signed.name} finished onboarding"`);
+  });
+
   it("offers and filters every pipeline status", async () => {
     const html = await page();
     for (const key of stageKeys) expect(html).toContain(`value="${key}">${stages[key]}</option>`);

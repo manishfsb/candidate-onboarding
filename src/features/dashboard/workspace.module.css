@@ -164,6 +164,9 @@ a.event:hover, a.rank:hover { background:#f8faff; }
 .meta { font-size:13px; color:var(--sub); gap:6px; margin-top:6px; }
 .state { display:flex; align-items:center; gap:5px; padding:3px 9px; font-size:12px; font-weight:600; text-transform:capitalize; background:#edf0f5; color:#556077; border-radius:15px; }
 .state[data-status=open] { background:#e2f6ef; color:#0c7755; }
+.state[data-status=paused] { background:#fff1d6; color:#855000; }
+.meta a { display:inline-flex; align-items:center; gap:6px; color:var(--blue); font-weight:550; }
+.meta a:hover { text-decoration:underline; }
 .tabs, .switcher { gap:3px; border-radius:10px; padding:4px; background:var(--canvas); }
 .tabs a, .outline, .blue {
   display:inline-flex; align-items:center; justify-content:center; gap:7px; border-radius:8px;
