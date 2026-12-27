@@ -54,9 +54,16 @@
   background: white; color: #202c40;
 }
 .viewer { min-width: 0; }
-.tools { display: flex; justify-content: flex-end; margin-bottom: 10px; font-size: 14px; font-weight: 600; }
+.tools { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px 14px; margin-bottom: 10px; font-size: 14px; font-weight: 600; }
 .tools a { color: var(--blue); text-decoration: none; cursor: pointer; padding-block: 4px; }
 .tools a:hover { text-decoration: underline; }
+.tools .download, .panel .tools .download { padding: 10px 18px; border-radius: 8px; background: var(--blue); color: white; text-decoration: none; }
+.tools .download { min-width: 146px; text-align: center; transition: background .2s; }
+.tools .download:hover { background: #1d3ca4; }
+.tools .download[aria-disabled=true] { opacity: .7; cursor: wait; }
+.tools .saved, .panel .tools .saved, .tools .saved:hover { background: #0b7a57; animation: saved .35s ease-out; }
+@keyframes saved { 0% { transform: scale(.94); } 60% { transform: scale(1.05); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .tools .saved { animation: none; } }
 .pages { display: block; width: 100%; height: clamp(560px, 86vh, 1000px); border: 1px solid var(--line); border-radius: 12px; background: #e9edf3; }
 .printOnly { display: none; }
 .logo {

@@ -99,7 +99,9 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   await deliver(db, id, final);
   expect((await lookup(db, id)).offer).toMatchObject({ delivery: "sent", copy: "sent" });
   const [copy] = await db.query<{ body: string }>("select body from messages where dedupe_key=$1", ["signed-copy:" + final]);
-  for (const part of [letter, hash, "203.0.113.9", `Signed by: ${person.full_name}`]) expect(copy.body).toContain(part);
+  expect(copy.body).toContain("attached as a PDF");
+  expect(copy.body).not.toContain(letter);
+  for (const part of [hash, "203.0.113.9", `Signed by: ${person.full_name}`]) expect(copy.body).toContain(part);
   const signed = (await readLink(db, token))!.offer;
   assert.equal(signed.status, "signed");
   assert.equal(signed.letter_text, letter);

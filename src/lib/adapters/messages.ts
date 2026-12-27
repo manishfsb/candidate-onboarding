@@ -91,8 +91,18 @@ function htmlPart(html: string, inlinePngs?: InlinePngs): string {
   return [...parts, `--${boundary}--`, ""].join("\r\n");
 }
 
+/** A PDF the reader can save. */
+export interface Attachment { filename: string; pdf: Buffer }
+
+/** The name for `Content-Disposition`, with a plain version for old mail apps and browsers. */
+export function namedFile(kind: "inline" | "attachment", filename: string): string {
+  const plain = filename.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  const full = encodeURIComponent(filename).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16));
+  return `${kind}; filename="${plain}"; filename*=UTF-8''${full}`;
+}
+
 /** Gmail uses the last supported alternative. Always include a plain-text version. */
-export function buildEmail(to: string, subject: string, text: string, html?: string, inlinePngs?: InlinePngs): string {
+export function buildEmail(to: string, subject: string, text: string, html?: string, inlinePngs?: InlinePngs, attachment?: Attachment): string {
   // A line break in an address could add hidden recipients.
   if (!/^[^\s@<>,;]+@[^\s@<>,;]+$/.test(to)) throw new Error("Invalid email address");
   const encodedSubject = Buffer.from(subject.replace(/[\r\n]+/g, " "), "utf8").toString("base64");
@@ -103,13 +113,34 @@ export function buildEmail(to: string, subject: string, text: string, html?: str
     "Importance: high",
     "MIME-Version: 1.0",
   ];
+  const message = messagePart(text, html, inlinePngs);
+  if (!attachment) return [...headers, message].join("\r\n");
+
+  const boundary = "niural-mixed";
+  return [
+    ...headers,
+    `Content-Type: multipart/mixed; boundary="${boundary}"`,
+    "",
+    `--${boundary}`,
+    message,
+    `--${boundary}`,
+    "Content-Type: application/pdf",
+    `Content-Disposition: ${namedFile("attachment", attachment.filename)}`,
+    "Content-Transfer-Encoding: base64",
+    "",
+    encodeBody(attachment.pdf),
+    `--${boundary}--`,
+    "",
+  ].join("\r\n");
+}
+
+function messagePart(text: string, html?: string, inlinePngs?: InlinePngs): string {
   const plain = emailPart("plain", text);
-  if (!html) return [...headers, plain].join("\r\n");
+  if (!html) return plain;
 
   // Base64 bodies cannot contain a delimiter beginning with two hyphens.
   const boundary = "niural-alternative";
   return [
-    ...headers,
     `Content-Type: multipart/alternative; boundary="${boundary}"`,
     "",
     `--${boundary}`,
@@ -122,10 +153,10 @@ export function buildEmail(to: string, subject: string, text: string, html?: str
 }
 
 /** Every email gets the Niural header. `html` is the part below it. Without it, the text is used. */
-export async function sendEmail(message: Message & { subject: string; html?: string }): Promise<SendResult> {
-  const { subject, text, html } = message;
+export async function sendEmail(message: Message & { subject: string; html?: string; attachment?: Attachment }): Promise<SendResult> {
+  const { subject, text, html, attachment } = message;
   const to = deliverTo(message.to);
-  const raw = Buffer.from(buildEmail(to, subject, text, withLetterhead(text, html), letterheadPngs)).toString("base64url");
+  const raw = Buffer.from(buildEmail(to, subject, text, withLetterhead(text, html), letterheadPngs, attachment)).toString("base64url");
   return sendOnce("email", { ...message, to }, isLive.google(), async () =>
     requestJson("Gmail", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
       method: "POST",

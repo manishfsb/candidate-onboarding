@@ -223,6 +223,19 @@ describe("messages", () => {
     })).toThrow(/Invalid inline image ID/);
   });
 
+  it("adds a PDF after the message, with a safe file name", () => {
+    const pdf = Buffer.from("%PDF-1.7 test");
+    const raw = buildEmail(email.to, email.subject, email.text, "<p>Hello</p>", undefined, { filename: 'Offer "letter"\r\nBcc: x@example.com - Zoë.pdf', pdf });
+    expect(raw).not.toMatch(/^Bcc/m);
+    const [, message, file, end] = raw.split("--niural-mixed");
+    expect(message).toContain("multipart/alternative");
+    expect(file).toContain("Content-Type: application/pdf");
+    expect(file).toContain("Content-Disposition: attachment;");
+    expect(file).toContain("Zo%C3%AB.pdf");
+    expect(Buffer.from(file.split("\r\n\r\n")[1], "base64").equals(pdf)).toBe(true);
+    expect(end.trim()).toBe("--");
+  });
+
   it("puts the Niural header on every email and marks it as important", async () => {
     for (const key of google) vi.stubEnv(key, "x");
     const sent: string[] = [];

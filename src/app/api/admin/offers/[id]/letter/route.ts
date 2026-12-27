@@ -8,7 +8,7 @@ import { letterOf, lookup } from "@/features/offer/service";
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!isAdmin(request.headers.get("authorization"))) return new Response("Sign in to view letters.", { status: 401 });
   const { id } = await params;
-  if (!z.uuid().safeParse(id).success) return letterResponse(null);
+  if (!z.uuid().safeParse(id).success) return letterResponse(request, null);
   const found = await lookup(await getDb(), id).catch(() => null);
-  return letterResponse(found && letterOf(found.offer, found.person));
+  return letterResponse(request, found && letterOf(found.offer, found.person));
 }
