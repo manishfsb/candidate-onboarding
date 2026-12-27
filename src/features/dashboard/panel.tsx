@@ -7,7 +7,7 @@ import { getDb } from "@/lib/db";
 import { findProfile } from "@/lib/profile-links";
 import type { Status } from "@/lib/status";
 import { stageFields, stageJoins } from "./candidates";
-import { HiringStages } from "./hiring-stages";
+import { HiringStages, type StageContent } from "./hiring-stages";
 import { buildHiringTimeline, type HistoryEntry, type Round, type StageVisit } from "./hiring-timeline";
 import { Avatar, Icon } from "./icons";
 import { boardStage } from "./stages";
@@ -182,18 +182,25 @@ function ContactLinks({ profile, applicationId }: { profile: Profile; applicatio
   </div>;
 }
 
-/** What a stage has to show besides who moved the candidate and why. */
-function StageDetails({ visit, isCurrent, profile, interviews }: { visit: StageVisit; isCurrent: boolean; profile: Profile } & Pick<Slots, "interviews">) {
+/** The parts of the profile that belong to each stage, in the order of the visits. */
+function stageContents(visits: StageVisit[], profile: Profile, { screening, research, interviews }: Omit<Slots, "applicationId">): StageContent[] {
   const jump = (id: string, text: string) => <a className={stageStyles.more} href={`#${id}`}>{text}<Icon name="down" size={14}/></a>;
-  const { stage, round } = visit;
-  if (round !== undefined) return interviews?.[round] ?? <>
-    <p className={stageStyles.empty}>{isCurrent ? "This interview is not booked yet." : "No feedback was recorded for this interview."}</p>
-    {isCurrent && jump("scheduling", "Scheduling")}
-  </>;
-  if (stage === "shortlisted" && isCurrent) return jump("scheduling", "Scheduling");
-  if (stage === "offer" && (profile.has_offer || isCurrent)) return jump("offer", "Offer letter");
-  if ((stage === "offer_signed" || stage === "onboarded") && profile.has_offer) return jump("onboarding", "Onboarding");
-  return null;
+  const review = <>{screening}{research}</>;
+  const wasScreened = visits.some(({ stage }) => stage === "screened" || stage === "shortlisted");
+  return visits.map(({ stage, round }, index) => {
+    const isCurrent = index === 0;
+    if (round !== undefined) return { own: interviews?.[round] ?? <>
+      <p className={stageStyles.empty}>{isCurrent ? "This interview is not booked yet." : "No feedback was recorded for this interview."}</p>
+      {isCurrent && jump("scheduling", "Scheduling")}
+    </> };
+    // Until there is a stage for the screening, its progress and its errors belong to Applied.
+    if (stage === "applied") return { cards: <>{!wasScreened && review}<Background profile={profile}/></> };
+    if (stage === "screened") return { cards: review };
+    if (stage === "shortlisted") return { own: isCurrent && jump("scheduling", "Scheduling"), cards: review };
+    if (stage === "offer" && (profile.has_offer || isCurrent)) return { own: jump("offer", "Offer letter") };
+    if ((stage === "offer_signed" || stage === "onboarded") && profile.has_offer) return { own: jump("onboarding", "Onboarding") };
+    return {};
+  });
 }
 
 interface Slots {
@@ -255,11 +262,7 @@ export async function ProfilePanel({ applicationId, screening, research, intervi
     </time>
     <ContactLinks profile={profile} applicationId={applicationId}/>
     <StatusForm key={applicationId} applicationId={applicationId} status={profile.status}/>
-    <HiringStages key={`stages-${applicationId}`} visits={visits} details={visits.map((visit, index) =>
-      <StageDetails key={index} visit={visit} isCurrent={index === 0} profile={profile} interviews={interviews}/>)}>
-      {screening}
-      <Background profile={profile}/>
-      {research}
-    </HiringStages>
+    <HiringStages key={`stages-${applicationId}`} visits={visits}
+      contents={stageContents(visits, profile, { screening, research, interviews })}/>
   </>;
 }

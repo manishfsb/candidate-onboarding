@@ -116,14 +116,11 @@
 .tooltip small { display: block; margin-top: 3px; font-size: 12px; font-weight: 400; line-height: 1.45; color: #dce4f5; }
 .dashboard {
   grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(0,1fr) clamp(300px, 28vw, 360px);
-  align-items: start;
-  gap: 22px;
   margin: 26px 0 20px;
 }
-.overview { display: grid; gap: 16px; min-width: 0; }
-.overview > *, .review {
+.dashboard, .details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.details[hidden] { display: none; }
+.dashboard > section, .details > * {
   min-width: 0;
   background: white;
   padding: 21px 23px;
@@ -131,7 +128,7 @@
   border-radius: 16px;
   box-shadow: 0 1px 3px #13244c06;
 }
-.dashboard h2, .overview > div > h3:first-child {
+.dashboard h2, .details > div > h3:first-child {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -191,13 +188,7 @@
 .others .skills { margin-top: 7px; }
 .others .skills span { background: #edf0f5; color: #48556c; }
 .missing { color: var(--sub); margin-top: 12px; }
-.overview > div { margin-top: 0; }
-.review {
-  position: sticky;
-  top: 22px;
-  max-height: calc(100dvh - 44px);
-  overflow-y: auto;
-}
+.details > div { margin-top: 0; }
 .badge {
   display: inline-flex;
   align-items: center;
@@ -252,22 +243,16 @@
 .change p.error, .change [role=alert] { color: #ab2437; }
 @media (max-width: 1230px) {
   .change { grid-area: 5 / 1 / 6 / -1; width: 100%; margin-top: 16px; }
-  .background dl > div { grid-template-columns: 1fr; gap: 6px; }
-}
-@media (max-width: 1020px) {
-  .dashboard { grid-template-columns: 1fr; }
-  .review { display: none; }
-  .background dl > div { grid-template-columns: 125px 1fr; }
 }
 @media (max-width: 780px) {
   .contact { margin-top: 14px; }
-  .dashboard { margin-top: 16px; gap: 16px; }
+  .dashboard { margin-top: 16px; }
   .toolbar { margin-bottom: 18px; padding-block: 10px; }
-  .overview > *, .review { padding: 17px; }
+  .dashboard > section, .details > * { padding: 17px; }
   .change textarea { font-size: 16px; }
 }
 @media (max-width: 540px) {
-  .background dl > div { grid-template-columns: 1fr; }
+  .background dl > div { grid-template-columns: 1fr; gap: 6px; }
   .toolbar { font-size: 12px; }
   .toolbar > :nth-last-child(-n+2) { height: 38px; width: 38px; }
 }
