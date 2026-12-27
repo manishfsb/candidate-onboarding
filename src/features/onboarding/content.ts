@@ -3,6 +3,7 @@
  * Benefits come from the signed letter, so the page cannot promise something else.
  */
 
+import { longDate } from "@/features/offer/config";
 import type { OnboardingCheck } from "@/lib/status";
 
 export type Country = "us" | "nepal" | "india";
@@ -121,9 +122,6 @@ export function jobTypes({ title, jobTitle, workLocation }: Pick<Hire, "title" |
     remote: /\bremote\b/i.test(workLocation),
   };
 }
-
-const longDate = (day: string) =>
-  new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
 
 /** The page for one person. Claude's welcome and first tasks are added separately. */
 export function onboardingPage(hire: Hire): Section[] {

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
+import { advance } from "@/features/onboarding/flow";
 import { requireAdmin } from "@/lib/auth";
 import { getDb, type Db } from "@/lib/db";
 import { TransitionError } from "@/lib/status";
@@ -89,8 +90,8 @@ export async function accept(token: string, hash: string, form: FormData) {
     const result = await sign(db, token, hash, form, ip?.trim() ?? "", h.get("user-agent") ?? "");
     if (result) {
       revalidatePath(`/admin/candidates/${result.id}`);
-      // An email failure must never ask the candidate to sign again.
-      await deliver(db, result.id, result.revision).catch(() => {});
+      // A failed email or Slack invite must never ask the candidate to sign again. The timed job retries the invite.
+      await Promise.allSettled([deliver(db, result.id, result.revision), advance(result.id)]);
     }
     revalidatePath(`/offer/${token}`);
     return "";
