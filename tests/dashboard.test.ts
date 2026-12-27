@@ -471,8 +471,8 @@ describe("hiring timeline", () => {
     const rounds = [round(5, 1), round(8, 2), round(12, 3, "confirmed")];
     expect(names(start, rounds, "in_interview", "third"))
       .toEqual(["third 7", "second 4", "first 2", "shortlisted 3", "applied 2"]);
-    expect(names([...start, move(15, "offer"), move(16, "offer_signed", "candidate")], rounds, "offer_signed", "offer_signed").slice(0, 4))
-      .toEqual(["offer_signed 7", "offer 1", "third 3", "second 4"]);
+    expect(names([...start, move(15, "offer"), move(16, "offer_signed", "candidate")], rounds, "offer_signed", "offer_signed").slice(0, 5))
+      .toEqual(["onboarding 7", "offer_signed null", "offer 1", "third 3", "second 4"]);
   });
 
   it("agrees with the board when every interviewer said strong yes", () => {
@@ -491,6 +491,18 @@ describe("hiring timeline", () => {
       .toEqual(["second 7", "offer 2", "second 2", "first 1"]);
   });
 
+  it("shows Onboarding from the signature until the person is onboarded", () => {
+    const history = [...start, move(9, "offer"), move(12, "offer_signed", "candidate")];
+    const top = (extra: HistoryEntry[], status: Current["status"], onboarding: boolean) =>
+      buildHiringTimeline({ history: [...history, ...extra], rounds: [round(5, 1)], submitted: day(1), onboarding, current: { status, stage: status as Current["stage"], days: 7, clearedAt: null } })
+        .slice(0, 3).map(({ stage, days }) => `${stage} ${days}`);
+    expect(top([], "offer_signed", false)).toEqual(["onboarding 7", "offer_signed null", "offer 3"]);
+    expect(top([move(16, "onboarded", "system")], "onboarded", true)).toEqual(["onboarded 7", "offer_signed 4", "offer 3"]);
+    // Withdrawn after signing. The stage stays only when something was started.
+    expect(top([move(14, "rejected")], "rejected", true)).toEqual(["rejected 7", "onboarding 2", "offer_signed null"]);
+    expect(top([move(14, "rejected")], "rejected", false)).toEqual(["rejected 7", "offer_signed 2", "offer 3"]);
+  });
+
   it("copes with missing history", () => {
     expect(names([], [], "applied", "applied")).toEqual(["applied 7"]);
     expect(show([], [], "in_interview", "first")).toMatchObject([{ stage: "first", start: null, days: 7 }, { stage: "applied", start: day(1), days: null }]);
@@ -501,7 +513,8 @@ describe("hiring timeline", () => {
     expect(new Set(rows.map(row => row.stage)).size).toBeGreaterThan(6);
     for (const row of rows) {
       const html = renderToStaticMarkup(await ProfilePanel({ applicationId: row.id }));
-      expect(html).toMatch(new RegExp(`aria-current="step"><button[^>]*><i data-stage="${row.stage}"`));
+      const shown = row.stage === "offer_signed" ? "onboarding" : row.stage;
+      expect(html).toMatch(new RegExp(`aria-current="step"><button[^>]*><i data-stage="${shown}"`));
       expect(html.match(/aria-current="step"/g)).toHaveLength(1);
       expect(html).not.toMatch(/Activity|→/);
     }
@@ -591,14 +604,24 @@ describe("stage details", () => {
     }
   });
 
-  it("links to the offer and onboarding sections only when there is an offer", async () => {
+  it("has one place for the sent letter, the signed letter and the onboarding", async () => {
+    const parts = { offer: { draft: null, sent: "SENT", signed: "SIGNED" }, onboarding: "PROGRESS" };
     const { rows } = await listCandidates();
-    for (const row of rows.filter(({ status }) => ["offer", "offer_signed", "onboarded"].includes(status))) {
-      const [{ n }] = await db.query<{ n: number }>("select count(*)::int as n from offers where application_id = $1", [row.id]);
-      const html = aside(renderToStaticMarkup(await ProfilePanel({ applicationId: row.id })));
-      if (row.status === "offer") expect(html).toContain('href="#offer"');
-      else expect(html.includes('href="#onboarding"')).toBe(n > 0);
-    }
+    const where = async (applicationId: string, given: object = parts) => {
+      const html = renderToStaticMarkup(await ProfilePanel({ applicationId, ...given }));
+      return Object.fromEntries(["DRAFT", "SENT", "SIGNED", "PROGRESS"].flatMap(text => {
+        const found = panels(html).filter(panel => panel.text.includes(text)).map(({ name, hidden }) => `${name}${hidden ? "" : ", open"}`);
+        return found.length ? [[text, found.join(" + ")]] : [];
+      }));
+    };
+    const at = (status: string) => rows.find(row => row.status === status)!.id;
+    expect(await where(at("offer_signed"))).toEqual({ SENT: "Offer", SIGNED: "Signed", PROGRESS: "Onboarding, open" });
+    expect(await where(at("onboarded"))).toEqual({ SENT: "Offer", SIGNED: "Signed", PROGRESS: "Onboarded, open" });
+    expect(await where(at("offer"), { offer: { draft: null, sent: "SENT", signed: null } })).toEqual({ SENT: "Offer, open" });
+    // Every interview is finished, but the stage is still the last interview.
+    const waiting = rows.find(row => row.status === "in_interview" && row.stage !== "offer")!;
+    expect(await where(waiting.id, { offer: { draft: "DRAFT", sent: null, signed: null } })).toEqual({ DRAFT: expect.stringMatching(/Interview, open$/) });
+    expect(await where(waiting.id, { offer: { draft: null, sent: null, signed: null } })).toEqual({});
   });
 });
 

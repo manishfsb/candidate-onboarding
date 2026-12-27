@@ -204,7 +204,7 @@
 .badge[data-status=first]::before { background: #9760dc; }
 .badge[data-status=second]::before { background: #e89732; }
 .badge[data-status=third]::before { background: #d9509f; }
-.badge:is([data-status=offer],[data-status=onboarded],[data-status=offer_signed])::before { background: #12a56c; }
+.badge:is([data-status=offer],[data-status=onboarding],[data-status=onboarded],[data-status=offer_signed])::before { background: #12a56c; }
 .badge[data-status=rejected]::before { background: #cc6375; }
 /* A person's decision, in the top right corner */
 .change {
