@@ -6,11 +6,13 @@ import { GET as managerLetter } from "@/app/offer/terms/[token]/letter.pdf/route
 import { ACCEPTANCE } from "@/features/offer/config";
 import { fitsPdf, template, type LetterTerms } from "@/features/offer/letter";
 import { letterPdf } from "@/features/offer/letter-pdf";
-import { approve, lookup, requestTerms, revokeRequest, saveDraft, sign, withdraw } from "@/features/offer/service";
+import { approve, deliver, lookup, requestTerms, revokeRequest, saveDraft, sign, withdraw } from "@/features/offer/service";
+import * as messages from "@/lib/adapters/messages";
 import { migrate, openLocal } from "@/lib/db";
 import { seedDemo } from "./helpers/demo";
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -128,6 +130,43 @@ test("each link opens only its own letter, and only while it works", async () =>
   expect(signed).toMatch(new RegExp(squash(person.full_name) + "Candidatesignature[A-Z][a-z]+\\d{1,2},20\\d\\dat\\d{1,2}:\\d\\d[AP]MUTCDatesigned"));
   expect(signed).toContain(offer.letter_hash);
   expect(signed).not.toContain("203.0.113.9");
+
+  // The page shows the PDF. The download button saves the same file.
+  const open = await candidateLetter(new Request(url), { params: Promise.resolve({ token: sign_token }) });
+  const save = await candidateLetter(new Request(url + "?v=1&download=1"), { params: Promise.resolve({ token: sign_token }) });
+  const name = `filename="Offer letter - ${person.full_name}.pdf"`;
+  expect(open.headers.get("content-disposition")).toMatch(/^inline; /);
+  expect(save.headers.get("content-disposition")).toMatch(/^attachment; /);
+  for (const response of [open, save]) expect(response.headers.get("content-disposition")).toContain(name);
+  expect(await read(save)).toBe(signed);
+
+  // The candidate's email has the signed PDF. The manager's alert does not.
+  const send = vi.spyOn(messages, "sendEmail");
+  await deliver(db, id, draft);
+  const mails = send.mock.calls.map(([mail]) => mail);
+  expect(mails.map(({ attachment }) => attachment?.filename)).toEqual([undefined, `Offer letter - ${person.full_name}.pdf`]);
+  expect(pages(mails[1].attachment!.pdf).join("")).toBe(signed);
+  expect(mails[1].text).toContain("attached as a PDF");
+});
+
+test("the signed copy has the letter as text when the PDF cannot draw the name", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "");
+  vi.stubEnv("GOOGLE_CLIENT_ID", "");
+  const db = await openLocal();
+  vi.stubGlobal("__db", Promise.resolve(db));
+  await migrate(db);
+  await seedDemo(db);
+  await db.query("update candidates set full_name='Łukasz Example' where id=(select candidate_id from applications where id=$1)", [id]);
+  const draft = await saveDraft(db, id, "", terms);
+  await approve(db, id, draft, form({ reviewer: "A Reviewer", confirmed: "on", reason: "Fine." }));
+  const { offer } = await lookup(db, id);
+  await sign(db, offer.sign_token, offer.letter_hash, form({ signature: "Łukasz Example", consent: "on" }), "203.0.113.9", "Mock browser");
+  const send = vi.spyOn(messages, "sendEmail");
+  await deliver(db, id, draft);
+  const copy = send.mock.calls[1][0];
+  expect(copy.attachment).toBeUndefined();
+  expect(copy.text).toContain(offer.letter_text);
+  expect(copy.text).not.toContain("attached");
 });
 
 test("a withdrawn offer has no PDF", async () => {

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { ReactNode } from "react";
 import { Document, Font, Image, Page, Path, StyleSheet, Svg, Text, View, renderToBuffer } from "@react-pdf/renderer";
+import { namedFile } from "@/lib/adapters/messages";
 import { ACCEPTANCE, signedOn } from "./config";
 import { HEADINGS, splitLead, type Region } from "./letter";
 
@@ -88,13 +89,15 @@ export function letterPdf({ text, candidate, region, hash, signature }: Letter):
 
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" };
 
-/** Shows the letter in the browser. Each route checks access before calling this. */
-export async function letterResponse(letter: Letter | null): Promise<Response> {
+export const pdfName = (candidate: string) => `Offer letter - ${candidate}.pdf`;
+
+/** Shows the letter in the browser, or saves it when the address has `download=1`. Each route checks access before calling this. */
+export async function letterResponse(request: Request, letter: Letter | null): Promise<Response> {
   if (!letter) return new Response("This letter is not available.", { status: 404, headers });
   try {
-    const name = encodeURIComponent(`Offer letter - ${letter.candidate}.pdf`).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16));
+    const kind = new URL(request.url).searchParams.has("download") ? "attachment" : "inline";
     return new Response(new Uint8Array(await letterPdf(letter)), {
-      headers: { ...headers, "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="offer-letter.pdf"; filename*=UTF-8''${name}` },
+      headers: { ...headers, "Content-Type": "application/pdf", "Content-Disposition": namedFile(kind, pdfName(letter.candidate)) },
     });
   } catch {
     return new Response("The PDF could not be created. Please try again.", { status: 500, headers });

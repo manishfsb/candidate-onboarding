@@ -8,7 +8,7 @@ import { transition } from "@/lib/status";
 import { ACCEPTANCE, deadlines, offerConfig, utc } from "./config";
 import { offerEmail, termsEmail } from "./emails";
 import type { Letter } from "./letter-pdf";
-import { matchesTerms, prepareLetter, Terms, type LetterTerms, type Profile, type Review } from "./letter";
+import { fitsPdf, matchesTerms, prepareLetter, Terms, type LetterTerms, type Profile, type Review } from "./letter";
 
 export class OfferError extends Error {}
 const stale = "The offer changed. Refresh this page before continuing.";
@@ -200,6 +200,7 @@ export async function deliver(db: Db, id: string, revision: string) {
     });
     return;
   }
+  const attachment = await signedPdf(offer, person);
   // One failed email must not stop the other. A retry sends only what failed.
   const results = await Promise.allSettled([
     sendEmail({
@@ -208,7 +209,7 @@ export async function deliver(db: Db, id: string, revision: string) {
     }),
     sendEmail({
       applicationId: id, dedupeKey: "signed-copy:" + revision, to: recipient, subject: "Your signed offer from Niural",
-      text: signedCopy(offer, candidate),
+      text: signedCopy(offer, candidate, Boolean(attachment)), attachment,
     }),
   ]);
   const failed = results.find(result => result.status === "rejected");
@@ -226,17 +227,28 @@ export async function releaseStuck(db: Db, id: string, revision: string, email: 
     [id, `${email}:${revision}`]);
 }
 
+/** Nothing when the PDF fonts cannot draw a name, or when it cannot be created. The email then holds the letter as text. */
+async function signedPdf(offer: Offer, person: Profile) {
+  const letter = letterOf(offer, person);
+  if (!letter || !fitsPdf(letter.text + offer.signature_name)) return undefined;
+  try {
+    // Loaded only here, so the other offer pages do not load the PDF library.
+    const { letterPdf, pdfName } = await import("./letter-pdf");
+    return { filename: pdfName(letter.candidate), pdf: await letterPdf(letter) };
+  } catch (error) {
+    console.error("Signed PDF failed", offer.id, error instanceof Error ? error.message : error);
+    return undefined;
+  }
+}
+
 /** The candidate keeps this after the link closes, so it holds the whole letter and the signing record. */
-function signedCopy(offer: Offer, candidate: string) {
+function signedCopy(offer: Offer, candidate: string, attached: boolean) {
   return [
     `Dear ${candidate},`,
-    "Thank you for signing. Keep this email. It is your copy of the signed offer.",
+    `Thank you for signing. ${attached ? "Your signed offer letter is attached as a PDF. Please save it for your records." : "Keep this email. It is your copy of the signed offer."}`,
     `Signed by: ${offer.signature_name}\nSigned at: ${utc(offer.signed_at)}\nIP address: ${offer.signer_ip}\nLetter fingerprint (SHA-256): ${offer.letter_hash}`,
     `Accepted: ${ACCEPTANCE}`,
-    "The letter you signed:",
-    "----------",
-    offer.letter_text,
-    "----------",
+    ...(attached ? ["The Niural Recruiting Team"] : ["The letter you signed:", "----------", offer.letter_text, "----------"]),
   ].join("\n\n");
 }
 
