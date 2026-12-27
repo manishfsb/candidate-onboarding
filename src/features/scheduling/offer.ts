@@ -18,7 +18,7 @@ export async function beginScheduling(applicationId: string): Promise<void> {
 }
 
 /** Creates the interview for the next round, or returns the one that is already open. */
-async function openInterview(db: Db, applicationId: string): Promise<string | null> {
+export async function openInterview(db: Db, applicationId: string): Promise<string | null> {
   return db.tx(async (t) => {
     const [application] = await t.query<{ status: Status; rounds: number }>(
       `select a.status, j.interview_rounds as rounds

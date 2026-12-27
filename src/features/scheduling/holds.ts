@@ -66,15 +66,15 @@ export async function holdTimes(
   return held;
 }
 
-/** Reserves the first options. Holds none when there are too few to be a real choice. */
-export async function holdOptions(db: Db, i: Interview): Promise<void> {
-  const { minOptions, maxOptions, businessDaysAhead } = config.scheduling;
+/** Reserves the first options, `most` at the most. Holds none when there are too few to be a real choice. */
+export async function holdOptions(db: Db, i: Interview, most = config.scheduling.maxOptions): Promise<void> {
+  const { minOptions, businessDaysAhead } = config.scheduling;
   const times = await findTimes(i, businessDaysAhead);
   await db.tx(async (t) => {
     const now = await lockInterview(t, i.id);
     const [held] = await t.query("select 1 from interview_slots where interview_id = $1 and status <> 'released' limit 1", [i.id]);
     if (now.status !== "awaiting_candidate" || now.offered_at || held) return;
-    const found = await holdTimes(t, now, times, maxOptions, "held");
+    const found = await holdTimes(t, now, times, most, "held");
     if (found.length >= minOptions) return;
     await t.query("delete from interview_slots where interview_id = $1 and status = 'held' and hold_event_id is null", [i.id]);
     await needPerson(
