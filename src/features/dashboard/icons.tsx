@@ -41,6 +41,14 @@ const icons = {
   down: "m6 9 6 6 6-6",
   check: "m4 12 5 5 11-11",
   mail: "M3 5h18v14H3ZM3 6l9 7 9-7",
+  calendarAsk: "M4 5h16v16H4ZM8 3v4m8-4v4M4 10h16M10.4 13.8a1.7 1.7 0 1 1 2.5 1.5q-.9.4-.9 1.2M12 18.6v.01",
+  videoOff: "M3 6h12v12H3Zm12 4 6-3v10l-6-3M2 2l20 20",
+  hourglass: "M6 3h12M6 21h12M7 3v4l5 5 5-5V3M7 21v-4l5-5 5 5v4",
+  thumbUp: "M7 11v9H3v-9ZM7 11l4-8q3 0 3 3v4h5q2 0 2 2l-2 6q-.5 2-2 2H7",
+  thumbDown: "M17 13V4h4v9ZM17 13l-4 8q-3 0-3-3v-4H5q-2 0-2-2l2-6q.5-2 2-2h10",
+  heart: "M12 20 4.5 12.5a4.8 4.8 0 0 1 7.5-6 4.8 4.8 0 0 1 7.5 6Z",
+  help: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2q-1.1.6-1.1 1.8M12 17v.01",
+  ban: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M5.7 5.7l12.6 12.6",
 };
 
 export function Icon({ name, size = 18 }: { name: keyof typeof icons; size?: number }) {

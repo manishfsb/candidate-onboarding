@@ -2,6 +2,7 @@ import { crc32, deflateRawSync } from "node:zlib";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import CareersPage from "@/app/page";
+import PrivacyPage from "@/app/privacy/page";
 import JobPage, { generateMetadata } from "@/app/jobs/[slug]/page";
 import ApplyPage from "@/app/jobs/[slug]/apply/page";
 import AdminPage from "@/app/admin/page";
@@ -16,6 +17,7 @@ import { migrate, openLocal, type Db } from "@/lib/db";
 import { OPTIONAL_PREFIX, seed } from "@/lib/db/seed";
 import { simplePdf } from "@/lib/db/simple-pdf";
 import { buildEmail } from "@/lib/adapters/messages";
+import { letterheadPngs, withLetterhead } from "@/lib/letterhead";
 import { saveFile } from "@/lib/adapters/storage";
 import { startScreening } from "@/lib/start-screening";
 import { seedDemo } from "./helpers/demo";
@@ -153,6 +155,15 @@ describe("job snapshot", () => {
 });
 
 describe("public pages", () => {
+  it("explains how applicant data is used, and links to it from the careers page", async () => {
+    expect(renderToStaticMarkup(await CareersPage())).toContain('href="/privacy"');
+    const page = renderToStaticMarkup(PrivacyPage());
+    expect(page).toMatch(/not Niural.*official careers site/);
+    expect(page).toMatch(/Claude[\s\S]*AI does not reject applicants/);
+    // The repository and the site are public.
+    expect(page).not.toMatch(/@gmail\.com/);
+  });
+
   it("lists all open jobs with links to the full descriptions and application pages", async () => {
     const jobs = await openJobs();
     expect(new Set(jobs.map((job) => job.title)).size).toBe(31);
@@ -375,14 +386,15 @@ describe("application submission", () => {
     expect(await response.json()).toEqual({ title: "AI Product Operator" });
     expect(sent).toHaveLength(0);
     await after.mock.calls[0][0]();
-    const { subject, text, html, inlinePngs } = confirmationEmail(fullName, "AI Product Operator");
+    const { subject, text, html: body } = confirmationEmail(fullName, "AI Product Operator");
+    const html = withLetterhead(text, body);
     expect(subject).toContain("received your application");
     expect(html).toContain("Hi Ana-María,");
     expect(html).toContain("<strong>AI Product Operator</strong>");
     expect(html).toContain(">Niural</span>");
     expect(html).not.toContain('src="https:');
     expect(html + text).not.toMatch(/Niural Careers|Demo notice|simulation/);
-    expect(sent).toEqual([buildEmail(email, subject, text, html, inlinePngs)]);
+    expect(sent).toEqual([buildEmail(email, subject, text, html, letterheadPngs)]);
     expect(sent[0]).toContain("Content-Type: multipart/related");
     for (const id of ["wave-left", "logomark", "wave-right"]) {
       expect(html).toContain(`src="cid:${id}@portal.local"`);

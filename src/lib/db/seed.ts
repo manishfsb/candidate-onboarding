@@ -3,7 +3,7 @@ import type { Db } from "./index";
 import interviewerData from "./fixtures/interviewers.json";
 import snapshot from "./fixtures/niural-jobs.json";
 
-/** Adds the two interviewers and Niural's published roles. Applicants are never added here. */
+/** Adds the interviewers and Niural's published roles. Applicants are never added here. */
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const text = z.string().min(1);
@@ -30,10 +30,12 @@ const OPTIONAL_HEADING = /nice[ -]to[ -]have|bonus|preferred/i;
 export const OPTIONAL_PREFIX = "Nice to have: ";
 
 // Validate the bundled data before setup opens a transaction.
-const [general, engineering] = z.tuple([
-  z.object({ id: z.int(), name: text, email: z.email() }),
-  z.object({ id: z.int(), name: text, email: z.email() }),
-]).parse(interviewerData);
+const person = z.object({ id: z.int(), name: text, email: z.email() });
+const interviewers = z.tuple([person, person, person]).parse(interviewerData);
+const [general, engineering, recruiter] = interviewers;
+
+/** This role has three interviews, each with its own interviewer. The others have one. */
+const THREE_ROUNDS = { slug: "ai-product-operator-new-york-city", interviewers: [recruiter, general, engineering] };
 const parsed = z.array(posting).min(1).parse(snapshot.jobs);
 for (const key of ["id", "slug"] as const) {
   if (new Set(parsed.map((job) => job[key])).size !== parsed.length) {
@@ -67,9 +69,9 @@ export async function seed(db: Db): Promise<boolean> {
     const existing = new Set((await t.query<{ id: string }>("select id from jobs")).map((job) => job.id));
     const missing = postings.filter((job) => !existing.has(job.id));
     // A database that has jobs but none of ours belongs to someone else.
-    if (!missing.length || (existing.size && missing.length === postings.length)) return false;
+    if (existing.size && missing.length === postings.length) return false;
 
-    for (const i of [general, engineering])
+    for (const i of interviewers)
       await t.query("insert into interviewers (id, name, email) values ($1, $2, $3) on conflict (id) do nothing", [uuid(i.id), i.name, i.email]);
     await t.query(
       `insert into jobs (id, slug, title, team, location, experience_level, summary,
@@ -79,6 +81,19 @@ export async function seed(db: Db): Promise<boolean> {
        from jsonb_populate_recordset(null::jobs, $1::jsonb)`,
       [JSON.stringify(missing)],
     );
-    return true;
+    return (await addRounds(t)) || missing.length > 0;
   });
+}
+
+/** Once per database. A job whose interviewers were already chosen is left alone. */
+async function addRounds(t: Db): Promise<boolean> {
+  const { slug, interviewers } = THREE_ROUNDS;
+  const [job] = await t.query<{ id: string }>(
+    `update jobs set interview_rounds = $2 where slug = $1 and not exists (select 1 from job_interviewers where job_id = jobs.id) returning id`,
+    [slug, interviewers.length],
+  );
+  if (!job) return false;
+  for (const [n, i] of interviewers.entries())
+    await t.query("insert into job_interviewers (job_id, round, interviewer_id) values ($1, $2, $3)", [job.id, n + 1, uuid(i.id)]);
+  return true;
 }

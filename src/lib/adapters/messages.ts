@@ -1,7 +1,10 @@
 import { isLive } from "../config";
 import { getDb } from "../db";
+import { deliverTo } from "../demo-inbox";
+import { letterheadPngs, withLetterhead } from "../letterhead";
 import { googleHeaders } from "./google-auth";
 import { requestJson } from "./http";
+import { escapeSlack, slackApi } from "./slack";
 
 interface Message {
   to: string;
@@ -97,6 +100,8 @@ export function buildEmail(to: string, subject: string, text: string, html?: str
   const headers = [
     `To: ${to}`,
     `Subject: =?UTF-8?B?${encodedSubject}?=`,
+    // Mail apps such as Outlook show this mark. Gmail decides about importance and spam by itself.
+    "Importance: high",
     "MIME-Version: 1.0",
   ];
   const plain = emailPart("plain", text);
@@ -117,10 +122,12 @@ export function buildEmail(to: string, subject: string, text: string, html?: str
   ].join("\r\n");
 }
 
-export async function sendEmail(message: Message & { subject: string; html?: string; inlinePngs?: InlinePngs }): Promise<SendResult> {
-  const { to, subject, text, html, inlinePngs } = message;
-  const raw = Buffer.from(buildEmail(to, subject, text, html, inlinePngs)).toString("base64url");
-  return sendOnce("email", message, isLive.google(), async () =>
+/** Every email gets the Niural header. `html` is the part below it. Without it, the text is used. */
+export async function sendEmail(message: Message & { subject: string; html?: string }): Promise<SendResult> {
+  const { subject, text, html } = message;
+  const to = deliverTo(message.to);
+  const raw = Buffer.from(buildEmail(to, subject, text, withLetterhead(text, html), letterheadPngs)).toString("base64url");
+  return sendOnce("email", { ...message, to }, isLive.google(), async () =>
     requestJson("Gmail", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
       method: "POST",
       headers: await googleHeaders(),
@@ -129,22 +136,9 @@ export async function sendEmail(message: Message & { subject: string; html?: str
   );
 }
 
-/** `to` is a Slack channel or user id. */
+/** `to` is a Slack channel or user id. The text is shown as written: a name cannot notify a whole channel. */
 export async function sendSlack(message: Message): Promise<SendResult> {
-  return sendOnce("slack", message, isLive.slack(), async () => {
-    // Slack reports most errors inside a successful reply.
-    const reply = await requestJson<{ ok: boolean; error?: string }>(
-      "Slack",
-      "https://slack.com/api/chat.postMessage",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}`,
-          "Content-Type": "application/json; charset=utf-8",
-        },
-        body: JSON.stringify({ channel: message.to, text: message.text }),
-      },
-    );
-    if (!reply.ok) throw new Error(`Slack refused the message: ${reply.error}`);
-  });
+  return sendOnce("slack", message, isLive.slack(), () =>
+    slackApi("chat.postMessage", { channel: message.to, text: escapeSlack(message.text) }),
+  );
 }

@@ -1,0 +1,58 @@
+import type { Metadata } from "next";
+import { getDb } from "@/lib/db";
+import { answerRequest } from "@/features/offer/actions";
+import { utc } from "@/features/offer/config";
+import { DraftReview } from "@/features/offer/draft-review";
+import { loadJobPost } from "@/features/offer/job-post";
+import { LetterSteps } from "@/features/offer/letter-steps";
+import { LetterView } from "@/features/offer/letter-view";
+import { pdfVersion, readRequest, upToDate } from "@/features/offer/service";
+import { TermsForm } from "@/features/offer/terms-form";
+import s from "@/features/offer/offer.module.css";
+
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = {
+  title: "Confirm an offer · Niural", robots: { index: false, follow: false }, referrer: "no-referrer",
+};
+
+/** The hiring manager's page: the letter to fill in, then the PDF, then what happened to it. */
+export default async function TermsPage({ params }: { params: Promise<{ token: string }> }) {
+  const { token } = await params;
+  const db = await getDb();
+  const found = await readRequest(db, token);
+  if (!found) return <div className={s.portal}>
+    <div className={s.card}>
+      <h1>This link is no longer available</h1>
+      <p>Use the latest link in your email. If it still doesn’t open, ask the recruiter for a new one.</p>
+    </div>
+  </div>;
+  const { id, person, offer, request } = found;
+  const action = answerRequest.bind(null, token, offer.id);
+  const draft = offer.status === "draft";
+  const post = draft ? await loadJobPost(db, id) : null;
+  const pdf = `/offer/terms/${token}/letter.pdf${pdfVersion(offer)}`;
+  const manager = { manager_name: request.name, manager_email: request.email };
+
+  return <div className={s.portal} key={offer.status}>
+    <div className={s.lead}>
+      <div>
+        <p className={s.kicker}>Niural · {draft ? "Confirm the offer" : "Offer sent"}</p>
+        <h1>Offer for {person.full_name}</h1>
+      </div>
+      <p className={s.muted}>{person.title}</p>
+    </div>
+    <div id="offer" className={s.answer}>
+      {post && <LetterSteps id={offer.id} reuse={upToDate(offer, person)}
+        editor={<TermsForm terms={offer.letter_text ? offer.terms : manager} candidate={person.full_name} title={person.title} post={post} action={action}/>}
+        saved={offer.letter_text && <DraftReview offer={offer} post={post} pdf={pdf} action={action}/>}/>}
+      {!draft && <div className={s.columns}>
+        <LetterView text={offer.letter_text ?? ""} pdf={pdf} signature={offer.status === "signed" ? { name: offer.signature_name, at: offer.signed_at } : undefined}/>
+        <aside className={s.card}><div className={s.stack} role="status">
+          <h2>{offer.status === "signed" ? "Offer signed" : "Offer approved"}</h2>
+          <p className={s.success}>{offer.status === "signed" ? `${offer.signature_name} signed on ${utc(offer.signed_at)}.` : `You are done. ${person.full_name} signs next, and we email ${offer.terms.manager_name} when they do.`}</p>
+          {offer.status === "sent" && ["failed", "stuck"].includes(offer.delivery ?? "") && <p className={s.warning}>The email to the candidate may not have gone out. The recruiter can send it again.</p>}
+        </div></aside>
+      </div>}
+    </div>
+  </div>;
+}

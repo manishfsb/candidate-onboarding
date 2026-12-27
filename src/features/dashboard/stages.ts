@@ -6,6 +6,7 @@ export const stages = {
   shortlisted: "Shortlisted",
   first: "First Interview",
   second: "Second Interview",
+  third: "Third Interview",
   offer: "Offer",
   offer_signed: "Signed",
   onboarded: "Onboarded",
@@ -16,7 +17,12 @@ export type Stage = keyof typeof stages;
 export const stageKeys = Object.keys(stages) as Stage[];
 export const scoreStatuses: readonly Status[] = ["applied", "screened", "shortlisted"];
 
-export function boardStage(status: Status, round: number | null): Stage {
-  if (status === "in_interview") return round && round >= 2 ? "second" : "first";
+/**
+ * `cleared`: every round is done and every interviewer said "strong yes". The board shows that as Offer at once.
+ * The saved status changes only when a person approves the letter, because "offer" means that it was sent.
+ */
+export function boardStage(status: Status, round: number | null, cleared = false): Stage {
+  if (status === "in_interview" && cleared) return "offer";
+  if (status === "in_interview") return !round || round < 2 ? "first" : round === 2 ? "second" : "third";
   return status;
 }

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
+import { beginScheduling, cancelInterviews } from "@/features/scheduling";
 import { beginResearch } from "@/features/screening";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -49,7 +50,10 @@ export async function changeStatus(form: FormData) {
     // Skipped if this person was already researched. A failure is saved and shown on the profile.
     const research = await beginResearch(applicationId);
     if (research) after(research);
+    after(() => beginScheduling(applicationId));
   }
+  // Frees the interviewer's held times when someone leaves the interview stage.
+  if ("message" in result && (to === "rejected" || to === "screened")) after(() => cancelInterviews(applicationId));
 
   revalidatePath(`/admin/candidates/${applicationId}`);
   revalidatePath("/admin", "layout");
@@ -62,8 +66,10 @@ const posting = z.object({
   team: z.string().trim().min(1).max(80),
   location: z.string().trim().min(1).max(250),
   experience_level: z.string().trim().min(1).max(120),
-  interviewer_id: z.uuid(),
-  interview_rounds: z.enum(["1", "2"]),
+  interview_rounds: z.enum(["1", "2", "3"]),
+  interviewer_1: z.uuid(),
+  interviewer_2: z.uuid().or(z.literal("")),
+  interviewer_3: z.uuid().or(z.literal("")),
   summary: z.string().trim().min(1).max(5000),
   responsibilities: z.string().trim().min(1).max(12000),
   requirements: z.string().trim().min(1).max(12000),
@@ -77,26 +83,37 @@ export async function publishJob(_: PublishError | null, form: FormData): Promis
   const input = posting.safeParse(fields);
   if (!input.success) return { error: "Complete every field with a valid value.", fields };
   const job = input.data;
+  // Fields of rounds that were switched off again are ignored.
+  const interviewers = [job.interviewer_1, job.interviewer_2, job.interviewer_3].slice(0, Number(job.interview_rounds));
+  if (interviewers.includes("")) return { error: "Choose an interviewer for every round.", fields };
   const base = job.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "job";
   const lines = (s: string) => s.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const slug = base + "-" + job.requestId.slice(0, 8);
   const values = [
-    job.requestId, slug, job.title, job.team, job.location, job.experience_level, job.interviewer_id,
+    job.requestId, slug, job.title, job.team, job.location, job.experience_level, job.interviewer_1,
     job.interview_rounds, job.summary, lines(job.responsibilities), lines(job.requirements),
   ];
   try {
     const db = await getDb();
-    await db.query(
-      `insert into jobs (id, slug, title, team, location, experience_level, interviewer_id,
-                         interview_rounds, summary, responsibilities, requirements)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-       on conflict (id) do nothing`, values,
-    );
+    await db.tx(async (t) => {
+      const [created] = await t.query(
+        `insert into jobs (id, slug, title, team, location, experience_level, interviewer_id,
+                           interview_rounds, summary, responsibilities, requirements)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         on conflict (id) do nothing returning id`, values,
+      );
+      if (created) await t.query(
+        `insert into job_interviewers (job_id, round, interviewer_id)
+         select $1, n, i from unnest($2::uuid[]) with ordinality as chosen (i, n)`, [job.requestId, interviewers],
+      );
+    });
     // A double click sends the same job twice. Going back and editing a published form is a different job.
     const [same] = await db.query(
       `select 1 from jobs where id = $1 and slug = $2 and title = $3 and team = $4 and location = $5
          and experience_level = $6 and interviewer_id = $7 and interview_rounds = $8 and summary = $9
-         and responsibilities = $10 and requirements = $11`, values,
+         and responsibilities = $10 and requirements = $11
+         and array(select interviewer_id from job_interviewers where job_id = $1 order by round) = $12::uuid[]`,
+      [...values, interviewers],
     );
     if (!same) return { error: "This form was already used to publish a job. Open a new job form to publish another.", fields };
   } catch {

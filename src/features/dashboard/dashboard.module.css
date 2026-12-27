@@ -196,6 +196,7 @@
 .badge[data-status=shortlisted]::before { background: #078294; }
 .badge[data-status=first]::before { background: #9760dc; }
 .badge[data-status=second]::before { background: #e89732; }
+.badge[data-status=third]::before { background: #d9509f; }
 .badge:is([data-status=offer],[data-status=onboarded],[data-status=offer_signed])::before { background: #12a56c; }
 .badge[data-status=rejected]::before { background: #cc6375; }
 .review > p { display: flex; align-items: baseline; gap: 9px; color: #dae3f6; font-size: 13px; margin-top: 9px; }

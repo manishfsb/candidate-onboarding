@@ -36,6 +36,22 @@ export async function joinMeeting(meetLink: string, title: string): Promise<{ is
   return { isMock: false };
 }
 
+/** Looks for a finished meeting by its link, in case the webhook never arrived. */
+export async function findMeeting(meetLink: string, from: Date): Promise<string | null> {
+  if (!isLive.notetaker()) return null;
+  const { transcripts } = await fireflies<{ transcripts: { id: string; meeting_link: string | null }[] | null }>(
+    `query Recent($from: DateTime) { transcripts(fromDate: $from, limit: 50) { id meeting_link } }`,
+    { from: from.toISOString() },
+  );
+  return transcripts?.find((t) => sameMeeting(t.meeting_link, meetLink))?.id ?? null;
+}
+
+/** Compares the address only. Services add their own parameters to a link. */
+export function sameMeeting(a: string | null, b: string | null): boolean {
+  const plain = (link: string | null) => link?.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/[?#].*$/, "").replace(/\/$/, "");
+  return Boolean(plain(a)) && plain(a) === plain(b);
+}
+
 /** Fetches a finished meeting. The id arrives in the webhook as `meeting_id`. */
 export async function fetchNotes(meetingId: string): Promise<MeetingNotes> {
   if (!isLive.notetaker()) return mockNotes(meetingId);
@@ -44,11 +60,11 @@ export async function fetchNotes(meetingId: string): Promise<MeetingNotes> {
       id: string;
       meeting_link: string | null;
       sentences: { speaker_name: string | null; text: string }[] | null;
-      summary: { overview: string | null } | null;
+      summary: { short_summary: string | null; overview: string | null } | null;
     } | null;
   }>(
     `query Notes($id: String!) {
-       transcript(id: $id) { id meeting_link sentences { speaker_name text } summary { overview } }
+       transcript(id: $id) { id meeting_link sentences { speaker_name text } summary { short_summary overview } }
      }`,
     { id: meetingId },
   );
@@ -57,7 +73,8 @@ export async function fetchNotes(meetingId: string): Promise<MeetingNotes> {
     externalId: transcript.id,
     meetingLink: transcript.meeting_link,
     content: transcript.sentences.map((s) => `${s.speaker_name ?? "Unknown"}: ${s.text}`).join("\n"),
-    summary: transcript.summary?.overview ?? "",
+    // Fireflies rewrites its overview after the call, sometimes down to one line. The short summary is a full paragraph.
+    summary: transcript.summary?.short_summary || transcript.summary?.overview || "",
     isMock: false,
   };
 }

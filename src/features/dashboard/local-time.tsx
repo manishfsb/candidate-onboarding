@@ -47,6 +47,26 @@ export function LocalTime({ at, dateOnly = false, initialDate }: { at: Date; dat
   return <time dateTime={iso}>{formatted}</time>;
 }
 
+const DAY = 86_400_000;
+
+/** A booked time in full, or how many days ago an interview was. Days change at the viewer's midnight. */
+export function InterviewTime({ at, now, past }: { at: Date; now: Date; past: boolean }) {
+  const zone = useContext(ViewerZone);
+  const clock24 = useContext(Clock24);
+  const timeZone = zone ?? "UTC";
+  const iso = at.toISOString();
+  if (past) {
+    const day = (date: Date) => Date.parse(zone === null ? date.toISOString().slice(0, 10) : date.toLocaleDateString("en-CA", { timeZone }));
+    const days = Math.max(0, Math.round((day(now) - day(at)) / DAY));
+    return <time dateTime={iso}>{days === 0 ? "Today" : `${days} ${days === 1 ? "day" : "days"} ago`}</time>;
+  }
+  if (zone === null) return <time dateTime={iso}><span>{iso.slice(0, 10)}</span> <span>{iso.slice(11, 16)} UTC</span></time>;
+  return <time dateTime={iso}>
+    <span>{at.toLocaleDateString("en-US", { timeZone, weekday: "short", month: "short", day: "numeric" })}</span>{" "}
+    <span>{at.toLocaleTimeString("en-US", { timeZone, hour: "numeric", minute: "2-digit", hour12: !clock24, timeZoneName: "short" })}</span>
+  </time>;
+}
+
 export function FilterZone({ zone, zoneLabel, hasDates }: { zone: string; zoneLabel: string; hasDates: boolean }) {
   const timeZone = useContext(ViewerZone) ?? zone;
   useEffect(() => {

@@ -8,5 +8,10 @@
     "id": 2,
     "name": "Marcus Lee",
     "email": "marcus.lee@example.com"
+  },
+  {
+    "id": 3,
+    "name": "Dana Ellis",
+    "email": "dana.ellis@example.com"
   }
 ]

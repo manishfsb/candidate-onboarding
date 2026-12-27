@@ -1,5 +1,6 @@
 import { isLive } from "../config";
 import { sha256 } from "../crypto";
+import { deliverTo, withoutTag } from "../demo-inbox";
 import { googleHeaders } from "./google-auth";
 import { HttpError, requestJson } from "./http";
 
@@ -9,6 +10,12 @@ export interface TimeRange {
 }
 export type Rsvp = "needs_action" | "accepted" | "declined" | "tentative";
 
+export interface Guest {
+  email: string;
+  /** Adds them with a Yes. Google may still ask them, depending on their own settings. */
+  accepted?: boolean;
+}
+
 export interface Calendar {
   busy(calendarId: string | null, range: TimeRange): Promise<TimeRange[]>;
   /** Blocks a time. The same `key` always gives the same event, so retries are safe. */
@@ -16,11 +23,18 @@ export interface Calendar {
   /** Creates the interview with a Meet link and emails the invite to the attendees. */
   createInterview(
     calendarId: string | null,
-    input: TimeRange & { key: string; title: string; description: string; attendees: string[] },
+    input: TimeRange & { key: string; title: string; description: string; attendees: Guest[] },
   ): Promise<{ eventId: string; meetLink: string | null }>;
+  /** Invites one more person and updates the text. The other guests keep their answers. Safe to repeat. */
+  addGuest(
+    calendarId: string | null,
+    eventId: string,
+    input: { email: string; title: string; description: string },
+  ): Promise<{ meetLink: string | null }>;
   /** `notify` emails attendees that the event was cancelled. */
   deleteEvent(calendarId: string | null, eventId: string, notify?: boolean): Promise<void>;
-  rsvp(calendarId: string | null, eventId: string, email: string): Promise<Rsvp>;
+  /** The guest's answer. "cancelled" means someone deleted the event in Google Calendar. */
+  rsvp(calendarId: string | null, eventId: string, email: string): Promise<Rsvp | "cancelled">;
 }
 
 interface GoogleEvent {
@@ -93,7 +107,7 @@ const google: Calendar = {
       description,
       start: { dateTime: start.toISOString() },
       end: { dateTime: end.toISOString() },
-      attendees: attendees.map((email) => ({ email })),
+      attendees: attendees.map(({ email, accepted }) => ({ email: deliverTo(email), ...(accepted && { responseStatus: "accepted" }) })),
       conferenceData: {
         createRequest: { requestId: eventId(key), conferenceSolutionKey: { type: "hangoutsMeet" } },
       },
@@ -106,6 +120,23 @@ const google: Calendar = {
       });
     }
     return { eventId: event.id, meetLink: event.hangoutLink ?? null };
+  },
+
+  async addGuest(calendarId, id, { email, title, description }) {
+    const url = `${eventsUrl(calendarId)}/${encodeURIComponent(id)}`;
+    const headers = await googleHeaders();
+    const event = await requestJson<GoogleEvent>("Google Calendar", url, { headers });
+    if (event.status === "cancelled") throw new Error("This calendar event was deleted in Google Calendar");
+    const guests = event.attendees ?? [];
+    const address = deliverTo(email);
+    if (!guests.some((guest) => guest.email.toLowerCase() === address.toLowerCase()))
+      await requestJson("Google Calendar", `${url}?sendUpdates=all`, {
+        method: "PATCH",
+        headers,
+        // Google replaces the whole list, so the others are sent back as they were.
+        body: JSON.stringify({ summary: title, description, attendees: [...guests, { email: address }] }),
+      });
+    return { meetLink: event.hangoutLink ?? null };
   },
 
   async deleteEvent(calendarId, id, notify = false) {
@@ -127,7 +158,13 @@ const google: Calendar = {
       `${eventsUrl(calendarId)}/${encodeURIComponent(id)}`,
       { headers: await googleHeaders() },
     );
-    const status = event.attendees?.find((a) => a.email.toLowerCase() === email.toLowerCase())?.responseStatus;
+    if (event.status === "cancelled") return "cancelled";
+    const address = deliverTo(email).toLowerCase();
+    const guests = event.attendees ?? [];
+    // The plain address counts too, but never another guest's tagged one.
+    const status = [address, withoutTag(address)]
+      .map((from) => guests.find((a) => a.email.toLowerCase() === from)?.responseStatus)
+      .find((answer) => answer && answer !== "needsAction");
     return status === "accepted" || status === "declined" || status === "tentative" ? status : "needs_action";
   },
 };
@@ -153,6 +190,7 @@ const mock: Calendar = {
     eventId: `mock_${eventId(key)}`,
     meetLink: `https://meet.example.com/${eventId(key).slice(0, 10)}`,
   }),
+  addGuest: async (_calendarId, id) => ({ meetLink: `https://meet.example.com/${id.replace("mock_", "").slice(0, 10)}` }),
   deleteEvent: async () => {},
   rsvp: async () => "needs_action",
 };

@@ -1,10 +1,13 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { calendar } from "@/lib/adapters/calendar";
 import { buildEmail, sendEmail } from "@/lib/adapters/messages";
 import { hmacSha256 } from "@/lib/crypto";
 import { isDuplicate, isOverlap, migrate, openLocal, splitSql, type Db } from "@/lib/db";
 import { seed } from "@/lib/db/seed";
+import { deliverTo, withoutTag } from "@/lib/demo-inbox";
 import { startScreening } from "@/lib/start-screening";
-import { STATUSES, transition, type Status } from "@/lib/status";
+import { ONBOARDING_CHECKS, STATUSES, transition, type Status } from "@/lib/status";
+import { sameMeeting } from "@/lib/adapters/notetaker";
 import { handleOnce, verifyFireflies, verifySlack } from "@/lib/webhooks";
 import { seedDemo } from "./helpers/demo";
 
@@ -158,10 +161,41 @@ describe("status changes", () => {
     ["AI making an offer", 6, "offer", ai, "good", /cannot be done by: ai/],
     ["a person overriding without a note", 2, "shortlisted", human, "  ", /note is required/],
     ["an offer before the interview happened", 5, "offer", human, "note", /0 of 1 interview rounds/],
-    ["rejecting after signing", 8, "rejected", human, "note", /Cannot move/],
+    ["withdrawing after signing without a note", 8, "rejected", human, "", /note is required/],
+    ["a failed check withdrawing someone by itself", 8, "rejected", system, "Check failed", /cannot be done by: system/],
+    ["AI withdrawing a signed hire", 8, "rejected", ai, "note", /cannot be done by: ai/],
+    ["a person skipping the onboarding checks", 8, "onboarded", human, "note", /cannot be done by: human/],
+    ["onboarding before the checks", 8, "onboarded", system, "", /0 of 4 onboarding checks/],
   ] as const)("refuses %s", async (_name, n, to, actor, reason, message) => {
     await expect(transition(db, { applicationId: app(n), to, actor, reason })).rejects.toThrow(message);
   });
+
+  it("lets a person withdraw a signed hire with a note", () =>
+    undone(async (t) => {
+      await transition(t, { applicationId: app(8), to: "rejected", actor: human, reason: "Could not confirm the right to work" });
+      expect(await statusOf(t, app(8))).toBe("rejected");
+    }));
+
+  it("onboards only someone who joined Slack and whose latest checks are all clear", () =>
+    undone(async (t) => {
+      const record = (check: string, result: string) =>
+        t.query("insert into onboarding_check_results (application_id, check_id, result, recorded_by) values ($1, $2, $3, 'Rachel Stone')", [app(8), check, result]);
+      const onboard = () => transition(t, { applicationId: app(8), to: "onboarded", actor: system });
+      await t.query("insert into onboarding (application_id, joined_at) values ($1, now())", [app(8)]);
+      await expect(onboard()).rejects.toThrow(/0 of 4/); // joining Slack is not enough
+      for (const check of ONBOARDING_CHECKS) await record(check, "cleared");
+      await record("lunch", "cleared"); // not a required check
+      await record("background", "failed"); // changed later
+      await expect(onboard()).rejects.toThrow(/3 of 4/);
+      await record("background", "open");
+      await expect(onboard()).rejects.toThrow(/3 of 4/);
+      await record("background", "cleared");
+      await t.query("update onboarding set joined_at = null where application_id = $1", [app(8)]);
+      await expect(onboard()).rejects.toThrow(/not joined Slack/);
+      expect(await statusOf(t, app(8))).toBe("offer_signed");
+      await t.query("update onboarding set joined_at = now() where application_id = $1", [app(8)]);
+      expect(await onboard()).toEqual({ changed: true, from: "offer_signed" });
+    }));
 
   it("allows an offer once all rounds are completed", () =>
     undone(async (t) => {
@@ -220,6 +254,29 @@ describe("messages", () => {
     })).toThrow(/Invalid inline image ID/);
   });
 
+  it("puts the Niural header on every email and marks it as important", async () => {
+    for (const key of google) vi.stubEnv(key, "x");
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      const body = String(init.body);
+      if (body.startsWith("{")) sent.push(Buffer.from(JSON.parse(body).raw, "base64url").toString());
+      return Response.json({ access_token: "x", expires_in: 3600 });
+    });
+    const text = "Dear <b>A</b>,\n\nLine one\nLine two: https://example.com/a?b=1&c=2";
+    await sendEmail({ ...email, text, dedupeKey: "t3" });
+    await sendEmail({ ...email, html: "<p>Designed</p>", dedupeKey: "t4" });
+    expect(sent).toHaveLength(2);
+    const html = sent.map((raw) => {
+      expect(raw).toMatch(/^Importance: high\r$/m);
+      for (const image of ["wave-left", "logomark", "wave-right"]) expect(raw).toContain(`Content-ID: <${image}@portal.local>`);
+      const part = raw.split("Content-Type: text/html")[1].split("\r\n\r\n")[1];
+      return Buffer.from(part, "base64").toString();
+    });
+    for (const page of html) expect(page.match(/>Niural<\/span>/g)).toHaveLength(1);
+    expect(html[0]).toContain('Dear &lt;b&gt;A&lt;/b&gt;,</p><p style="margin:0 0 16px">Line one<br>Line two: <a href="https://example.com/a?b=1&amp;c=2">');
+    expect(html[1]).toContain("<p>Designed</p>");
+  });
+
   it("keeps text-only mail compatible and places optional HTML after the fallback", () => {
     const plain = buildEmail(email.to, email.subject, email.text);
     expect(plain).toContain("Content-Type: text/plain");
@@ -254,6 +311,9 @@ describe("webhooks", () => {
     vi.stubEnv("SLACK_SIGNING_SECRET", "s");
     expect(verifyFireflies("{}", `sha256=${hmacSha256("s", "{}")}`)).toBe(true);
     expect(verifyFireflies("{ }", `sha256=${hmacSha256("s", "{}")}`)).toBe(false);
+    expect(sameMeeting("https://meet.google.com/abc-defg-hij?authuser=0", "https://meet.google.com/abc-defg-hij")).toBe(true);
+    expect(sameMeeting("https://meet.google.com/abc-defg-hij", "https://meet.google.com/xyz-defg-hij")).toBe(false);
+    expect(sameMeeting(null, null)).toBe(false);
     const now = String(Math.floor(Date.now() / 1000));
     const old = String(Number(now) - 600);
     expect(verifySlack("{}", now, `v0=${hmacSha256("s", `v0:${now}:{}`)}`)).toBe(true);
@@ -273,5 +333,82 @@ describe("start screening", () => {
       [app(1)],
     );
     expect(row.screening_error).toMatch(/could not be opened/);
+  });
+});
+
+describe("calendar guests", () => {
+  const google = async (event: object, call: () => Promise<unknown>) => {
+    const sent: { method: string; url: string; body: Record<string, unknown> }[] = [];
+    for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "x");
+    vi.stubEnv("DEMO_INBOX", "me@gmail.com");
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+      if (String(url).includes("/events") && init.method) sent.push({ method: init.method, url, body: JSON.parse(String(init.body)) });
+      return Response.json({ access_token: "t", expires_in: 3600, id: "e", status: "confirmed", hangoutLink: "https://meet.example.com/x", ...event });
+    }));
+    try {
+      return { result: await call(), sent };
+    } finally {
+      vi.unstubAllGlobals();
+      for (const key of ["DEMO_INBOX", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "");
+      (globalThis as unknown as { __db: Promise<Db> }).__db = Promise.resolve(db);
+    }
+  };
+  const text = { title: "Interview", description: "Hello" };
+
+  it("adds a guest with a Yes only when asked to", async () => {
+    const at = { start: new Date(), end: new Date() };
+    const { sent } = await google({}, () => calendar().createInterview(null, {
+      key: "k", ...text, ...at, attendees: [{ email: "amy@example.com" }, { email: "rachel@work.com", accepted: true }],
+    }));
+    expect(sent[0].body.attendees).toEqual([{ email: "me+amy@gmail.com" }, { email: "rachel@work.com", responseStatus: "accepted" }]);
+  });
+
+  it("adds one more guest once and keeps the other answers", async () => {
+    const rachel = { email: "rachel@work.com", responseStatus: "accepted" };
+    const add = () => calendar().addGuest(null, "e", { email: "amy@example.com", ...text });
+    const first = await google({ attendees: [rachel] }, add);
+    expect(first.result).toEqual({ meetLink: "https://meet.example.com/x" });
+    expect(first.sent).toEqual([expect.objectContaining({
+      method: "PATCH", url: expect.stringContaining("sendUpdates=all"),
+      body: expect.objectContaining({ summary: "Interview", attendees: [rachel, { email: "me+amy@gmail.com" }] }),
+    })]);
+    expect((await google({ attendees: [rachel, { email: "me+amy@gmail.com" }] }, add)).sent).toEqual([]);
+    await expect(google({ status: "cancelled" }, add)).rejects.toThrow(/deleted in Google/);
+  });
+});
+
+describe("demo inbox", () => {
+  it("sends mail for made-up addresses to one real inbox and leaves real addresses alone", () => {
+    vi.stubEnv("DEMO_INBOX", "me@gmail.com");
+    expect(deliverTo("amy.lee@example.com")).toBe("me+amy.lee@gmail.com");
+    expect(deliverTo("amy+x@jobs.example.org")).toBe("me+amy-x@gmail.com");
+    for (const real of ["amy@gmail.com", "amy@notexample.com", "amy@example.company"]) expect(deliverTo(real)).toBe(real);
+    vi.stubEnv("DEMO_INBOX", "");
+    expect(deliverTo("amy.lee@example.com")).toBe("amy.lee@example.com");
+  });
+
+  it("drops the tag from Gmail addresses only", () => {
+    expect(withoutTag("Me+amy@gmail.com")).toBe("me@gmail.com");
+    expect(withoutTag("me+amy@work.com")).toBe("me+amy@work.com");
+  });
+
+  it("reads a guest's answer from their own or plain address, never from another guest", async () => {
+    vi.stubEnv("DEMO_INBOX", "me@gmail.com");
+    for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "x");
+    const answerFrom = async (event: object) => {
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ access_token: "t", expires_in: 3600, id: "e", status: "confirmed", ...event })));
+      return calendar().rsvp(null, "e", "amy@example.com");
+    };
+    const amy = { email: "me+amy@gmail.com", responseStatus: "needsAction" };
+    try {
+      expect(await answerFrom({ attendees: [amy, { email: "me+marcus@gmail.com", responseStatus: "accepted" }] })).toBe("needs_action");
+      expect(await answerFrom({ attendees: [amy, { email: "me@gmail.com", responseStatus: "accepted" }] })).toBe("accepted");
+      expect(await answerFrom({ attendees: [{ ...amy, responseStatus: "declined" }] })).toBe("declined");
+      expect(await answerFrom({ status: "cancelled" })).toBe("cancelled");
+    } finally {
+      vi.unstubAllGlobals();
+      for (const key of ["DEMO_INBOX", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "");
+      (globalThis as unknown as { __db: Promise<Db> }).__db = Promise.resolve(db);
+    }
   });
 });

@@ -4,6 +4,7 @@ import { activity, upcomingEvents } from "@/features/dashboard/activity";
 import { listRoles, type SearchParams } from "@/features/dashboard/candidates";
 import { Avatar, Icon } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
+import { boardStage, stages } from "@/features/dashboard/stages";
 import s from "@/features/dashboard/workspace.module.css";
 
 const templateTitles = {
@@ -52,7 +53,7 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
           {events.length === 0 && <p className={s.empty}>No upcoming interviews.</p>}
           {events.map(event => <Link className={s.event} key={event.id + event.starts_at.toISOString()} href={`/admin/candidates/${event.id}`}>
             <span className={s.video}><Icon name="video" /></span>
-            <div><strong>{event.round === 1 ? "First" : "Second"} interview · {event.full_name}</strong>
+            <div><strong>{stages[boardStage("in_interview", event.round)]} · {event.full_name}</strong>
               <small>{event.title}</small><small><LocalTime at={event.starts_at}/></small>
             </div><Icon name="right" size={16}/>
           </Link>)}

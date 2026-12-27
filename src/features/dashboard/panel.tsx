@@ -21,6 +21,7 @@ interface Profile {
   status: Status;
   days: number;
   round: number | null;
+  cleared: boolean;
   linkedin_url: string;
   portfolio_url: string | null;
   research: unknown;
@@ -185,7 +186,7 @@ export async function ProfilePanel({ applicationId, screening, research }: Slots
         <section className={s.hiring}>
           <h2>Hiring stages</h2>
           <div className={s.stage}>
-            <StatusBadge status={boardStage(profile.status, profile.round)}/>
+            <StatusBadge status={boardStage(profile.status, profile.round, profile.cleared)}/>
             <span>{profile.days} {profile.days === 1 ? "day" : "days"} in stage</span>
             <a className={s.jump} href="#application-review">Review<Icon name="right" size={14}/></a>
           </div>

@@ -17,6 +17,10 @@ export const STATUS_LABELS: Record<Status, string> = {
   rejected: "Rejected",
 };
 
+/** The conditions in the signed offer letter. All of them must clear before someone is onboarded. */
+export const ONBOARDING_CHECKS = ["agreement", "background", "references", "right_to_work"] as const;
+export type OnboardingCheck = (typeof ONBOARDING_CHECKS)[number];
+
 export type ActorType = "human" | "ai" | "system" | "candidate";
 export interface Actor {
   type: ActorType;
@@ -50,7 +54,10 @@ export const RULES: Record<Status, Partial<Record<Status, Rule>>> = {
     in_interview: { by: ["human"], noteRequired: true }, // offer withdrawn
     rejected: reject,
   },
-  offer_signed: { onboarded: { by: ["system"] } },
+  offer_signed: {
+    onboarded: { by: ["system"] },
+    rejected: reject, // withdrawn after signing, for example because a check failed
+  },
   onboarded: {},
   rejected: { screened: { by: ["human"], noteRequired: true } }, // reopen
 };
@@ -108,6 +115,23 @@ export async function transition(
       );
       if (rounds.done < rounds.needed)
         throw new TransitionError(`${rounds.done} of ${rounds.needed} interview rounds completed`);
+    }
+
+    // Internal access opens at this point, so joining Slack is not enough. Code that records a result
+    // must lock the application first, so a result cannot change while this runs.
+    if (to === "onboarded") {
+      const [ready] = await t.query<{ joined: boolean; cleared: number }>(
+        `select exists (select 1 from onboarding where application_id = $1 and joined_at is not null) as joined,
+                (select count(*)::int from (
+                   select distinct on (check_id) result from onboarding_check_results
+                   where application_id = $1 and check_id = any($2::text[])
+                   order by check_id, id desc) latest
+                 where result = 'cleared') as cleared`,
+        [applicationId, [...ONBOARDING_CHECKS]],
+      );
+      if (ready.cleared < ONBOARDING_CHECKS.length)
+        throw new TransitionError(`${ready.cleared} of ${ONBOARDING_CHECKS.length} onboarding checks cleared`);
+      if (!ready.joined) throw new TransitionError("Has not joined Slack yet");
     }
 
     await t.query("update applications set status = $2, updated_at = now() where id = $1", [applicationId, to]);
