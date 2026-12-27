@@ -33,7 +33,7 @@ export async function SchedulingPanel({ applicationId }: { applicationId: string
 
   return (
     <Panel title="Scheduling">
-      <div className={s.panel}>
+      <div id="scheduling" className={s.panel}>
         {!isLive.google() && <p><MockLabel /> No Google key, so calendar events and emails are not real.</p>}
         {canStart && (
           <form action={startNow.bind(null, applicationId)} className={s.actions}>

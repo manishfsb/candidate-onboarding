@@ -16,6 +16,8 @@ export interface Round {
 }
 export interface StageVisit {
   stage: Stage;
+  /** Only for interview stages. */
+  round?: number;
   /** Null when the start was never recorded. */
   start: Date | null;
   /** Full days in the stage. Null while it is unknown or the stage was passed at once. */
@@ -76,7 +78,7 @@ export function buildHiringTimeline({ history, rounds, submitted, current }: Inp
       shown.add(round);
       const created = Math.min(...reached.filter(r => r.round === round).map(r => r.created_at.getTime()));
       const roundStart = i === 0 || !start ? start : new Date(Math.max(created, start.getTime()));
-      visits.push({ stage: boardStage(status, round), start: roundStart, by: i === 0 ? by : null, note: i === 0 ? note : null });
+      visits.push({ stage: boardStage(status, round), round, start: roundStart, by: i === 0 ? by : null, note: i === 0 ? note : null });
     });
     if (isCurrent && current.clearedAt)
       visits.push({ stage: "offer", start: current.clearedAt, by: null, note: "Strong yes in every interview round" });

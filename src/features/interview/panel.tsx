@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { MockLabel, Panel } from "@/components/panel";
 import { Icon } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
@@ -9,28 +10,40 @@ import { getDb } from "@/lib/db";
 import { markFinished, pasteTranscript, recordingFor, retry, useSample as loadSampleNotes } from "./actions";
 import { limits } from "./config";
 import { canRecord } from "./notes";
-import { AnswerPill, countEvidence, Evidence, Face, Flags, GuideList, Overview, ReviewView, Transcript } from "./parts";
+import { AnswerPill, Chat, countEvidence, Evidence, Face, Flags, GuideList, Overview, ReviewView } from "./parts";
 import { givenUp, type StepName } from "./steps";
 import { backgroundOf, isLate, jobOf, roundsOf, topicsOf, type Job, type Round } from "./store";
 import { ACTIONS, plainDisagreements, whyPaused, type Disagreement, type Summary } from "./summary";
 import { Glyph } from "./symbols";
+import { Wide } from "./wide";
 import s from "./interview.module.css";
 
-/** The guide, the notes, the feedback and the decision summary, for recruiters and the hiring manager. */
+/** Read once per page, because the summary and the hiring stages both need it. */
+const roundsFor = cache(async (applicationId: string) => roundsOf(await getDb(), applicationId));
+
+/** The plan, the notes and the feedback of each booked or finished round, shown when its hiring stage is chosen. */
+export async function roundCards(applicationId: string): Promise<Record<number, React.ReactNode>> {
+  const rounds = await roundsFor(applicationId);
+  if (!rounds.length) return {};
+  const job = await jobOf(await getDb(), applicationId);
+  return Object.fromEntries(rounds.map((round) => [round.i.round,
+    <div key={round.i.id} className={`${s.panel} ${s.stage}`}><RoundCard round={round} job={job} /></div>]));
+}
+
+/** The decision summary, which compares all finished rounds. */
 export async function InterviewPanel({ applicationId }: { applicationId: string }) {
   const db = await getDb();
-  const rounds = await roundsOf(db, applicationId);
-  if (!rounds.length) return null;
+  const rounds = await roundsFor(applicationId);
   const finished = rounds.filter((round) => round.i.status === "completed");
   const latest = finished.at(-1);
-  const disagreements = finished.length ? plainDisagreements(finished, await backgroundOf(db, applicationId)) : [];
+  if (!latest) return null;
+  const disagreements = plainDisagreements(finished, await backgroundOf(db, applicationId));
   const job = await jobOf(db, applicationId);
-  const moreRounds = latest && latest === rounds.at(-1) && latest.i.round < job.rounds;
+  const moreRounds = latest === rounds.at(-1) && latest.i.round < job.rounds;
   return (
-    <Panel title="Interview and feedback">
+    <Panel title="Interview summary">
       <div className={s.panel}>
-        {latest && <Decision round={latest} finished={finished} disagreements={disagreements} moreRounds={Boolean(moreRounds)} />}
-        {rounds.toReversed().map((round) => <RoundCard key={round.i.id} round={round} job={job} />)}
+        <Decision round={latest} finished={finished} disagreements={disagreements} moreRounds={moreRounds} />
       </div>
     </Panel>
   );
@@ -99,6 +112,7 @@ function RoundCard({ round, job }: { round: Round; job: Job }) {
   const now = new Date();
   const live = i.status === "confirmed" && slot && slot.starts_at <= now && slot.ends_at > now;
   const over = i.status === "completed" || Boolean(slot && slot.ends_at < now);
+  const transcriptTitle = `Full transcript (${transcript?.source === "pasted" ? "pasted by a recruiter" : transcript?.is_mock ? "sample" : "from Fireflies"})`;
   return (
     <article>
       <header className={s.roundHead}>
@@ -111,8 +125,8 @@ function RoundCard({ round, job }: { round: Round; job: Job }) {
             {i.status === "confirmed" && steps.notetaker?.done_at && " · Notetaker asked to join"}
           </p>
         </div>
-        {feedback && <AnswerPill feedback={feedback} />}
       </header>
+      {feedback && <AnswerPill feedback={feedback} />}
       {isLate(round) && <p role="alert" className={s.warning}><strong>Needs you.</strong> {i.interviewer_name} has not {feedback ? "answered the wording check" : "sent feedback"} after a reminder. Suggested: ask them directly.</p>}
       {!over && !live && <Failed round={round} step="guide" text="The plan could not be drafted." />}
       {!over && !live && <Failed round={round} step="guide_email" text="The plan was not emailed." />}
@@ -134,23 +148,21 @@ function RoundCard({ round, job }: { round: Round; job: Job }) {
           {transcript.content.length >= limits.maxTranscript && <p className={s.warning}>This transcript was longer than {limits.maxTranscript.toLocaleString("en-US")} characters. The end is missing here and in the summary.</p>}
           <Overview text={transcript.summary || "The summary is being written."} />
           {transcript.analysis ? (
-            <details className={s.fold}>
-              <summary><Icon name="spark" size={16} />Planned topics: {countEvidence(transcript.analysis)}<Icon name="down" size={15} /></summary>
+            <Wide icon={<Icon name="spark" size={16} />} label={`Planned topics: ${countEvidence(transcript.analysis)}`} title="Planned topics">
               <Evidence analysis={transcript.analysis} />
-            </details>
+            </Wide>
           ) : <p className={s.sub}>Comparing the transcript with the interviewer&apos;s plan.{!steps.analysis?.error && <AutoRefresh />}</p>}
           <Failed round={round} step="analysis" text="The transcript could not be analysed." />
           <Failed round={round} step="analysis_again" text="The sample analysis could not be replaced." />
-          <Transcript content={transcript.content} title={`Full transcript (${transcript.source === "pasted" ? "pasted by a recruiter" : transcript.is_mock ? "sample" : "from Fireflies"})`} />
+          <Wide icon={<Icon name="chat" size={16} />} label="Full transcript" title={transcriptTitle}><Chat content={transcript.content} title={transcriptTitle} /></Wide>
         </>
       )}
       {guide && (
-        <details className={s.fold}>
-          <summary><Glyph name="target" size={16} />Interview plan<Icon name="down" size={15} /></summary>
+        <Wide icon={<Glyph name="target" size={16} />} label="Interview plan" title="Interview plan">
           <p className={s.sub}>{guide.edited_at ? `Changed by ${i.interviewer_name}.` : guide.model === "template" ? `The topics ${i.interviewer_name} uses for everyone in this job.` : "Drafted by Claude."} {guide.is_mock && <MockLabel />}</p>
           {guide.words_only && <p className={s.warning}>Claude was not available when {i.interviewer_name} saved this, so only a word list looked for personal questions.</p>}
           <GuideList guide={guide} />
-        </details>
+        </Wide>
       )}
 
       {i.application_status === "in_interview" && (

@@ -27,7 +27,7 @@
 /* The shared candidate route supplies the name and role above ProfilePanel. */
 .content:has(> h1) {
   display: grid;
-  grid-template-columns: 74px fit-content(55%) minmax(0, 1fr);
+  grid-template-columns: 74px fit-content(55%) minmax(0, 1fr) auto;
   align-content: start;
   column-gap: 16px;
   max-width: 1250px;
@@ -35,7 +35,7 @@
   padding: 0 var(--pad) var(--pad);
 }
 .content > h1 {
-  grid-area: 2 / 2 / 3 / -1;
+  grid-area: 2 / 2 / 3 / 4;
   align-self: end;
   font-size: clamp(24px, 2.3vw, 32px);
   line-height: 1.2;
@@ -203,6 +203,18 @@ a.event:hover, a.rank:hover { background:#f8faff; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .board { scroll-behavior: smooth; }
+}
+/* The board fills the rest of the window, so its scrollbar is always at the bottom and never under short columns. */
+.content:has(> .board) { display: flex; flex-direction: column; height: 100dvh; }
+.content:has(> .board) > * { flex: none; }
+.content:has(> .board) > .board { flex: 1; min-height: 0; overflow-y: auto; }
+/* On small screens the page scrolls as before, and the board only reaches the bottom. */
+@media (max-width: 900px), (max-height: 560px) {
+  .content:has(> .board) { height: auto; min-height: 100dvh; }
+}
+@media (max-width: 900px) {
+  .shell:has(.board) { display: flex; flex-direction: column; }
+  .content:has(> .board) { min-height: 0; }
 }
 .lane[data-drop] { background: var(--tint); outline: 2px dashed #7994ef; outline-offset: 3px; border-radius: 10px; }
 .lane[data-drop=over] { outline-style: solid; outline-color: var(--blue); background: #dce6ff; }
