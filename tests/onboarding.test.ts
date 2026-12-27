@@ -157,6 +157,29 @@ describe("after signing", () => {
     for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "");
   });
 
+  it("sends the real invite, and opens the real channel, for someone who was onboarded while everything was mocked", async () => {
+    await advance(id);
+    await act({ intent: "simulate" });
+    await clearAll();
+    expect(await status()).toBe("onboarded");
+    expect(await runOnboardingJobs()).toEqual({ checked: 0, failed: 0 });
+    for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "x");
+    const calls = slack();
+    await runOnboardingJobs();
+    await runOnboardingJobs();
+    expect(calls.filter((c) => c.method === "gmail.send")).toHaveLength(1);
+    expect(calls.map((c) => c.method)).not.toContain("conversations.invite");
+    expect((await findHire(db, id))!.row).toMatchObject({ joined_at: null, team_added_at: null, problem: null });
+    expect(await panel()).toContain("Team access opens after");
+
+    await joins({ id: "U1", profile: { email } });
+    expect(calls.filter((c) => c.method === "conversations.invite").map((c) => c.values)).toEqual([{ channel: "CTEAM", users: "U1" }]);
+    expect(calls.sentTo("U1")).toHaveLength(2);
+    expect(calls.sentTo("CHR").filter((text) => text.includes("is onboarded"))).toHaveLength(1);
+    expect(await runOnboardingJobs()).toEqual({ checked: 0, failed: 0 });
+    for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "");
+  });
+
   it("asks a person about an invite that was interrupted, instead of sending it twice", async () => {
     slack();
     await db.query("insert into messages (dedupe_key, channel, recipient, body, status, application_id, attempted_at) values ($1, 'email', 'x', 'x', 'sending', $2, now() - interval '1 hour')", [`slack-invite:${id}`, id]);
@@ -244,10 +267,48 @@ describe("joining Slack", () => {
     await act({ intent: "withdraw", reason: "Chose the other role" });
     expect(await advance(second)).toBe(true);
     expect((await findHire(db, second))!.row!.slack_user_id).toBe("U1");
-    const removals = () => calls.sentTo("CHR").filter((text) => text.includes("Remove them")).length;
-    const before = removals();
     await runOnboardingJobs();
-    expect(removals()).toBe(before); // they are staying
+    // They are staying, so HR never hears that the account should go.
+    expect(calls.sentTo("CHR").join()).not.toMatch(/[Rr]emove/);
+  });
+
+  it("does not look for a withdrawn person who joined for another job", async () => {
+    const members: Record<string, string> = {};
+    const calls = slack(members);
+    await advance(id);
+    await addSecond("offer_signed");
+    await act({ intent: "withdraw", reason: "Chose the other role" });
+    members[email] = "U1";
+    await advance(second);
+    await runOnboardingJobs();
+    expect((await findHire(db, second))!.row!.slack_user_id).toBe("U1");
+    expect((await findHire(db, id))!.row).toMatchObject({ slack_user_id: null, problem: null });
+    expect(calls.sentTo("CHR").join()).not.toMatch(/[Rr]emove/);
+  });
+
+  it("takes the reminder back when they sign for another job after it", async () => {
+    const calls = slack({ [email]: "U1" });
+    await advance(id);
+    await act({ intent: "withdraw", reason: "Changed plans" });
+    expect(calls.sentTo("CHR").at(-1)).toContain("Remove them");
+    await addSecond("offer_signed");
+    await advance(second);
+    await runOnboardingJobs();
+    expect((await findHire(db, second))!.row!.slack_user_id).toBe("U1");
+    expect(calls.sentTo("CHR").filter((text) => text.includes("Do not remove"))).toHaveLength(1);
+    expect(calls.sentTo("CHR").filter((text) => text.includes("Remove them"))).toHaveLength(1);
+  });
+
+  it("asks HR to compare the accounts when the other job uses a different one", async () => {
+    const calls = slack();
+    await advance(id);
+    await joins({ id: "U1", profile: { email } });
+    await addSecond("offer_signed");
+    await advance(second);
+    await db.query("update onboarding set slack_user_id = 'U2', joined_at = now() where application_id = $1", [second]);
+    await act({ intent: "withdraw", reason: "Chose the other role" });
+    expect(calls.sentTo("CHR").at(-1)).toContain("Compare both profiles");
+    expect(calls.sentTo("CHR").join()).not.toContain("Remove them");
   });
 
   it("stays quiet when a colleague joins and nobody is expected", async () => {
@@ -352,7 +413,7 @@ describe("checks", () => {
     await joins({ id: "U1", profile: { email } });
     slack({}, ["chat.postMessage"]);
     await act({ intent: "withdraw", reason: "Changed plans" });
-    expect(await panel()).toMatch(/HR was not told to remove them[\s\S]*has to remove them in Slack/);
+    expect(await panel()).toMatch(/HR was not told about their Slack account[\s\S]*has to remove them in Slack/);
     const calls = slack();
     await runOnboardingJobs();
     await runOnboardingJobs();
@@ -416,6 +477,17 @@ describe("the hire's page", () => {
 });
 
 describe("first-week tasks", () => {
+  it("still work when they were saved as a plain list", async () => {
+    await advance(id);
+    await act({ intent: "simulate" });
+    await clearAll();
+    await db.query(`update onboarding set first_tasks = '["Read the handbook"]' where application_id = $1`, [id]);
+    expect(await panel()).toContain("Read the handbook");
+    expect(await page((await findHire(db, id))!.row!.page_token)).toContain("Read the handbook");
+    expect(await act({ intent: "tasks", tasks: "Meet the team" })).toBe("");
+    expect((await findHire(db, id))!.row!.first_tasks).toMatchObject({ tasks: [{ task: "Meet the team" }], suggested: [{ task: "Read the handbook", source: null }] });
+  });
+
   it("can be changed by a person, and keeps what was suggested", async () => {
     await advance(id);
     await act({ intent: "simulate" });

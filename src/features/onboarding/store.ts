@@ -27,6 +27,9 @@ export interface FirstTasks {
   /** What Claude suggested before a person changed it. */
   suggested?: { task: string; source: string | null }[];
 }
+/** The first version saved only a list of texts. */
+export const asTasks = (saved: FirstTasks | string[] | null): FirstTasks | null =>
+  Array.isArray(saved) ? { tasks: saved.map((task) => ({ task, source: null })) } : saved;
 export interface Row {
   page_token: string;
   invited_email: string | null;
@@ -72,7 +75,7 @@ export async function findHire(db: Db, id: string): Promise<NewHire | null> {
       startDate: terms.start_date, managerName: terms.manager_name, managerEmail: terms.manager_email, letter: found.letter_text,
     },
     checks, cleared: Object.values(checks).filter((c) => c.result === "cleared").length,
-    row: row ?? null,
+    row: row ? { ...row, first_tasks: asTasks(row.first_tasks) } : null,
   };
 }
 

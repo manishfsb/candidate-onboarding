@@ -27,7 +27,8 @@ export async function OnboardingPanel({ applicationId }: { applicationId: string
   const action = manageOnboarding.bind(null, applicationId);
   const total = ONBOARDING_CHECKS.length;
   const failed = CHECKS.filter(({ id }) => checks[id].result === "failed");
-  const joins = active && row && !row.joined_at ? await unmatchedJoins(db) : [];
+  const joining = row && !row.joined_at && (active || h.status === "onboarded");
+  const joins = joining ? await unmatchedJoins(db) : [];
   const plain = row?.welcome_message && row.welcome_message === plainWelcome({ name: h.name, hire: h.hire, responsibilities: [], managerNote: row.manager_note });
   const tasks = row?.first_tasks;
   const steps = [
@@ -81,12 +82,12 @@ export async function OnboardingPanel({ applicationId }: { applicationId: string
         </p>}
         {active && cleared === total && !row?.joined_at && <p className={s.muted}>Every check has cleared. {h.name} becomes Onboarded after joining Slack.</p>}
         {h.status === "onboarded" && (row?.team_added_at ? <p className={s.success}>Onboarded. Team channel: {teamChannel(h.hire.team)}</p>
-          : <p className={s.muted}>Every check has cleared. Team access is not open yet.</p>)}
-        {h.status === "rejected" && row?.joined_at && row.slack_user_id && <p className={s.warning}>This offer was withdrawn after {h.name} joined Slack. An admin has to remove them in Slack’s member settings.</p>}
+          : <p className={s.muted}>Every check has cleared. {joining ? `Team access opens after ${h.name} joins Slack.` : "Team access is not open yet."}</p>)}
+        {h.status === "rejected" && row?.joined_at && row.slack_user_id && <p className={s.warning}>This offer was withdrawn after {h.name} joined Slack. Unless they have another job here, an admin has to remove them in Slack’s member settings.</p>}
 
         {row?.invited_email && <p className={s.muted}>Invited as {row.invited_email}{row.page_token && <> · <a href={`/onboarding/${row.page_token}`} target="_blank" rel="noreferrer">See their onboarding page</a></>}</p>}
 
-        {active && row && !row.joined_at && <>
+        {joining && <>
           {!isLive.slack() && row.invite_sent_at && <OnboardingForm action={action} intent="simulate" label="Simulate the Slack join" busy="Joining…"/>}
           {isLive.slack() && <details className={s.details}><summary>Joined with a different email address?</summary>
             <OnboardingForm action={action} intent="link" label="Link this account" busy="Linking…">
