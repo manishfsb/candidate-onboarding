@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { generateObject } from "@/lib/adapters/ai";
 import { config, isLive } from "@/lib/config";
+import { completeLink } from "@/lib/profile-links";
 import { ScreeningResult } from "@/lib/contracts";
 import { explainAiError, ScreeningError } from "./errors";
 import { asksForYears, highestLevelForYears, measureExperience } from "./experience";
@@ -455,12 +456,10 @@ function differentName(applied: string, onResume: string | null): string | null 
 
 /** Turns handles into addresses and adds the targets of clickable links. */
 export function resumeLinks(facts: Pick<Facts, "links">, clickable: string[]): string[] {
-  const base = { linkedin: "https://www.linkedin.com/in/", x: "https://x.com/", github: "https://github.com/" };
   const written = facts.links.flatMap(({ site, address }) => {
-    const text = site === "linkedin" ? address.trim().replace(/^\/?in\//, "") : address.trim();
+    const text = site === "other" ? address.trim() : completeLink(site, address);
     if (/\s/.test(text)) return [];
     if (/^https?:\/\//i.test(text)) return [text];
-    if (/^@?[\w-]+$/.test(text)) return site === "other" ? [] : [base[site] + text.replace(/^@/, "")];
     return /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(text) ? [`https://${text}`] : [];
   });
   return [...new Set([...written, ...clickable])].slice(0, 30);

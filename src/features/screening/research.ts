@@ -3,10 +3,11 @@ import { generateObject, generateText } from "@/lib/adapters/ai";
 import { isLive } from "@/lib/config";
 import { ResearchResult } from "@/lib/contracts";
 import { getDb, type Db } from "@/lib/db";
+import { findProfile } from "@/lib/profile-links";
 import type { Status } from "@/lib/status";
 import { explainAiError, ScreeningError } from "./errors";
 import { experienceWarning } from "./experience";
-import { lookUpGithub, type GithubAccount } from "./github";
+import { isMissingOnX, lookUpGithub, type GithubAccount } from "./github";
 import { dbJson } from "./json";
 import { untrusted, untrustedJson } from "./prompt";
 import type { StoredScreening } from "./score";
@@ -16,7 +17,7 @@ export type StoredResearch = ResearchResult & { state?: "running" | "failed"; er
 
 /** After this long, a run that never finished can be started again. */
 export const STUCK_AFTER_MINUTES = 10;
-const MAX_SEARCHES = 8;
+const MAX_SEARCHES = 5;
 
 type Outcome = "done" | "failed" | "skipped";
 type Profile = ResearchResult["profiles"][number];
@@ -149,7 +150,10 @@ Look for:
 3. GitHub, or the candidate's portfolio site: notable projects and contributions.
 
 How to search:
-- Start with links_from_candidate. Open them, and follow links between profiles, such as a website listed on GitHub.
+- Start with links_from_candidate. For a LinkedIn or X link, search for its username together with the candidate's name, because those pages usually cannot be opened. Open other links, and follow links between profiles, such as a website listed on GitHub.
+- If a search returns the exact link that the candidate gave, report it, and compare what the search result says about the person with the resume. That counts as evidence even if the page cannot be opened.
+- github_api already holds the facts from GitHub accounts. Do not open or search for those pages again.
+- You have at most 5 searches. Never repeat one, and stop when more would not change the report.
 - A handle often looks nothing like the candidate's name or email. That is normal: it is no reason to reject a profile and never a discrepancy. A handle that does look like the name proves nothing either.
 - If no link is given, search the name with an employer, job title, school or city, then distinctive project or product names from the resume. Try short forms of the name, name_on_resume, and spelling without accents.
 - Do not try out guessed handles.
@@ -206,8 +210,11 @@ export async function research(subject: Subject, search: typeof generateText = g
   const { screening } = subject;
   if (!screening) throw new ScreeningError("The resume must be screened before online research can start.");
 
-  const given = unique([subject.linkedin_url, subject.portfolio_url, ...(screening.links ?? [])]);
-  const accounts = await githubAccounts(given);
+  const links = unique([subject.linkedin_url, subject.portfolio_url, ...(screening.links ?? [])]);
+  const [{ accounts, missing: noGithub }, noX] = await Promise.all([githubAccounts(links), missingX(links)]);
+  const missing = [...noGithub, ...noX];
+  // A link that leads nowhere is reported, and not searched for.
+  const given = links.filter((url) => !missing.some((gone) => gone === (ownerKey(pageKey(url)) ?? pageKey(url))));
   const resume = {
     name: subject.full_name,
     name_on_resume: screening.name_on_resume ?? null,
@@ -243,6 +250,7 @@ export async function research(subject: Subject, search: typeof generateText = g
   const checked = checkResearch(report.data, {
     found: notes.sources,
     given,
+    missing,
     linked: linksOf(accounts),
     github: given.flatMap((url) => {
       const owner = ownerKey(pageKey(url)) ?? pageKey(url)!;
@@ -282,10 +290,20 @@ const unique = (urls: (string | null)[]) => [
 ];
 
 /** Looks up the GitHub accounts the candidate gave. GitHub states the owner's website and X account. */
-async function githubAccounts(given: string[]): Promise<GithubAccount[]> {
+async function githubAccounts(given: string[]): Promise<{ accounts: GithubAccount[]; missing: string[] }> {
   const usernames = given.flatMap((url) => /^github\.com\/([^/]+)/.exec(pageKey(url) ?? "")?.[1] ?? []);
-  const accounts = await Promise.all([...new Set(usernames)].slice(0, 3).map(lookUpGithub));
-  return accounts.filter((account) => account !== null);
+  const names = [...new Set(usernames)].slice(0, 3);
+  const answers = await Promise.all(names.map(lookUpGithub));
+  return {
+    accounts: answers.filter((answer) => answer !== null && answer !== "missing"),
+    missing: names.filter((_, i) => answers[i] === "missing").map((name) => `github.com/${name}`),
+  };
+}
+
+/** The X account the candidate gave, if X has no such account. */
+async function missingX(given: string[]): Promise<string[]> {
+  const address = findProfile("x", given);
+  return address && (await isMissingOnX(address)) ? [pageKey(address)!] : [];
 }
 
 const linksOf = (accounts: GithubAccount[]) =>
@@ -349,7 +367,7 @@ const noMatch = (platform: Platform, match_reason: string): Profile => ({
 /** Enforces the identity rules in code, whatever the AI answered. */
 export function checkResearch(
   result: Omit<ResearchResult, "brief">,
-  links: { found: string[]; given: (string | null)[]; linked?: { from: string; to: string }[]; github?: { url: string; shows: Shown }[] },
+  links: { found: string[]; given: (string | null)[]; missing?: string[]; linked?: { from: string; to: string }[]; github?: { url: string; shows: Shown }[] },
 ): Omit<ResearchResult, "brief"> {
   const keys = (urls: (string | null)[]) => new Set(urls.map(pageKey).filter((key) => key !== null));
   const found = keys(links.found);
@@ -374,6 +392,12 @@ export function checkResearch(
     if (!best.has(platform)) best.set(platform, noMatch(platform, "No confident match was found."));
   if (!best.has("github") && !best.has("portfolio"))
     best.set("github", noMatch("github", "No confident match was found."));
+
+  for (const platform of ["github", "x"] as const) {
+    const gone = links.missing?.some((key) => key.startsWith(`${platform}.com/`));
+    if (gone && !best.get(platform)?.url)
+      best.set(platform, noMatch(platform, `The candidate's ${PLATFORMS[platform]} link leads to no account. Ask for the right one.`));
+  }
 
   const order: Platform[] = ["linkedin", "x", "github", "portfolio"];
   const profiles = order.flatMap((platform) => best.get(platform) ?? []);

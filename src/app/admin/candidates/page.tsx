@@ -56,8 +56,8 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
         <label>Role<input value={job.title} readOnly /></label>
         <label>Full name<input placeholder="Your name"/></label>
         <label>Email address<input placeholder="name@example.com"/></label>
-        <label>LinkedIn profile URL<input placeholder="https://www.linkedin.com/in/your-name"/></label>
-        <label>Portfolio or GitHub URL (optional)<input placeholder="https://"/></label>
+        <label>LinkedIn profile URL or username<input placeholder="https://www.linkedin.com/in/your-name"/></label>
+        <label>Portfolio URL or GitHub username (optional)<input placeholder="https://your-site.com or your-username"/></label>
         <label>Resume<input placeholder={`PDF or DOCX · Up to ${config.resume.maxBytes / 1024 / 1024} MB`}/></label>
       </fieldset>
     </section>}

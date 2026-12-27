@@ -3,6 +3,7 @@ import { z } from "zod";
 import { sendEmail } from "@/lib/adapters/messages";
 import { saveFile } from "@/lib/adapters/storage";
 import { getDb, pgError } from "@/lib/db";
+import { completeLink, profileAddress } from "@/lib/profile-links";
 import { confirmationEmail } from "./confirmation-email";
 import { readResume } from "./resume";
 import { busy } from "./submission-limits";
@@ -16,20 +17,19 @@ const link = z.string().trim().max(2048).refine((value) => {
 const fields = z.object({
   fullName: z.string().trim().min(1).max(150).regex(/^[^\p{Cc}]+$/u),
   email: z.string().trim().toLowerCase().max(254).pipe(z.email()),
-  linkedin: link.refine((value) => {
-    if (!URL.canParse(value)) return false;
-    const url = new URL(value);
-    return /(^|\.)linkedin\.com$/.test(url.hostname) && /^\/in\/[^/]+\/?$/.test(url.pathname);
-  }),
-  portfolio: z.union([z.string().trim().length(0), link]).optional(),
+  // People often type only a username, or leave out "https://".
+  linkedin: z.string().transform((value) => completeLink("linkedin", value)).pipe(link)
+    .transform((value) => profileAddress("linkedin", value)).pipe(z.string()),
+  portfolio: z.string().transform((value) => completeLink("github", value))
+    .pipe(z.union([z.string().length(0), link])).optional(),
   jobId: z.uuid(),
 });
 
 const messages = {
   fullName: "Enter your full name using up to 150 characters.",
   email: "Enter a valid email address.",
-  linkedin: "Enter a LinkedIn profile URL like https://www.linkedin.com/in/your-name.",
-  portfolio: "Enter a full website URL starting with https:// or leave this blank.",
+  linkedin: "Enter your LinkedIn username, or a profile URL like https://www.linkedin.com/in/your-name.",
+  portfolio: "Enter a website, a GitHub URL or a GitHub username, or leave this blank.",
   jobId: "Select an open role.",
 };
 

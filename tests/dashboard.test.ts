@@ -646,10 +646,22 @@ describe("profile", () => {
     expect(github).toMatch(/GitHub<small>github.com/);
   });
 
+  it("shows X and GitHub from the resume, and says where each link came from", async () => {
+    expect(await profile(205)).toMatch(/X<small>Not provided/);
+    await db.query(
+      `update screenings set result = jsonb_set(result, '{links}', $2::jsonb) where application_id = $1`,
+      [id(205), JSON.stringify(["https://x.com/niural/status/1", "https://twitter.com/quietbuilder?s=20", "https://github.com/nightowl42/ledger", "https://github.com/nightowl42"])],
+    );
+    const html = await profile(205);
+    expect(html).toContain('href="https://x.com/quietbuilder"');
+    expect(html).toContain('href="https://github.com/nightowl42"');
+    expect(html.match(/From the resume/g)).toHaveLength(2);
+  });
+
   it("never links to unsafe or invalid candidate URLs", async () => {
     await db.query("update applications set linkedin_url = 'javascript:alert(1)', portfolio_url = 'bad' where id = $1", [id(203)]);
     const html = await profile(203);
-    expect(html.match(/Not provided/g)).toHaveLength(3);
+    expect(html.match(/Not provided/g)).toHaveLength(4);
     expect(html).not.toMatch(/alert\(1\)/);
     expect(html.match(/target="_blank"/g)).toHaveLength(1); // only the resume
     await db.query("update applications set linkedin_url = 'https://notlinkedin.com/in/a', portfolio_url = 'https://example.com@github.com/user' where id = $1", [id(203)]);

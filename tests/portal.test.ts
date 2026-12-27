@@ -244,7 +244,7 @@ describe("server validation", () => {
   it.each([
     ["email", "bad-address"], ["email", "a@example.com\r\nBcc:x@example.com"],
     ["linkedin", "https://linkedin.com.example.com/in/taylor"], ["linkedin", "https://linkedin.com/"],
-    ["linkedin", "not a url"], ["portfolio", "javascript:alert(1)"], ["portfolio", "https://x:y@example.com"],
+    ["linkedin", "not a url"], ["linkedin", "none"], ["linkedin", "linkedin.com/company/niural"], ["linkedin", "a@example.com"], ["portfolio", "n/a"], ["portfolio", "not a url"], ["portfolio", "javascript:alert(1)"], ["portfolio", "https://x:y@example.com"],
     ["portfolio", "https://example.com/x\0y"], ["portfolio", "https://."],
     ["fullName", "x\0y"], ["jobId", "not-a-uuid"],
   ])("rejects invalid %s (%s)", async (key, value) => {
@@ -253,6 +253,22 @@ describe("server validation", () => {
     expect((await response.json()).errors[key]).toBeTruthy();
     expect(saveFile).not.toHaveBeenCalled();
     expect(after).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["taylor-example", "manishfsb", "https://github.com/manishfsb"],
+    ["@taylor-example", "@manishfsb", "https://github.com/manishfsb"],
+    [" in/taylor-example/ ", "github.com/manishfsb/", "https://github.com/manishfsb/"],
+    ["linkedin.com/in/taylor-example", "taylor.example.com/work", "https://taylor.example.com/work"],
+    ["http://np.linkedin.com/in/taylor-example/en?trk=x", " https://taylor.example.com ", "https://taylor.example.com"],
+  ])("completes the links typed as %s and %s", async (linkedin, portfolio, saved) => {
+    const response = await post({ email: `links-${linkedin.length}-${portfolio.length}@example.com`, linkedin, portfolio });
+    expect(response.status).toBe(201);
+    const [row] = await db.query(
+      "select a.linkedin_url, a.portfolio_url from applications a join candidates c on c.id = a.candidate_id where c.email = $1",
+      [`links-${linkedin.length}-${portfolio.length}@example.com`],
+    );
+    expect(row).toEqual({ linkedin_url: "https://www.linkedin.com/in/taylor-example", portfolio_url: saved });
   });
 
   it.each([

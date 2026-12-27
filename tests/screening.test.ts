@@ -256,7 +256,8 @@ describe("unusual resume files", () => {
     const links = [
       { site: "github" as const, address: "nightowl42" }, { site: "x" as const, address: "@quietbuilder" },
       { site: "other" as const, address: "owl.example.dev/work" }, { site: "other" as const, address: "owl" },
-      { site: "github" as const, address: "see my GitHub" }, { site: "linkedin" as const, address: "in/sam-r" },
+      { site: "github" as const, address: "see my GitHub" }, { site: "github" as const, address: "GitHub" },
+      { site: "linkedin" as const, address: "LinkedIn" }, { site: "x" as const, address: "X" }, { site: "linkedin" as const, address: "in/sam-r" },
     ];
     expect(resumeLinks({ links }, ["https://github.com/nightowl42"])).toEqual([
       "https://github.com/nightowl42", "https://x.com/quietbuilder", "https://owl.example.dev/work",
@@ -1042,6 +1043,24 @@ describe("identity checks", () => {
     // A search also returns pages of other people. They say nothing about this candidate.
     const stranger = "https://github.com/another-person";
     expect(check([profile("linkedin", LINKEDIN)], { found: [LINKEDIN, stranger] }, [discrepancy(stranger)]).discrepancies).toEqual([]);
+  });
+
+  it("reports a GitHub or X link that leads nowhere, and does not search for it", async () => {
+    const id = await shortlisted();
+    vi.stubEnv("ANTHROPIC_API_KEY", "test");
+    vi.stubGlobal("fetch", async () => new Response("Not Found", { status: 404 }));
+    await db.query("update applications set portfolio_url = 'https://github.com/nobody-here' where id = $1", [id]);
+    await db.query(`update screenings set result = jsonb_set(result, '{links}', '["https://x.com/nobodyhere"]') where application_id = $1`, [id]);
+    generateText.mockResolvedValueOnce({ data: "notes", model: "claude-test", isMock: false, sources: [] });
+    answers(report({ profiles: [profile("github", "https://github.com/nobody-here")] }));
+    try {
+      await researchApplication(id);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(generateText.mock.calls.at(-1)![0].prompt).not.toMatch(/nobody-?here/);
+    const { profiles } = (await stateOf(id)).research[0].result;
+    for (const n of [1, 2]) expect(profiles[n]).toMatchObject({ confidence: "no_match", url: null, match_reason: expect.stringMatching(/leads to no account/) });
   });
 
   describe("handles that look nothing like the name", () => {

@@ -93,12 +93,14 @@ export async function generateText(input: {
         output_config: { effort: input.effort ?? "medium" },
         ...(input.web && {
           tools: [
-            { type: "web_search_20260318" as const, name: "web_search" as const, max_uses: input.web.maxSearches },
+            // "direct" stops Claude from searching through code it writes. When that code failed, it paid for the same searches twice.
+            { type: "web_search_20260318" as const, name: "web_search" as const, max_uses: input.web.maxSearches, allowed_callers: ["direct" as const] },
             {
               type: "web_fetch_20260318" as const,
               name: "web_fetch" as const,
               max_uses: input.web.maxSearches,
               max_content_tokens: 10000,
+              allowed_callers: ["direct" as const],
             },
           ],
         }),

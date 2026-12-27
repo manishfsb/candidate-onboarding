@@ -24,7 +24,7 @@ The panel warns the recruiter when the claimed years are at least one year above
 
 Research starts by itself when a candidate is shortlisted, by AI or by a person. "Research now" on the profile starts it for any other screened candidate who is not rejected. Finished research is kept and not repeated.
 
-1. **Collect links.** Links come from the application and the resume. GitHub's API gives the owner's name, employer, website and X account.
+1. **Collect links.** Links come from the application and the resume. Usernames are completed to full addresses. GitHub's API gives the owner's name, employer, website and X account. GitHub and X also say if an account does not exist, and the panel then shows that the link leads nowhere. LinkedIn answers the same for real and made-up profiles, so a LinkedIn link can only be checked by searching.
 2. **Search.** Claude uses web search and page reading to look for LinkedIn, X, and GitHub or portfolio pages, and compares them with the resume.
 3. **Report.** A second request turns the notes into profiles and discrepancies.
 4. **Check.** Code removes any profile whose link was not found, opened or given by the candidate. A link that only the candidate gave stays "Not confirmed", and so does a GitHub account that shows neither the candidate's name nor an employer, or that GitHub could not be asked about. A name alone gives medium confidence at most. A discrepancy is kept only if its source is a confirmed profile.
@@ -34,6 +34,7 @@ Research starts by itself when a candidate is shortlisted, by AI or by a person.
 
 ## Limits
 
+- The application form does not ask for an X account, so it is found only if the resume, GitHub or a search shows it.
 - LinkedIn and X block most page reading, so findings there often come from search previews and may be old.
 - Private, new or rarely indexed profiles are not found.
 - Confidence levels are Claude's judgment. A recruiter should open the link before relying on it.
@@ -46,7 +47,7 @@ Research starts by itself when a candidate is shortlisted, by AI or by a person.
 
 ## Model
 
-Every request uses `claudeModel` in `src/lib/config.ts`, now Claude Haiku 5.5 because of its low price. It passed all 11 checks in `npm run eval:screening` on 2026-12-27, for about 4 cents. One of them checks that work described only as a job duty counts as evidence. `npm run eval:research` checks identity matching with invented people and pages: the right person, a namesake, an uncertain match, a conflict in dates, instructions on a page and a link that cannot be opened. All 6 passed, after one check was corrected. The search step itself is not covered. Real research ran on three invented candidates and correctly confirmed no profile, for about 5 cents each. No larger model has been compared. To compare, change that line and run `npm run eval:screening` again. Haiku cannot pass a declined request to another model, so a declined resume goes to a person.
+Every request uses `claudeModel` in `src/lib/config.ts`, now Claude Haiku 5.5 because of its low price. It passed all 11 checks in `npm run eval:screening` on 2026-12-27, for about 4 cents. One of them checks that work described only as a job duty counts as evidence. `npm run eval:research` checks identity matching with invented people and pages: the right person, a namesake, an uncertain match, a conflict in dates, instructions on a page and a link that cannot be opened. All 6 passed, after one check was corrected. The search step itself is not covered. Real research ran on three invented candidates and correctly confirmed no profile, for about 5 cents each. On one real resume, with its owner's consent, it confirmed the right LinkedIn and GitHub accounts among many people with the same name, for about 4 cents and 3 searches. It did not find the X account, which the resume does not mention. No larger model has been compared. To compare, change that line and run `npm run eval:screening` again. Haiku cannot pass a declined request to another model, so a declined resume goes to a person.
 
 ## Mocks
 

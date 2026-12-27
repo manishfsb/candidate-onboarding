@@ -10,8 +10,8 @@ import styles from "./portal.module.css";
 const inputs = [
   { name: "fullName", label: "Full name", type: "text", autoComplete: "name", maxLength: 150 },
   { name: "email", label: "Email address", type: "email", autoComplete: "email", maxLength: 254 },
-  { name: "linkedin", label: "LinkedIn profile URL", type: "url", placeholder: "https://www.linkedin.com/in/your-name" },
-  { name: "portfolio", label: "Portfolio or GitHub URL", type: "url", placeholder: "https://" },
+  { name: "linkedin", label: "LinkedIn profile URL or username", type: "url", placeholder: "https://www.linkedin.com/in/your-name" },
+  { name: "portfolio", label: "Portfolio URL or GitHub username", type: "url", placeholder: "https://your-site.com or your-username" },
 ] as const;
 
 type Props = { jobs: Listing[]; initialId: string; maxBytes: number };

@@ -4,6 +4,7 @@ import { isConfirmed } from "@/features/screening/research";
 import { relevantSkills, StoredScreening } from "@/features/screening/score";
 import { ResearchResult, ScreeningResult } from "@/lib/contracts";
 import { getDb } from "@/lib/db";
+import { findProfile } from "@/lib/profile-links";
 import type { Status } from "@/lib/status";
 import { stageFields, stageJoins } from "./candidates";
 import { HiringStages } from "./hiring-stages";
@@ -111,11 +112,14 @@ function ContactLinks({ profile }: { profile: Profile }) {
   const portfolio = webLink(profile.portfolio_url);
   const isGithub = (url: URL) => /(^|\.)github\.com$/.test(url.hostname);
   const isLinkedin = (url: URL) => /(^|\.)linkedin\.com$/.test(url.hostname);
+  const isX = (url: URL) => /^(www\.|mobile\.)?(x|twitter)\.com$/.test(url.hostname);
+  const resumeLinks = StoredScreening.safeParse(profile.result).data?.links ?? [];
   const matches = ResearchResult.safeParse(profile.research).data?.profiles.filter(isConfirmed);
   const sources = [
-    { name: "Website", platform: "portfolio", submitted: portfolio, accepts: (url: URL) => !isGithub(url) && !isLinkedin(url) },
+    { name: "Website", platform: "portfolio", submitted: portfolio, accepts: (url: URL) => !isGithub(url) && !isLinkedin(url) && !isX(url) },
     { name: "LinkedIn", platform: "linkedin", submitted: linkedin, accepts: isLinkedin },
     { name: "GitHub", platform: "github", submitted: portfolio, accepts: isGithub },
+    { name: "X", platform: "x", submitted: portfolio, accepts: isX },
   ] as const;
   return <div className={s.contact} role="group" aria-label="Candidate contact links">
     <a className={s.email} href={`mailto:${encodeURIComponent(profile.email).replace("%40", "@")}`}>
@@ -124,14 +128,16 @@ function ContactLinks({ profile }: { profile: Profile }) {
     {sources.map(({ name, platform, submitted, accepts }) => {
       const provided = submitted && accepts(submitted);
       const match = matches?.find(item => item.platform === platform);
-      const url = provided ? submitted : webLink(match?.url ?? null);
+      const onResume = platform === "portfolio" || provided ? null : webLink(findProfile(platform, resumeLinks));
+      const url = provided ? submitted : onResume ?? webLink(match?.url ?? null);
       const available = url && accepts(url);
-      const source = !provided && match ? `Online research · ${match.confidence} confidence` : "Provided by candidate";
+      const source = provided ? "Provided by candidate"
+        : onResume ? "From the resume" : `Online research · ${match?.confidence} confidence`;
       const tooltip = `contact-${platform}`;
       const label = <>
         {platform === "portfolio" && <Icon name="globe"/>}
         {platform === "linkedin" && <span aria-hidden="true" className={s.linkedin}>in</span>}
-        {platform === "github" && <Icon name="github" size={20}/>}
+        {(platform === "github" || platform === "x") && <Icon name={platform === "x" ? "xLogo" : "github"} size={platform === "x" ? 18 : 20}/>}
         {platform === "portfolio" && <span className={s.website}>Website</span>}
         <span className={s.tooltip} id={tooltip} role="tooltip">
           {name}<small>{available ? url.hostname.replace(/^www\./, "") : "Not provided"}</small>
