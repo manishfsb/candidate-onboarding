@@ -27,7 +27,7 @@
 /* The shared candidate route supplies the name and role above ProfilePanel. */
 .content:has(> h1) {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) auto;
+  grid-template-columns: 74px fit-content(55%) minmax(0, 1fr);
   align-content: start;
   column-gap: 16px;
   max-width: 1250px;
@@ -35,14 +35,30 @@
   padding: 0 var(--pad) var(--pad);
 }
 .content > h1 {
-  grid-area: 2 / 2;
+  grid-area: 2 / 2 / 3 / -1;
   align-self: end;
   font-size: clamp(24px, 2.3vw, 32px);
   line-height: 1.2;
   font-weight: 700;
   letter-spacing: -.04em;
 }
-.content > h1 + p { grid-area: 3 / 2; margin: 4px 0 0; color: var(--sub); }
+.content > h1 + p {
+  grid-area: 3 / 2;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  align-self: start;
+  margin: 5px 0 0;
+  color: var(--sub);
+}
+.content > h1 + p::before {
+  content: "";
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #16a37d;
+}
 .content:has(> h1) > section {
   grid-column: 1 / -1;
   padding: 20px 24px;
@@ -51,8 +67,11 @@
 }
 .content:has(> h1) > section:first-of-type { border-radius: 16px 16px 0 0; border-top: 0; }
 .content:has(> h1) > section:last-child { border-radius: 0 0 16px 16px; }
+@media(max-width: 600px) {
+  .content:has(> h1) { grid-template-columns: 58px minmax(0,1fr); column-gap: 12px; }
+  .content > h1 + p { font-size: 13px; }
+}
 @media(max-width: 780px) {
-  .content:has(> h1) { grid-template-columns: 52px minmax(0,1fr); column-gap: 12px; }
   .content:has(> h1) > section { padding: 16px; }
 }
 .inline, .meta, .tools, .pager, .filters, .greeting, .tabs, .jobHeader, .event, .switcher {

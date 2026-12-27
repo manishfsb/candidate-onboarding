@@ -102,7 +102,7 @@ Rules:
 - links: the candidate's own profiles and sites, copied exactly, including bare handles such as "@name" beside an X icon. Never build an address from the candidate's name. Leave out employer sites and email addresses.
 - skills: tools, languages and methods, each a short phrase. Include skills shown as icons, bars or tags.
 - stated_years: the total years of experience the candidate claims in words, such as 3 for "3 years of experience" or 10 for "10+ years". Never work it out from the job dates. Ignore years with a single skill. Use null if no total is claimed.
-- education: degree, subject and school, one entry each.
+- education: degree, subject and school, one entry each. End the entry with its dates in parentheses, copied exactly as written, such as (Aug 2017 - May 2021) or (2016). Never work out or guess a date. Leave the parentheses out when the resume gives none.
 - roles: every job, newest first. dates is copied exactly as written. start and end are the same dates as "YYYY-MM", or "YYYY" when no month is written. Never add a month that is not there. end is "present" for a current job. For a single date such as "2021", use it as both start and end. Use null for a date that is missing or unclear, even if the candidate claims a number of years.
 - achievements: results and projects, with numbers when given, and what was used to do them. Up to 10. Leave out claims about years of experience, here and in skills. Write them without the candidate's name, contact details, age, gender, nationality, religion, health or family situation.
 - Set is_resume to false if the document is blank, illegible or not a resume.`;
@@ -155,6 +155,10 @@ export async function extractFacts(resume: Resume) {
   return data;
 }
 
+const WHEN = String.raw`(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+|(?:0?[1-9]|1[0-2])\s*[/.]\s*)?(?:19|20)\d{2}(?:-(?:0[1-9]|1[0-2]))?\b`;
+/** A date or a range of dates, with any month names. */
+const DATES = new RegExp(String.raw`\b${WHEN}(?:\s*(?:[-–—－/]|\bto\b)\s*(?:${WHEN}|\d{2}\b|(?:present|current|now)\b))?`, "gi");
+
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Matches a name with or without its accents, in text whose accents are stored separately (NFD). */
@@ -183,7 +187,7 @@ export function factsForScoring(facts: Facts, candidateName: string) {
       .replace(/\+\d[\d ().-]{6,}\d|\(?\b\d{3}\)?[ .-]\d{3}[ .-]\d{4}\b/g, "[removed]");
   const withoutYears = (text: string) =>
     clean(text)
-      .replace(/\b(?:19|20)\d{2}\b(?:\s*[-–—/]\s*(?:(?:19|20)?\d{2}\b|present))?/gi, "")
+      .replace(DATES, "")
       .replace(/\(\s*\)/g, "")
       .replace(/[\s,;:–—-]+$/, "")
       .trim();
