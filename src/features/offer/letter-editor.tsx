@@ -1,9 +1,10 @@
 "use client";
 
 import Image from "next/image";
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import logomark from "@/features/portal/email-assets/logomark.png";
 import { OfferForm } from "./form";
+import { ShowSaved } from "./letter-steps";
 import s from "./offer.module.css";
 
 type Field = "job_title" | "work_location" | "start_date" | "manager_name" | "manager_email" | "currency" | "base_salary" | "pay_period"
@@ -33,11 +34,18 @@ const withCommas = (amount: string) => {
 };
 
 /** The letter as the candidate will read it, with its changeable parts as fields. The fixed wording comes from the letter template. */
-export function LetterEditor({ start, candidate, blocks, today, currencies, maxName, maxTerm, locationHint, payNote, equity, action, label }: {
+export function LetterEditor({ start, candidate, blocks, today, currencies, maxName, maxTerm, locationHint, payNote, equity, action }: {
   start: Values; candidate: string; blocks: Record<"us" | "other", string[]>; today: string; currencies: string[]; maxName: number; maxTerm: number;
-  locationHint: string; payNote: string; equity: string; action: (form: FormData) => Promise<string>; label: string;
+  locationHint: string; payNote: string; equity: string; action: (form: FormData) => Promise<string>;
 }) {
-  const [values, setValues] = useState({ ...start, base_salary: withCommas(start.base_salary) });
+  const [first] = useState({ ...start, base_salary: withCommas(start.base_salary) });
+  const [values, setValues] = useState(first);
+  const showSaved = useContext(ShowSaved);
+  const confirm = async (form: FormData) => {
+    if (!showSaved || Object.entries(first).some(([key, value]) => values[key as keyof Values] !== value)) return action(form);
+    showSaved();
+    return "";
+  };
   const set = (key: keyof Values) => (event: { target: { value: string } }) => setValues(now => ({ ...now, [key]: event.target.value }));
 
   const control = (key: Field) => {
@@ -83,7 +91,7 @@ export function LetterEditor({ start, candidate, blocks, today, currencies, maxN
     })}
   </article>;
 
-  return <OfferForm action={action} intent="draft" label={label} busy="Preparing the letter…" beside={letter}>
+  return <OfferForm action={confirm} intent="draft" label="Confirm the letter" busy="Preparing the letter…" beside={letter}>
     <h3>Fill in the letter</h3>
     <p>Click a <span className={s.sample}>blue field</span> in the letter to change it. The other words are Niural’s standard letter.</p>
     <p className={s.muted}>{payNote}</p>
