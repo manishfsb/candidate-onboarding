@@ -1,0 +1,92 @@
+import type { ActorType, Status } from "@/lib/status";
+import { boardStage, type Stage } from "./stages";
+
+export interface HistoryEntry {
+  from_status: Status | null;
+  to_status: Status;
+  actor_type: ActorType;
+  actor_name: string;
+  reason: string | null;
+  created_at: Date;
+}
+export interface Round {
+  round: number;
+  status: string;
+  created_at: Date;
+}
+export interface StageVisit {
+  stage: Stage;
+  /** Null when the start was never recorded. */
+  start: Date | null;
+  /** Full days in the stage. Null while it is unknown or the stage was passed at once. */
+  days: number | null;
+  by: { type: ActorType; name: string } | null;
+  note: string | null;
+}
+
+interface Input {
+  history: HistoryEntry[];
+  rounds: Round[];
+  submitted: Date;
+  /** What the board shows now. The first item always agrees with it. */
+  current: { status: Status; stage: Stage; days: number; clearedAt: Date | null };
+}
+
+const DAY = 86_400_000;
+
+/**
+ * Every stage the candidate has been in, newest first, with the names used on the board. The status
+ * history says only "In Interview", so the rounds come from the interviews themselves.
+ */
+export function buildHiringTimeline({ history, rounds, submitted, current }: Input): StageVisit[] {
+  const steps: { status: Status; start: Date | null; by: StageVisit["by"]; note: string | null }[] =
+    [...history].sort((a, b) => a.created_at.getTime() - b.created_at.getTime()).map(entry => ({
+      status: entry.to_status,
+      start: entry.created_at,
+      // Applying is always done by the candidate, so saying it adds nothing.
+      by: entry.to_status === "applied" ? null : { type: entry.actor_type, name: entry.actor_name },
+      note: entry.to_status === "applied" ? null : entry.reason,
+    }));
+  // A passing score is saved as Screened and Shortlisted at the same moment. Screened means waiting for a
+  // person after a score below the threshold, so it is left out when the candidate never waited there.
+  const moves = steps.filter(({ status, start }, i) => {
+    const next = steps[i + 1];
+    return !(status === "screened" && next?.status === "shortlisted" && next.by?.type === "ai"
+      && next.start?.getTime() === start?.getTime());
+  });
+  if (moves[0]?.status !== "applied") moves.unshift({ status: "applied", start: submitted, by: null, note: null });
+  if (moves.at(-1)!.status !== current.status) moves.push({ status: current.status, start: null, by: null, note: null });
+
+  const visits: Omit<StageVisit, "days">[] = [];
+  const shown = new Set<number>();
+  let lastInterviewsEnded = -Infinity;
+  moves.forEach(({ status, start, by, note }, index) => {
+    if (status !== "in_interview") return visits.push({ stage: boardStage(status, null), start, by, note });
+    const isCurrent = index === moves.length - 1;
+    const end = isCurrent ? Infinity : moves[index + 1].start?.getTime() ?? Infinity;
+    // Rejecting someone cancels their interview, but that round was still reached.
+    const reached = rounds.filter(({ status, created_at }) => created_at.getTime() < end
+      && (status !== "cancelled" || (!isCurrent && created_at.getTime() > lastInterviewsEnded)));
+    lastInterviewsEnded = end;
+    const numbers = [...new Set(reached.map(({ round }) => round))].sort((a, b) => a - b);
+    const fresh = numbers.filter(round => !shown.has(round));
+    // After a withdrawn offer there is no new round, and the candidate is back in the last one.
+    const listed = fresh.length ? fresh : numbers.slice(-1);
+    (listed.length ? listed : [1]).forEach((round, i) => {
+      shown.add(round);
+      const created = Math.min(...reached.filter(r => r.round === round).map(r => r.created_at.getTime()));
+      const roundStart = i === 0 || !start ? start : new Date(Math.max(created, start.getTime()));
+      visits.push({ stage: boardStage(status, round), start: roundStart, by: i === 0 ? by : null, note: i === 0 ? note : null });
+    });
+    if (isCurrent && current.clearedAt)
+      visits.push({ stage: "offer", start: current.clearedAt, by: null, note: "Strong yes in every interview round" });
+  });
+  visits.at(-1)!.stage = current.stage;
+
+  return visits.map((visit, index) => {
+    const next = visits[index + 1]?.start;
+    if (index === visits.length - 1) return { ...visit, days: current.days };
+    const spent = visit.start && next ? next.getTime() - visit.start.getTime() : 0;
+    return { ...visit, days: spent > 0 ? Math.floor(spent / DAY) : null };
+  }).reverse();
+}

@@ -15,6 +15,7 @@ import { listCandidates, listRoles, type SearchParams } from "@/features/dashboa
 import { AdminNavigation } from "@/features/dashboard/navigation";
 import { boardMoves } from "@/features/dashboard/overrides";
 import { ProfilePanel } from "@/features/dashboard/panel";
+import { buildHiringTimeline, type HistoryEntry, type Round } from "@/features/dashboard/hiring-timeline";
 import { buildTimeline } from "@/features/dashboard/timeline";
 import { readStoredFile } from "@/lib/adapters/storage";
 import { newSession, SESSION_COOKIE } from "@/lib/auth";
@@ -422,6 +423,85 @@ describe("job creation", () => {
   });
 });
 
+describe("hiring timeline", () => {
+  const day = (n: number) => new Date(Date.UTC(2026, 11, n));
+  const move = (n: number, to: HistoryEntry["to_status"], type: HistoryEntry["actor_type"] = "human", name = "Rachel Stone"): HistoryEntry =>
+    ({ from_status: null, to_status: to, actor_type: type, actor_name: name, reason: `To ${to}`, created_at: day(n) });
+  const round = (n: number, number: number, status = "completed"): Round => ({ round: number, status, created_at: day(n) });
+  type Current = Parameters<typeof buildHiringTimeline>[0]["current"];
+  const show = (history: HistoryEntry[], rounds: Round[], status: Current["status"], stage: Current["stage"], clearedAt: Date | null = null) =>
+    buildHiringTimeline({ history, rounds, submitted: day(1), current: { status, stage, days: 7, clearedAt } });
+  const names = (...args: Parameters<typeof show>) => show(...args).map(({ stage, days }) => `${stage} ${days}`);
+  const start = [move(1, "applied", "candidate"), move(3, "screened", "ai", "Claude"), move(3, "shortlisted", "ai", "Claude"), move(6, "in_interview", "system")];
+
+  it("lists each stage once with its length, newest first", () => {
+    const items = show(start.slice(0, 2), [], "screened", "screened");
+    expect(items).toEqual([
+      { stage: "screened", start: day(3), days: 7, by: { type: "ai", name: "Claude" }, note: "To screened" },
+      { stage: "applied", start: day(1), days: 2, by: null, note: null },
+    ]);
+  });
+
+  it("shows Screened only for people who waited there", () => {
+    // The score met the threshold, so the candidate went straight to Shortlisted.
+    expect(names(start.slice(0, 3), [], "shortlisted", "shortlisted")).toEqual(["shortlisted 7", "applied 2"]);
+    // Below the threshold at first, then shortlisted by a later recalculation or by a person.
+    const [applied, screened] = start;
+    for (const later of [move(5, "shortlisted", "ai", "Claude"), move(5, "shortlisted")])
+      expect(names([applied, screened, later], [], "shortlisted", "shortlisted")).toEqual(["shortlisted 7", "screened 2", "applied 2"]);
+    // Shortlisted at once, then moved back by a person.
+    expect(names([...start.slice(0, 3), move(5, "screened")], [], "screened", "screened")).toEqual(["screened 7", "shortlisted 2", "applied 2"]);
+  });
+
+  it("shows every interview round as its own stage", () => {
+    const rounds = [round(5, 1), round(8, 2), round(12, 3, "confirmed")];
+    expect(names(start, rounds, "in_interview", "third"))
+      .toEqual(["third 7", "second 4", "first 2", "shortlisted 3", "applied 2"]);
+    expect(names([...start, move(15, "offer"), move(16, "offer_signed", "candidate")], rounds, "offer_signed", "offer_signed").slice(0, 4))
+      .toEqual(["offer_signed 7", "offer 1", "third 3", "second 4"]);
+  });
+
+  it("agrees with the board when every interviewer said strong yes", () => {
+    const items = show(start, [round(5, 1)], "in_interview", "offer", day(9));
+    expect(items.slice(0, 2)).toMatchObject([{ stage: "offer", start: day(9), note: "Strong yes in every interview round" }, { stage: "first", days: 3 }]);
+  });
+
+  it("keeps rejected, reopened and withdrawn steps", () => {
+    const rejected = [...start, move(9, "rejected")];
+    expect(names(rejected, [round(5, 1, "cancelled"), round(8, 2, "cancelled")], "rejected", "rejected").slice(0, 3))
+      .toEqual(["rejected 7", "second 1", "first 2"]);
+    expect(names([...rejected, move(11, "screened")], [round(5, 1, "cancelled")], "screened", "screened").slice(0, 3))
+      .toEqual(["screened 7", "rejected 2", "first 3"]);
+    // A withdrawn offer returns to the last round and does not repeat the others.
+    expect(names([...start, move(9, "offer"), move(11, "in_interview")], [round(5, 1), round(7, 2)], "in_interview", "second").slice(0, 4))
+      .toEqual(["second 7", "offer 2", "second 2", "first 1"]);
+  });
+
+  it("copes with missing history", () => {
+    expect(names([], [], "applied", "applied")).toEqual(["applied 7"]);
+    expect(show([], [], "in_interview", "first")).toMatchObject([{ stage: "first", start: null, days: 7 }, { stage: "applied", start: day(1), days: null }]);
+  });
+
+  it("replaces Activity for candidates in every stage, and matches the board", async () => {
+    const { rows } = await listCandidates();
+    expect(new Set(rows.map(row => row.stage)).size).toBeGreaterThan(6);
+    for (const row of rows) {
+      const html = renderToStaticMarkup(await ProfilePanel({ applicationId: row.id }));
+      expect(html).toContain(`data-status="${row.stage}"`);
+      expect(html.match(/aria-current="step"/g)).toHaveLength(1);
+      expect(html).not.toMatch(/Activity|→/);
+    }
+  });
+
+  it("keeps a long note complete and escapes it", async () => {
+    const note = `${"Reviewed the work sample in detail. ".repeat(8)}<b>End of note</b>`;
+    await db.query("update status_history set reason = $2 where application_id = $1 and to_status = 'shortlisted'", [id(203), note]);
+    const html = await profile(203);
+    expect(html).toContain("<u>More</u>");
+    expect(html).toContain("&lt;b&gt;End of note&lt;/b&gt;");
+  });
+});
+
 describe("career timeline", () => {
   const now = new Date("2026-12-27T12:00:00Z");
   const job = (dates: string | null, title = "Engineer") => ({ title, employer: "Fernhill Labs", dates });
@@ -502,8 +582,8 @@ describe("profile", () => {
     for (const text of [
       "priya.nair@example.com", "Submitted", "UTC", "LinkedIn", "Website", "GitHub",
       "Cobalt Payments", "Juniper Health", "7 years", "TypeScript", "BA, Example State University",
-      "Automated invoice review", "Mocked", "Application review", "Activity",
-      "Screened → Shortlisted", "Claude", "Score 88 meets the threshold", "Undo shortlist",
+      "Automated invoice review", "Mocked", "Application review", "Hiring stages",
+      "Applied", "Screened", "Claude", "Score 88 meets the threshold", "Undo shortlist",
     ]) expect(html).toContain(text);
     expect(html).toContain(`href="/api/admin/resumes/${id(203)}" target="_blank"`);
     expect(html).toContain("View resume");

@@ -660,6 +660,10 @@ describe("saving a screening", () => {
     expect(await startScreening(id)).toBe("done");
     const state = await stateOf(id);
     expect(state).toMatchObject({ status, history, screening_state: "done" });
+    // The candidate profile leaves out Screened when both steps are saved at the same moment.
+    const [{ moments }] = await db.query<{ moments: number }>(
+      "select count(distinct created_at)::int as moments from status_history where application_id = $1 and to_status in ('screened', 'shortlisted')", [id]);
+    expect(moments).toBe(1);
     expect(state.screenings).toHaveLength(1);
     expect(ScreeningResult.parse(state.screenings[0].result)).toMatchObject({ score, employers: ["Fernhill Labs"] });
     expect(state.research).toHaveLength(status === "shortlisted" ? 1 : 0);
