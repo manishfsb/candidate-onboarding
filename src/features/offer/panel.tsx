@@ -8,7 +8,7 @@ import { DraftReview } from "./draft-review";
 import { OfferForm } from "./form";
 import { loadJobPost } from "./job-post";
 import { LetterView } from "./letter-view";
-import { eligible, lookup, requestUntil, type TermsRequest } from "./service";
+import { eligible, lookup, messageStatus, requestUntil, type TermsRequest } from "./service";
 import { TermsForm } from "./terms-form";
 import s from "./offer.module.css";
 
@@ -30,11 +30,13 @@ function AskManager({ request, delivery, suggested, action }: {
   return <div className={s.ask}><div className={s.stack}>
     <h3>Ask the hiring manager</h3>
     {request ? <>
-      {delivery?.status !== "sent" ? <p className={s.warning}>The email to {request.name} · {request.email} did not go out. Send a new link.</p>
+      {delivery?.status !== "sent" ? <p className={s.warning}>The email to {request.name} · {request.email} {["sending", "stuck"].includes(delivery?.status ?? "") ? "may not have arrived" : "did not go out"}. Send a new link.</p>
         : <p>{delivery.is_mock && <><MockLabel/> </>}The form was emailed to {request.name} · {request.email} · {utc(new Date(request.sent_at))}. The link works until {utc(new Date(requestUntil(request)))}.</p>}
       <details className={s.details}><summary>Ask again or ask someone else</summary>
         <p className={s.muted}>The earlier link stops working.</p>{form}
       </details>
+      <p className={s.muted}>Until the offer is sent, {request.name} can change the terms and approve the letter.</p>
+      <OfferForm intent="revoke" label="Turn off this link" busy="Turning off…" danger action={action}/>
     </> : <><p className={s.muted}>They get a private link to the form, then see the letter and approve it. No login is needed.</p>{form}</>}
   </div></div>;
 }
@@ -51,7 +53,7 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
   const review = offer?.terms.review;
   const request = offer?.terms.request;
   const [asked] = request ? await db.query<{ status: string; is_mock: boolean }>(
-    "select status, is_mock from messages where dedupe_key=$1", ["offer-terms:" + sha256(request.token)]) : [];
+    `select ${messageStatus("m")} as status, is_mock from messages m where dedupe_key=$1`, ["offer-terms:" + sha256(request.token)]) : [];
   const draft = offer?.status === "draft";
   const waiting = draft && !offer.letter_text;
   const signed = offer?.status === "signed";
@@ -72,8 +74,9 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
           </details>
         </>
         : draft ? <>
+          {request && <AskManager request={request} delivery={asked} action={action}/>}
           <DraftReview offer={offer} post={post} action={action}><Reviewer/></DraftReview>
-          <details className={s.details}><summary>Edit terms and replace draft</summary>
+          <details className={`${s.details} ${s.edit}`}><summary>Edit terms and replace draft</summary>
             <p className={s.muted}>Replace the draft to apply changes, or close this section to review the saved letter.</p>
             <TermsForm terms={offer.terms} title={person.title} post={post} action={action} label="Replace draft"/>
           </details>
@@ -87,6 +90,11 @@ export async function OfferPanel({ applicationId }: { applicationId: string }) {
           {offer.mocked && !signed && !expired && <a href={`/offer/${offer.sign_token}`} target="_blank" rel="noreferrer">Open mock signing link ↗</a>}
           {!expired && [offer.delivery, ...(signed ? [offer.copy] : [])].some(sent => !sent || sent === "failed") &&
             <OfferForm intent="retry" label="Retry email" busy="Retrying…" action={action}/>}
+          {!expired && [offer.delivery, ...(signed ? [offer.copy] : [])].includes("stuck") &&
+            <OfferForm intent="resend" label="Send it again" busy="Sending…" action={action}>
+              <p className={s.warning}>The app stopped while sending an email, so it may not have arrived. Check with the recipient first.</p>
+              <label className={s.consent}><input type="checkbox" name="checked" required/>I checked, and it did not arrive.</label>
+            </OfferForm>}
           <details className={s.details}><summary>View {signed ? "signed" : "sent"} letter</summary>
             <LetterView text={offer.letter_text ?? ""} signature={signed ? { name: offer.signature_name, at: offer.signed_at } : undefined}/>
             <p className={s.muted}>SHA-256 · {offer.letter_hash}</p>

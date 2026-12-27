@@ -11,6 +11,7 @@ import { matchesTerms, prepareLetter, Terms, type LetterTerms, type Profile, typ
 
 export class OfferError extends Error {}
 const stale = "The offer changed. Refresh this page before continuing.";
+const linkGone = "This link is no longer available. Ask the recruiter for a new one.";
 const unavailable = "This link is no longer available. Ask the hiring team for a new link.";
 
 type Applicant = Profile & { status: string; needed: number; done: number };
@@ -22,10 +23,15 @@ type Offer = {
   /** Empty while the hiring manager has been asked but has not answered. */
   letter_text: string | null; letter_hash: string; sign_token: string;
   reviewed_by: string; sent_at: Date; signed_at: Date; signature_name: string; signer_ip: string;
+  /** Message status, or "stuck" when the app stopped while sending. */
   delivery: string | null; mocked: boolean | null;
   /** The candidate's own copy, sent after signing. */
   copy: string | null;
 };
+
+const interrupted = `now() - interval '${offerConfig.stuckMinutes} minutes'`;
+export const messageStatus = (table: string) =>
+  `case when ${table}.status='sending' and ${table}.attempted_at < ${interrupted} then 'stuck' else ${table}.status end`;
 
 // Take the application lock before the offer lock for every state change.
 export async function lookup(db: Db, id: string, lock = false) {
@@ -37,7 +43,7 @@ export async function lookup(db: Db, id: string, lock = false) {
      where a.id=$1 ${lock ? "for update of a, c, j" : ""}`, [id]);
   if (!person) throw new OfferError("Application unavailable.");
   const [offer] = await db.query<Offer>(
-    `select o.*, m.status as delivery, m.is_mock as mocked, copy.status as copy from offers o
+    `select o.*, ${messageStatus("m")} as delivery, m.is_mock as mocked, ${messageStatus("copy")} as copy from offers o
      left join messages m on m.dedupe_key=(case when o.status='signed' then 'signed:' else 'offer:' end) || o.id
      left join messages copy on copy.dedupe_key='signed-copy:' || o.id
      where o.application_id=$1 and o.status <> 'withdrawn' ${lock ? "for update of o" : ""}`, [id]);
@@ -48,7 +54,8 @@ export function eligible(p: Applicant) {
   return p.status === "in_interview" && p.done === p.needed;
 }
 
-export async function saveDraft(db: Db, id: string, previous: string, input: z.input<typeof Terms>) {
+/** `link` is the hiring manager's token. It is checked again under the lock, because it can be replaced at any time. */
+export async function saveDraft(db: Db, id: string, previous: string, input: z.input<typeof Terms>, link?: string) {
   const terms = Terms.parse(input);
   const { person, offer } = await lookup(db, id);
   if (!eligible(person)) throw new OfferError("Complete every interview round first.");
@@ -56,6 +63,7 @@ export async function saveDraft(db: Db, id: string, previous: string, input: z.i
   const { text, review } = await prepareLetter(person, terms);
   return db.tx(async t => {
     const current = await lookup(t, id, true);
+    checkLink(current.offer, link);
     if (!eligible(current.person) || person.full_name !== current.person.full_name || person.email !== current.person.email
       || current.offer?.id !== offer?.id || current.offer?.status !== offer?.status) throw new OfferError(stale);
     // Give each revision a fresh id so an open review cannot approve its replacement.
@@ -71,6 +79,11 @@ const reviewerName = z.string().trim().min(2).max(offerConfig.maxNameLength);
 // Named like the form fields, so an error says which one to check.
 const Manager = z.object({ manager_name: reviewerName, manager_email: z.string().trim().toLowerCase().pipe(z.email()) });
 export const requestUntil = (request: TermsRequest) => Date.parse(request.sent_at) + offerConfig.linkDays * 86_400_000;
+
+const linkWorks = (request: TermsRequest | undefined, token: string) => request?.token === token && Date.now() < requestUntil(request);
+function checkLink(offer: Offer | undefined, link?: string) {
+  if (link !== undefined && !linkWorks(offer?.terms.request, link)) throw new OfferError(linkGone);
+}
 
 /** Emails the hiring manager a private link to the form. Asking again replaces the link. */
 export async function requestTerms(db: Db, id: string, form: FormData) {
@@ -90,6 +103,17 @@ export async function requestTerms(db: Db, id: string, form: FormData) {
   });
 }
 
+/** Ends the hiring manager's access at any time before the offer is sent. */
+export async function revokeRequest(db: Db, id: string, revision: string) {
+  await db.tx(async t => {
+    const { offer } = await lookup(t, id, true);
+    if (offer?.id !== revision || offer.status !== "draft") throw new OfferError(stale);
+    const terms = { ...offer.terms, request: undefined };
+    await t.query(offer.letter_text ? "update offers set terms=$2 where id=$1" : "update offers set terms=$2, status='withdrawn' where id=$1",
+      [offer.id, JSON.stringify(terms)]);
+  });
+}
+
 /** What the hiring manager's link opens. Null when the link is wrong, old, replaced or withdrawn. */
 export async function readRequest(db: Db, token: string) {
   if (!/^[a-zA-Z0-9_-]{32}$/.test(token)) return null;
@@ -98,7 +122,7 @@ export async function readRequest(db: Db, token: string) {
   if (!row) return null;
   const { person, offer } = await lookup(db, row.application_id);
   const request = offer?.terms.request;
-  if (!request || request.token !== token || Date.now() >= requestUntil(request)) return null;
+  if (!request || !linkWorks(request, token)) return null;
   if (offer.status === "draft" && !eligible(person)) return null;
   return { id: row.application_id, person, offer, request };
 }
@@ -107,12 +131,13 @@ export function needsReason(review: Review) {
   return Boolean(review.check && (review.check.flags.length > 0 || review.check.confidence === "low"));
 }
 
-export async function approve(db: Db, id: string, revision: string, form: FormData) {
+export async function approve(db: Db, id: string, revision: string, form: FormData, link?: string) {
   const reviewer = reviewerName.parse(form.get("reviewer"));
   const reason = z.string().trim().max(offerConfig.maxTermLength).parse(form.get("reason") ?? "");
   if (form.get("confirmed") !== "on") throw new OfferError("Confirm you reviewed the letter and interview results.");
   await db.tx(async t => {
     const { person, offer } = await lookup(t, id, true);
+    checkLink(offer, link);
     if (!eligible(person) || offer?.id !== revision || offer.status !== "draft") throw new OfferError(stale);
     const terms = Terms.safeParse(offer.terms);
     const review = offer.terms.review;
@@ -170,6 +195,14 @@ export async function deliver(db: Db, id: string, revision: string) {
   ]);
   const failed = results.find(result => result.status === "rejected");
   if (failed) throw failed.reason;
+}
+
+/** After a person checked that an interrupted email did not arrive, this lets it be sent again. */
+export async function releaseStuck(db: Db, id: string, revision: string) {
+  await db.query(
+    `update messages set status='failed', error='The app stopped while sending' where application_id=$1
+     and dedupe_key in ($2,$3,$4) and status='sending' and attempted_at < ${interrupted}`,
+    [id, "offer:" + revision, "signed:" + revision, "signed-copy:" + revision]);
 }
 
 /** The candidate keeps this after the link closes, so it holds the whole letter and the signing record. */

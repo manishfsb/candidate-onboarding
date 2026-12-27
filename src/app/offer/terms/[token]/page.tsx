@@ -39,11 +39,12 @@ export default async function TermsPage({ params }: { params: Promise<{ token: s
       </div>
       <p className={s.muted}>{person.title}</p>
     </div>
-    <div id="offer">
+    <div id="offer" className={s.panel}>
       {post && !offer.letter_text && <div className={s.card}><TermsForm terms={manager} title={person.title} post={post} action={action} label="Confirm and see the letter"/></div>}
       {post && offer.letter_text && <>
         <DraftReview offer={offer} post={post} action={action}/>
-        <details className={s.details}><summary>Change the terms</summary>
+        <details className={`${s.details} ${s.edit}`}><summary>Change the terms</summary>
+          <p className={s.muted}>Update the letter to apply changes, or close this section to approve the saved letter.</p>
           <div className={s.card}><TermsForm terms={offer.terms} title={person.title} post={post} action={action} label="Update the letter"/></div>
         </details>
       </>}
@@ -52,7 +53,7 @@ export default async function TermsPage({ params }: { params: Promise<{ token: s
         <aside className={s.card}><div className={s.stack} role="status">
           <h2>{offer.status === "signed" ? "Offer signed" : "Offer approved"}</h2>
           <p className={s.success}>{offer.status === "signed" ? `${offer.signature_name} signed on ${utc(offer.signed_at)}.` : `You are done. ${person.full_name} signs next, and we email ${offer.terms.manager_name} when they do.`}</p>
-          {offer.status === "sent" && offer.delivery === "failed" && <p className={s.warning}>The email to the candidate did not go out. The recruiter can send it again.</p>}
+          {offer.status === "sent" && ["failed", "stuck"].includes(offer.delivery ?? "") && <p className={s.warning}>The email to the candidate may not have gone out. The recruiter can send it again.</p>}
         </div></aside>
       </div>}
     </div>

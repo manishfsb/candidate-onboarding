@@ -36,8 +36,9 @@ async function run() {
   else {
     await Promise.all(cases.map(async ({ name, typed, flag }) => {
       try {
-        const { data } = await checkTerms(person, { ...terms, ...typed });
-        const ok = (data.flags.length > 0) === flag;
+        const { data } = await checkTerms({ ...terms, ...typed });
+        // Every flag must be about the text that this case changed.
+        const ok = (data.flags.length > 0) === flag && data.flags.every(({ field }) => field in typed);
         if (!ok || data.confidence === "low") console.log(name, JSON.stringify(data));
         score(name, ok);
       } catch { score(name + " (no verified response)", false); }

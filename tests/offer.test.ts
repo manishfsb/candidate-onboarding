@@ -20,7 +20,7 @@ import { migrate, openLocal } from "@/lib/db";
 import { seedDemo } from "./helpers/demo";
 import { approve, deliver, lookup, readLink, readRequest, requestTerms, saveDraft, sign, withdraw } from "@/features/offer/service";
 import { matchesTerms, template, Terms, type LetterTerms } from "@/features/offer/letter";
-import { findPay, payWarning, readPost, suggest } from "@/features/offer/job-post";
+import { findEquity, findPay, payWarning, readPost, suggest } from "@/features/offer/job-post";
 import snapshot from "@/lib/db/fixtures/niural-jobs.json";
 import { sha256 } from "@/lib/crypto";
 
@@ -175,18 +175,36 @@ test("read pay from jobs written in the dashboard", () => {
     expect(pay(text), text).toBeNull();
 });
 
-test.each(["flagged", "low confidence", "unverified quote", "unavailable"])("a person decides when Claude's check of the typed terms is %s", async mode => {
+test("a bonus or an unclear amount never becomes base pay", () => {
+  const pay = (text: string) => findPay([{ heading: "Compensation", text }]);
+  expect(pay("Signing bonus $5,000. Annual salary $90,000 to $110,000.")).toMatchObject({ low: 90000, high: 110000, kind: "year" });
+  expect(pay("Base salary $90,000. OTE $150,000.")).toMatchObject({ high: 90000, kind: "year" });
+  expect(pay("$30 - $40. Paid hourly.")).toMatchObject({ high: 40, kind: "hour" });
+  for (const text of ["Signing bonus $5,000.", "Salary is competitive with a $5,000 signing bonus.", "Salary $90,000 or $110,000 by level.",
+    "Salary $90,000 in Austin. Salary $110,000 in New York."])
+    expect(pay(text), text).toBeNull();
+});
+
+test("equity is suggested only when the post clearly offers it", () => {
+  expect(findEquity(["Great team. We offer competitive salary and equity."])).toBe("We offer competitive salary and equity.");
+  for (const text of ["Salary $90,000. No equity or stock options are offered.", "We don't offer equity.", "Competitive salary. Equity is not included.",
+    "Experience administering stock options for clients.", "We value diversity, equity and inclusion.", "Private equity background."])
+    expect(findEquity([text]), text).toBe("");
+  expect(findEquity(["We offer salary and equity.", "This role is not eligible for equity."])).toBe("");
+});
+
+test.each(["flagged", "low confidence", "unverified quote", "quote from another part", "unavailable"])("a person decides when Claude's check of the typed terms is %s", async mode => {
   const db = await openLocal();
   await migrate(db);
   await seedDemo(db);
   const generate = vi.spyOn(ai, "generateObject");
   if (mode === "unavailable") generate.mockRejectedValue(new Error("Timeout"));
   else generate.mockResolvedValue({ model: "Claude", isMock: false, data: mode === "low confidence" ? { confidence: "low", flags: [] }
-    : { confidence: "high", flags: [{ quote: mode === "flagged" ? "400 shares" : "Missing quote", concern: "Check this" }] } });
+    : { confidence: "high", flags: [{ field: "equity", quote: mode === "flagged" ? "400 shares" : mode === "quote from another part" ? "three weeks of paid vacation" : "Missing quote", concern: "Check this" }] } });
   const revision = await saveDraft(db, id, "", terms);
   const { review } = (await lookup(db, id)).offer.terms;
   const reviewer = { reviewer: "Sam Example", confirmed: "on" };
-  if (mode === "unverified quote" || mode === "unavailable") {
+  if (mode === "unverified quote" || mode === "quote from another part" || mode === "unavailable") {
     expect(review!.check).toBeUndefined();
     expect(review!.warning).toMatch(/did not check/);
     return;
@@ -252,6 +270,68 @@ test("the hiring manager gets an email, confirms the terms, sees the letter and 
 
   await withdraw(db, id, sent.id, form({ reviewer: "Rachel Stone", reason: "Position changed" }));
   expect(await readRequest(db, token)).toBeNull();
+});
+
+test("replacing or turning off the link stops work that already started, also once a letter exists", async () => {
+  vi.stubEnv("GOOGLE_CLIENT_ID", "");
+  const db = await openLocal();
+  vi.stubGlobal("__db", Promise.resolve(db));
+  await migrate(db);
+  await seedDemo(db);
+  const ask = (name: string) => manage(id, "", form({ intent: "ask", manager_name: name, manager_email: "manager@example.com" }));
+  const current = async () => (await lookup(db, id)).offer;
+  const typed = form({ ...Object.fromEntries(Object.entries(terms).map(([key, value]) => [key, String(value)])), intent: "draft" });
+  await ask("Dana Ellis");
+  const first = await current();
+
+  // The recruiter replaces the link while Claude is still checking Dana's terms.
+  vi.spyOn(ai, "generateObject").mockImplementationOnce(async () => { await ask("Marcus Lee"); throw new Error("Slow"); })
+    .mockRejectedValue(new Error("Unavailable"));
+  await expect(answerRequest(first.terms.request!.token, first.id, typed)).resolves.toMatch(/no longer available/);
+  const second = await current();
+  expect(second).toMatchObject({ id: first.id, letter_text: null, terms: { request: { name: "Marcus Lee" } } });
+  const token = second.terms.request!.token;
+  await expect(answerRequest(token, second.id, typed)).resolves.toBe("");
+
+  // The recruiter can still turn it off after the letter exists. The letter stays.
+  const third = await current();
+  await expect(manage(id, second.id, form({ intent: "revoke" }))).resolves.toMatch(/changed/);
+  await expect(manage(id, third.id, form({ intent: "revoke" }))).resolves.toBe("");
+  expect(await readRequest(db, token)).toBeNull();
+  await expect(approve(db, id, third.id, form({ reviewer: "Marcus Lee", confirmed: "on" }), token)).rejects.toThrow(/no longer available/);
+  expect(await current()).toMatchObject({ id: third.id, status: "draft", letter_text: third.letter_text });
+
+  // Without a letter there is nothing to keep.
+  await withdrawDraft(db);
+  await ask("Dana Ellis");
+  await expect(manage(id, (await current()).id, form({ intent: "revoke" }))).resolves.toBe("");
+  expect(await current()).toBeUndefined();
+});
+const withdrawDraft = (db: Awaited<ReturnType<typeof openLocal>>) => db.query("update offers set status='withdrawn' where application_id=$1", [id]);
+
+test("an interrupted email is sent again only after a person checked", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "");
+  vi.stubEnv("GOOGLE_CLIENT_ID", "");
+  const db = await openLocal();
+  vi.stubGlobal("__db", Promise.resolve(db));
+  await migrate(db);
+  await seedDemo(db);
+  const revision = await saveDraft(db, id, "", terms);
+  await manage(id, revision, form({ intent: "approve", reviewer: "A Reviewer", confirmed: "on" }));
+  const state = async () => (await lookup(db, id)).offer.delivery;
+  expect(await state()).toBe("sent");
+  const interrupt = (minutes: number) => db.query(
+    "update messages set status='sending', attempted_at=now() - make_interval(mins => $2::int) where dedupe_key=$1", ["offer:" + revision, minutes]);
+  await interrupt(1);
+  await manage(id, revision, form({ intent: "resend", checked: "on" }));
+  expect(await state()).toBe("sending");
+  await interrupt(20);
+  expect(await state()).toBe("stuck");
+  await manage(id, revision, form({ intent: "retry" }));
+  expect(await state()).toBe("stuck");
+  await expect(manage(id, revision, form({ intent: "resend" }))).resolves.toMatch(/Confirm/);
+  await expect(manage(id, revision, form({ intent: "resend", checked: "on" }))).resolves.toBe("");
+  expect(await state()).toBe("sent");
 });
 
 test("the form link stops after 14 days, and a failed email says so", async () => {

@@ -1,5 +1,7 @@
 export const offerConfig = {
   linkDays: 14,
+  /** An email still marked "sending" after this was interrupted. Nobody knows if it arrived. */
+  stuckMinutes: 10,
   maxSalary: 999_999_999_999,
   maxTermLength: 2000,
   maxNameLength: 200,

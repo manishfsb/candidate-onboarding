@@ -7,7 +7,8 @@ export interface Pay { quote: string; low: number; high: number; kind: "year" | 
 
 export interface JobPost {
   pay: Pay | null;
-  equity: boolean;
+  /** The sentence that offers equity. Empty when the post does not clearly offer it. */
+  equity: string;
   /** Empty when the post names several places, so a person has to choose. */
   location: string;
   locationHint: string;
@@ -18,23 +19,48 @@ const RANGE = /\$\s?([\d,]+(?:\.\d+)?)\s*(k\b)?(?:\s*(?:-|–|—|to)\s*\$?\s?([
 const ABOUT_PAY = /\b(salary|wage|pay|compensation|OTE|per (year|hour))\b/i;
 const amount = (digits: string, thousands: boolean) => Number(digits.replaceAll(",", "")) * (thousands ? 1000 : 1);
 
+const sentences = (text: string) => text.split(/(?<=[.!?;])\s+|\n/);
+/** Money that is not base pay. */
+const EXTRA = /bonus|stipend|allowance|reimburs|relocation|commission|per diem|budget|premium|refund/i;
+
+/** Returns pay only when the post names one clear amount. Otherwise a person enters it. */
 export function findPay(lines: { heading?: string; text: string }[]): Pay | null {
+  const found: Pay[] = [];
   for (const { heading = "", text } of lines) {
+    const titled = /compensation|salary|pay/i.test(heading);
     // Company descriptions name funding and revenue, which are not pay.
-    if (!/compensation|salary|pay/i.test(heading) && (!ABOUT_PAY.test(text) || /series [a-e]\b|revenue/i.test(text))) continue;
-    const found = RANGE.exec(text);
-    if (!found) continue;
-    const [quote, low, lowK, high, highK] = found;
-    // "$80 - 120K" means 80K.
-    const from = amount(low, Boolean(lowK || (highK && Number(low) < 1000)));
-    const to = high ? amount(high, Boolean(highK)) : from;
-    const kind = /\bOTE\b|on-target/i.test(text) ? "target" : /per hour|hourly|\/\s?h(ou)?r/i.test(text) ? "hour" : "year";
-    return { quote: quote.trim(), low: Math.min(from, to), high: Math.max(from, to), kind };
+    if (!titled && /series [a-e]\b|revenue/i.test(text)) continue;
+    for (const sentence of sentences(text)) {
+      const matches = [...sentence.matchAll(new RegExp(RANGE, "gi"))];
+      const target = /\bOTE\b|on-target/i;
+      if (matches.length !== 1 || (!titled && !ABOUT_PAY.test(sentence)) || (EXTRA.test(sentence) && !target.test(sentence))) continue;
+      const [quote, low, lowK, high, highK] = matches[0];
+      // "$80 - 120K" means 80K.
+      const from = amount(low, Boolean(lowK || (highK && Number(low) < 1000)));
+      const to = high ? amount(high, Boolean(highK)) : from;
+      const yearly = /salary|annual|per year|\bbase\b/i.test(sentence);
+      const kind = target.test(sentence) || (!yearly && target.test(text)) ? "target"
+        : !yearly && /per hour|hourly|\/\s?h(ou)?r/i.test(text) || /per hour|hourly/i.test(sentence) ? "hour" : "year";
+      found.push({ quote: quote.trim(), low: Math.min(from, to), high: Math.max(from, to), kind });
+    }
   }
-  return null;
+  const base = found.filter(({ kind }) => kind !== "target");
+  const [first, ...rest] = base.length ? base : found;
+  return first && rest.every(({ low, high, kind }) => low === first.low && high === first.high && kind === first.kind) ? first : null;
 }
 
-const offersEquity = (text: string) => /\bequity\b|\bstock options\b/i.test(text) && !/equity (and|&) inclusion|diversity/i.test(text);
+const EQUITY_WORDS = /\bequity\b|\bstock options?\b/i;
+const NEGATIVE = /\b(no|not|without|never|nor|except|unavailable|ineligible|exclud\w*)\b|n[’']t\b/i;
+const OFFERED = /\b(offers?|receive|plus|in addition to|eligible for|competitive|attractive|salary)\b/i;
+/** Equity as a subject of the work, or in another meaning. */
+const OTHER_EQUITY = /inclusion|diversity|(private|pay|brand|health) equity|experience|knowledge|administ|manag(e|ing)|clients?|customers?/i;
+
+/** The sentence that offers equity, or empty. One sentence that rules it out is enough to leave it empty. */
+export function findEquity(texts: string[]): string {
+  const about = texts.flatMap(sentences).filter((sentence) => EQUITY_WORDS.test(sentence));
+  if (about.some((sentence) => NEGATIVE.test(sentence))) return "";
+  return about.find((sentence) => OFFERED.test(sentence) && !OTHER_EQUITY.test(sentence))?.trim() ?? "";
+}
 
 export function readPost(job: { id: string; location: string; summary: string; responsibilities: string[]; requirements: string[] }): JobPost {
   const posting = snapshot.jobs.find(({ id }) => id === job.id);
@@ -46,7 +72,7 @@ export function readPost(job: { id: string; location: string; summary: string; r
   const several = / or /i.test(job.location);
   return {
     pay: findPay(lines),
-    equity: lines.some(({ text }) => offersEquity(text)),
+    equity: findEquity(lines.map(({ text }) => text)),
     location: several ? "" : job.location,
     locationHint: job.location,
     region: /New York|San Francisco|United States|\bUSA?\b/i.test(job.location) ? "us" : /Nepal|India/i.test(job.location) ? "other" : "",
@@ -80,7 +106,7 @@ export function suggest(post: JobPost) {
 
 export function payNote(post: JobPost): string {
   const { pay } = post;
-  if (!pay) return "The job post lists no pay. Enter the base pay.";
+  if (!pay) return "We found no single clear base pay in the job post. Enter the base pay.";
   if (pay.kind === "target") return `The job post lists ${pay.quote} in on-target earnings, which include commission. Enter the base pay.`;
   return `From the job post: ${pay.quote}${pay.kind === "hour" ? " per hour" : ""}. The highest amount is filled in.`;
 }

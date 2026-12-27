@@ -36,7 +36,8 @@ export function TermsForm({ terms, title, post, action, label }: {
       <label>Reporting manager<input name="manager_name" required maxLength={maxNameLength} defaultValue={start.manager_name}/></label>
       <label>Manager email<input name="manager_email" type="email" required defaultValue={start.manager_email}/></label>
       <label>Bonus <span>(optional)</span><textarea name="bonus" rows={3} maxLength={maxTermLength} defaultValue={start.bonus}/></label>
-      <label>Equity <span>({post.equity ? "in the job post, so our usual wording is filled in" : "not in the job post"})</span><textarea name="equity" rows={3} maxLength={maxTermLength} defaultValue={start.equity}/></label>
+      <label>Equity <span>({post.equity ? "our usual wording, because the job post offers it" : "not clearly offered in the job post"})</span><textarea name="equity" rows={3} maxLength={maxTermLength} defaultValue={start.equity}/>
+        {post.equity && <span>From the job post: “{post.equity}”</span>}</label>
     </div>
     <label>Custom terms or conditions <span>(optional)</span>
       <textarea name="custom_terms" rows={3} maxLength={maxTermLength} defaultValue={start.custom_terms}/>
