@@ -106,15 +106,23 @@ function webLink(value: string | null) {
   return url;
 }
 
+const samePage = (a: URL, b: URL | null) => {
+  const key = (url: URL) => `${url.hostname.replace(/^www\./, "")}${url.pathname.replace(/\/+$/, "")}`.toLowerCase();
+  return b !== null && key(a) === key(b);
+};
+
+/** The candidate's profiles. Each icon also says what online research found out about it. */
 function ContactLinks({ profile }: { profile: Profile }) {
   const linkedin = webLink(profile.linkedin_url);
   const portfolio = webLink(profile.portfolio_url);
   const isGithub = (url: URL) => /(^|\.)github\.com$/.test(url.hostname);
   const isLinkedin = (url: URL) => /(^|\.)linkedin\.com$/.test(url.hostname);
-  const matches = ResearchResult.safeParse(profile.research).data?.profiles.filter(isConfirmed);
+  const isX = (url: URL) => /^(www\.)?(x|twitter)\.com$/.test(url.hostname);
+  const researched = ResearchResult.safeParse(profile.research).data?.profiles;
   const sources = [
-    { name: "Website", platform: "portfolio", submitted: portfolio, accepts: (url: URL) => !isGithub(url) && !isLinkedin(url) },
+    { name: "Website", platform: "portfolio", submitted: portfolio, accepts: (url: URL) => !isGithub(url) && !isLinkedin(url) && !isX(url) },
     { name: "LinkedIn", platform: "linkedin", submitted: linkedin, accepts: isLinkedin },
+    { name: "X", platform: "x", submitted: portfolio, accepts: isX },
     { name: "GitHub", platform: "github", submitted: portfolio, accepts: isGithub },
   ] as const;
   return <div className={s.contact} role="group" aria-label="Candidate contact links">
@@ -122,26 +130,40 @@ function ContactLinks({ profile }: { profile: Profile }) {
       <Icon name="mail"/>Email
     </a>
     {sources.map(({ name, platform, submitted, accepts }) => {
-      const provided = submitted && accepts(submitted);
-      const match = matches?.find(item => item.platform === platform);
-      const url = provided ? submitted : webLink(match?.url ?? null);
-      const available = url && accepts(url);
-      const source = !provided && match ? `Online research · ${match.confidence} confidence` : "Provided by candidate";
+      const results = researched?.filter(item => item.platform === platform) ?? [];
+      const match = results.find(isConfirmed);
+      const matched = webLink(match?.url ?? null);
+      const provided = submitted && accepts(submitted) ? submitted : null;
+      const url = provided ?? (matched && accepts(matched) ? matched : null);
+      const confirmed = match && url && samePage(url, matched);
+      const result = match ?? results[0];
+      const status = confirmed ? `Confirmed · ${match.confidence} confidence`
+        : match && url ? "Research confirmed a different address"
+        : result && (url || result.confidence === "low") ? "Not confirmed"
+        : result ? "No match found" : url ? "Not checked yet" : "Not provided";
       const tooltip = `contact-${platform}`;
       const label = <>
-        {platform === "portfolio" && <Icon name="globe"/>}
-        {platform === "linkedin" && <span aria-hidden="true" className={s.linkedin}>in</span>}
-        {platform === "github" && <Icon name="github" size={20}/>}
+        <span className={s.mark}>
+          {platform === "portfolio" && <Icon name="globe"/>}
+          {platform === "linkedin" && <span aria-hidden="true" className={s.linkedin}>in</span>}
+          {platform === "x" && <Icon name="xLogo" size={16}/>}
+          {platform === "github" && <Icon name="github" size={20}/>}
+          {url && result && <i className={s.check} data-confirmed={!!confirmed} aria-hidden="true">
+            {confirmed ? <Icon name="check" size={9}/> : "?"}
+          </i>}
+        </span>
         {platform === "portfolio" && <span className={s.website}>Website</span>}
         <span className={s.tooltip} id={tooltip} role="tooltip">
-          {name}<small>{available ? url.hostname.replace(/^www\./, "") : "Not provided"}</small>
-          {available && <small>{source}</small>}
+          {name}<small>{status}</small>
+          {url && <small>{url.hostname.replace(/^www\./, "")} · {provided ? "from the candidate" : "found online"}</small>}
+          {result && <small>{result.match_reason}</small>}
         </span>
       </>;
-      return available
+      return url
         ? <a key={name} href={url.href} target="_blank" rel="noopener noreferrer"
             aria-label={name} aria-describedby={tooltip}>{label}</a>
-        : <span key={name} role="link" aria-disabled="true" aria-label={`${name} unavailable`}>{label}</span>;
+        : <span key={name} role="link" aria-disabled="true" tabIndex={0}
+            aria-label={`${name} unavailable`} aria-describedby={tooltip}>{label}</span>;
     })}
   </div>;
 }

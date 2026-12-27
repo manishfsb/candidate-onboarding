@@ -40,13 +40,6 @@ const LEVEL_LABELS: Record<Level, string> = {
 };
 /** Above this many missing items, a low score is not close. */
 const CLOSE_ITEMS = 2;
-const CONFIDENCE = {
-  high: "High confidence",
-  medium: "Medium confidence",
-  low: "Not confirmed",
-  no_match: "No match",
-};
-
 /** The first card on the candidate profile. The facts taken from the resume are in Background. */
 export async function ScreeningPanel({ applicationId }: { applicationId: string }) {
   const db = await getDb();
@@ -293,8 +286,8 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
 
 function Findings({ row }: { row: ResearchRow }) {
   const { brief, profiles, discrepancies } = row.result;
-  const found = profiles.filter((p) => p.confidence !== "no_match");
-  const absent = profiles.filter((p) => p.confidence === "no_match");
+  // The profile icons at the top of the page show what was confirmed and why. Only real findings need room here.
+  const useful = profiles.filter((p) => isConfirmed(p) && p.findings.length > 0);
   return (
     <>
       <p className={s.text}>{brief}</p>
@@ -311,27 +304,12 @@ function Findings({ row }: { row: ResearchRow }) {
           </ul>
         </>
       )}
-      <div className={s.profiles}>
-        {found.map((profile, i) => (
-          <details key={i} open={isConfirmed(profile)}>
-            <summary>
-              {PLATFORMS[profile.platform]}
-              <span className={s.level} data-level={profile.confidence}>{CONFIDENCE[profile.confidence]}</span>
-            </summary>
-            <p>{profile.match_reason} <Source url={profile.url} label="Open profile" /></p>
-            {profile.findings.length > 0 && <Bullets items={profile.findings} />}
-          </details>
-        ))}
-        {absent.length > 0 && (
-          <details>
-            <summary>
-              {absent.map((p) => PLATFORMS[p.platform]).join(", ")}
-              <span className={s.level}>{CONFIDENCE.no_match}</span>
-            </summary>
-            {absent.map((p, i) => <p key={i}>{PLATFORMS[p.platform]}: {p.match_reason}</p>)}
-          </details>
-        )}
-      </div>
+      {useful.map((profile, i) => (
+        <div key={i} className={s.found}>
+          <h3>Found on {PLATFORMS[profile.platform]} <Source url={profile.url} label="Open profile" /></h3>
+          <Bullets items={profile.findings} />
+        </div>
+      ))}
       <p className={s.note}>Researched <LocalTime at={row.created_at} /></p>
     </>
   );

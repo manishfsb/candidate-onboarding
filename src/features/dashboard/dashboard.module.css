@@ -80,14 +80,31 @@
   background: #0a66c2;
 }
 [aria-disabled] > .linkedin { background: #929cad; }
+.mark { position: relative; display: inline-grid; }
+.check {
+  position: absolute;
+  top: -9px;
+  right: -11px;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid white;
+  border-radius: 50%;
+  background: #e0922f;
+  color: white;
+  font: bold 10px/1 Arial, sans-serif;
+}
+.check[data-confirmed=true] { background: #12a56c; }
+.check svg { stroke-width: 4; }
 .tooltip {
   display: none;
   position: absolute;
   z-index: 2;
   top: calc(100% + 6px);
-  right: 0;
+  left: 0;
   width: max-content;
-  max-width: 200px;
+  max-width: 270px;
   padding: 8px 11px;
   color: white;
   background: var(--ink);
@@ -96,7 +113,7 @@
   pointer-events: none;
 }
 .contact > :is(:hover, :focus-visible) .tooltip { display: block; }
-.tooltip small { display: block; font-size: 12px; font-weight: 400; color: #dce4f5; }
+.tooltip small { display: block; margin-top: 3px; font-size: 12px; font-weight: 400; line-height: 1.45; color: #dce4f5; }
 .dashboard {
   grid-column: 1 / -1;
   display: grid;
@@ -272,11 +289,11 @@
 @media (max-width: 600px) {
   .portrait { grid-row: 2 / 5; }
   .applied { grid-area: 4 / 2; font-size: 13px; margin-top: 3px; }
-  .contact { grid-row: 5; }
-  .contact > * { padding-inline: 10px; min-width: 42px; }
+  .contact { position: relative; grid-row: 5; }
+  .contact > * { position: static; padding-inline: 10px; min-width: 42px; }
+  .tooltip { right: 0; width: auto; max-width: none; }
+  .website { display: none; }
 }
 @media (max-width: 360px) {
-  .website { display: none; }
-  .contact > :nth-child(2) .tooltip { left: -50px; right: auto; }
   .badge { font-size: 13px; }
 }
