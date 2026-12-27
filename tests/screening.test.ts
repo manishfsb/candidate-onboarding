@@ -267,7 +267,10 @@ describe("scoring", () => {
   it("removes name, contact details, graduation years and job dates before scoring", () => {
     const visible = factsForScoring(
       facts({
-        education: ["BA Economics, Example State University, 2012-2016", "MSc (2018)", "Class of 2011, Example College"],
+        education: [
+          "BA Economics, Example State University, 2012-2016", "MSc (2018)", "Class of 2011, Example College",
+          "BSc, Example College (Aug 2017 – May 2021)", "BA, Example College (08/2021 - Present)", "MA, May 2009",
+        ],
         achievements: [
           "SAM  RIVERA built a tool. Contact sam.rivera@example.com, +1 (212) 555-0100, https://sam.example.com/cv or linkedin.com/in/sam",
           "Samantha at Ernst & Young saved $2,000,000",
@@ -280,6 +283,7 @@ describe("scoring", () => {
     const text = JSON.stringify(visible);
     expect(text).not.toMatch(/sam\s+rivera|sam\.rivera|555|7946|https|linkedin|20\d\d - |201[1268]|present/i);
     expect(visible.education[0]).toBe("BA Economics, Example State University");
+    expect(visible.education.slice(3)).toEqual(["BSc, Example College", "BA, Example College", "MA"]);
     expect(visible.achievements[1]).toBe("Samantha at Ernst & Young saved $2,000,000");
     expect(visible.roles[0]).toEqual({ employer: "Fernhill Labs", title: "Operations Lead", length: expect.stringMatching(/^[\d.]+ years$/) });
   });
