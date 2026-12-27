@@ -4,7 +4,7 @@ import { useActionState, useState } from "react";
 import { signIn } from "./actions";
 import styles from "./sign-in.module.css";
 
-export function SignInForm({ next }: { next: string }) {
+export function SignInForm({ next, username }: { next: string; username: string }) {
   const [state, action, pending] = useActionState(signIn, null);
   const [visible, setVisible] = useState(false);
   const [askedGoogle, setAskedGoogle] = useState(false);
@@ -13,10 +13,10 @@ export function SignInForm({ next }: { next: string }) {
     <form action={action} className={styles.form} onSubmit={() => setAskedGoogle(false)}>
       <input type="hidden" name="next" value={next} />
       <input name="username" aria-label="Username" placeholder="Username" autoComplete="username"
-        autoCapitalize="none" spellCheck={false} required autoFocus key={state?.username} defaultValue={state?.username} />
+        autoCapitalize="none" spellCheck={false} required key={state?.username} defaultValue={state?.username ?? username} />
       <div className={styles.password}>
         <input name="password" type={visible ? "text" : "password"} aria-label="Password" placeholder="Password"
-          autoComplete="current-password" required />
+          autoComplete="current-password" required autoFocus />
         <button type="button" aria-label="Show password" aria-pressed={visible} onClick={() => setVisible(!visible)}>
           <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
             strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
