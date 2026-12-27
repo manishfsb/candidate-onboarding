@@ -3,6 +3,8 @@
  * Benefits come from the signed letter, so the page cannot promise something else.
  */
 
+import type { OnboardingCheck } from "@/lib/status";
+
 export type Country = "us" | "nepal" | "india";
 
 export interface Hire {
@@ -181,7 +183,7 @@ export function onboardingPage(hire: Hire): Section[] {
   ];
 }
 
-export interface Check { id: "agreement" | "background" | "references" | "right_to_work"; label: string; why: string }
+export interface Check { id: OnboardingCheck; label: string; why: string }
 
 /**
  * The conditions in the signed letter, and nothing more. Everyone gets the same list: choosing who to check

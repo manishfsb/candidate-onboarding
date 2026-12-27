@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { template, type LetterTerms } from "@/features/offer/letter";
 import { CHECKS, countryOf, jobTypes, onboardingPage, signedBenefits, teamChannel, type Hire } from "@/features/onboarding/content";
 import snapshot from "@/lib/db/fixtures/niural-jobs.json";
+import { ONBOARDING_CHECKS } from "@/lib/status";
 
 const terms: LetterTerms = {
   work_location: "New York City (On-site)", region: "us", pay_period: "year", job_title: "AI Product Operator",
@@ -71,7 +72,7 @@ describe("onboarding content", () => {
   it("asks only for what the signed letter names", () => {
     const signed = letter();
     for (const words of ["background check", "professional references", "right to work", "employee agreement"]) expect(signed).toContain(words);
-    expect(CHECKS).toHaveLength(4);
+    expect(CHECKS.map((check) => check.id)).toEqual([...ONBOARDING_CHECKS]);
   });
 
   it("makes valid channel names and handles a team it does not know", () => {
