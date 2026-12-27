@@ -1,0 +1,143 @@
+import { inflateSync } from "node:zlib";
+import { afterEach, expect, test, vi } from "vitest";
+import { GET as adminLetter } from "@/app/api/admin/offers/[id]/letter/route";
+import { GET as candidateLetter } from "@/app/offer/[token]/letter.pdf/route";
+import { GET as managerLetter } from "@/app/offer/terms/[token]/letter.pdf/route";
+import { fitsPdf, template, type LetterTerms } from "@/features/offer/letter";
+import { letterPdf } from "@/features/offer/letter-pdf";
+import { approve, lookup, requestTerms, revokeRequest, saveDraft, sign, withdraw } from "@/features/offer/service";
+import { migrate, openLocal } from "@/lib/db";
+import { seedDemo } from "./helpers/demo";
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+const id = "00000000-0000-4000-8000-000000000206";
+const alex = { full_name: "Alex Example", email: "alex@example.com", title: "Designer" };
+const terms: LetterTerms = {
+  work_location: "New York City (On-site)", region: "us", pay_period: "year", job_title: "Designer", manager_name: "Sam Example",
+  manager_email: "sam@example.com", start_date: "2099-07-01", base_salary: 98000, currency: "USD", compensation_structure: "Paid twice a month.",
+};
+const form = (fields: Record<string, string>) => {
+  const f = new FormData();
+  for (const [key, value] of Object.entries(fields)) f.set(key, value);
+  return f;
+};
+
+/** How far down the page each piece of text is drawn, in points. */
+function heights(drawn: string) {
+  const saved: number[][] = [];
+  const found: number[] = [];
+  let [scale, y] = [1, 0];
+  for (const line of drawn.split("\n")) {
+    if (line === "q") saved.push([scale, y]);
+    else if (line === "Q") [scale, y] = saved.pop()!;
+    else if (line.endsWith(" cm") || line.endsWith(" Tm")) {
+      const [, , , d, , f] = line.split(" ").map(Number);
+      y += scale * f;
+      scale *= d;
+    } else if (line.endsWith(" TJ")) found.push(y);
+  }
+  return found;
+}
+
+/** The words drawn on each page, without spaces, because a line break replaces a space. */
+function pages(pdf: Buffer) {
+  return [...pdf.toString("latin1").matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].flatMap(([, stream]) => {
+    let drawn = "";
+    try { drawn = inflateSync(Buffer.from(stream, "latin1")).toString("latin1"); } catch { return []; }
+    if (!drawn.includes("BT")) return [];
+    for (const y of heights(drawn)) {
+      expect(y).toBeGreaterThan(20);
+      expect(y).toBeLessThan(760);
+    }
+    const hex = [...drawn.matchAll(/\[(.*?)\] TJ/g)].flatMap(([, run]) => [...run.matchAll(/<([0-9a-f]+)>/g)].map(([, h]) => h)).join("");
+    return [new TextDecoder("windows-1252").decode(Buffer.from(hex, "hex")).replace(/\s/g, "")];
+  });
+}
+const squash = (text: string) => text.replace(/\s/g, "");
+
+test.each([
+  ["a usual letter", {}, 1],
+  ["special characters", { bonus: "Up to “10%” – at the company’s discretion… €5,000 • max, café" }, 1],
+  ["terms longer than a page", { custom_terms: "A line of the list.\n".repeat(99).trim(), region: "other" as const }, 3],
+])("the PDF has every word of %s, in order, with page numbers", async (_, patch, least) => {
+  const text = template(alex, { ...terms, ...patch });
+  const found = pages(await letterPdf({ text, candidate: alex.full_name, region: "us" }));
+  expect(found.length).toBeGreaterThanOrEqual(least);
+  const body = found.map((page, i) => {
+    const footer = `Offerletter·AlexExamplePage${i + 1}of${found.length}`;
+    expect(page.startsWith(footer)).toBe(true);
+    return page.slice(footer.length);
+  }).join("");
+  expect(body).toBe("Niural" + squash(text) + "Candidatesignature");
+});
+
+test("letters the PDF fonts cannot draw are shown as text only", () => {
+  expect(fitsPdf("Zoë Nuñez-Šimon – “ok” €5")).toBe(true);
+  for (const name of ["Łukasz", "मनिष", "李雷", "🎉"]) expect(fitsPdf(name), name).toBe(false);
+});
+
+test("each link opens only its own letter, and only while it works", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "");
+  vi.stubEnv("GOOGLE_CLIENT_ID", "");
+  vi.stubEnv("ADMIN_PASSWORD", "test-password");
+  const db = await openLocal();
+  vi.stubGlobal("__db", Promise.resolve(db));
+  await migrate(db);
+  await seedDemo(db);
+  const url = "http://localhost/letter";
+  const manager = async (token: string) => managerLetter(new Request(url), { params: Promise.resolve({ token }) });
+  const candidate = async (token: string) => candidateLetter(new Request(url), { params: Promise.resolve({ token }) });
+  const admin = async (password?: string, key = id) => adminLetter(new Request(url, { headers: password ? { authorization: "Basic " + btoa("admin:" + password) } : {} }),
+    { params: Promise.resolve({ id: key }) });
+  const current = async () => (await lookup(db, id)).offer;
+  const read = async (response: Response) => pages(Buffer.from(await response.arrayBuffer())).join("");
+
+  await requestTerms(db, id, form({ manager_name: "Marcus Lee", manager_email: "marcus@example.com" }));
+  const waiting = await current();
+  const token = waiting.terms.request!.token;
+  expect((await manager(token)).status).toBe(404); // no letter yet
+  const draft = await saveDraft(db, id, waiting.id, terms, token);
+  const { sign_token } = await current();
+
+  const shown = await manager(token);
+  expect(shown.status).toBe(200);
+  expect(shown.headers.get("content-type")).toBe("application/pdf");
+  expect(shown.headers.get("cache-control")).toBe("private, no-store");
+  expect(await read(shown)).toContain("USD98,000peryear");
+  // The candidate cannot see a draft, and the two links do not work in each other's place.
+  for (const response of [await candidate(sign_token), await candidate(token), await manager(sign_token), await manager("x".repeat(32))])
+    expect(response.status).toBe(404);
+  expect((await admin()).status).toBe(401);
+  expect((await admin("wrong")).status).toBe(401);
+  expect((await admin("test-password", "nope")).status).toBe(404);
+  expect((await admin("test-password")).status).toBe(200);
+
+  await revokeRequest(db, id, draft);
+  expect((await manager(token)).status).toBe(404);
+  await approve(db, id, draft, form({ reviewer: "A Reviewer", confirmed: "on" }));
+  expect(await read(await candidate(sign_token))).toContain("Candidatesignature");
+
+  const { offer, person } = await lookup(db, id);
+  await sign(db, sign_token, offer.letter_hash, form({ signature: person.full_name, consent: "on" }), "203.0.113.9", "Mock browser");
+  const signed = await read(await candidate(sign_token));
+  expect(signed).toContain(squash(person.full_name) + "·Signedelectronically");
+  expect(signed).toContain(offer.letter_hash);
+  expect(signed).not.toContain("203.0.113.9");
+});
+
+test("a withdrawn offer has no PDF", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "");
+  const db = await openLocal();
+  vi.stubGlobal("__db", Promise.resolve(db));
+  await migrate(db);
+  await seedDemo(db);
+  const draft = await saveDraft(db, id, "", terms);
+  await approve(db, id, draft, form({ reviewer: "A Reviewer", confirmed: "on" }));
+  const { sign_token } = (await lookup(db, id)).offer;
+  await withdraw(db, id, draft, form({ reviewer: "A Reviewer", reason: "Changed" }));
+  expect((await candidateLetter(new Request("http://localhost"), { params: Promise.resolve({ token: sign_token }) })).status).toBe(404);
+});

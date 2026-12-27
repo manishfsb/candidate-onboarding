@@ -53,6 +53,12 @@
   padding: clamp(18px, 2.5vw, 36px); border: 1px solid var(--line); border-radius: 12px;
   background: white; color: #202c40;
 }
+.viewer { min-width: 0; }
+.tools { display: flex; justify-content: flex-end; margin-bottom: 10px; font-size: 14px; font-weight: 600; }
+.tools a { color: var(--blue); text-decoration: none; cursor: pointer; padding-block: 4px; }
+.tools a:hover { text-decoration: underline; }
+.pages { display: block; width: 100%; height: clamp(560px, 86vh, 1000px); border: 1px solid var(--line); border-radius: 12px; background: #e9edf3; }
+.printOnly { display: none; }
 .logo {
   display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
   font: 700 27px/1 Arial, Helvetica, sans-serif; letter-spacing: -.045em; color: #171631;
@@ -103,6 +109,8 @@
   .card { padding: 20px; }
 }
 @media print {
+  .tools, .pages { display: none; }
+  .printOnly { display: block; }
   :global(body):has(.portal) > header { display: none; }
   .columns { display: block; }
   .portal .paper, .card { border: none; box-shadow: none; padding: 10px 0; }

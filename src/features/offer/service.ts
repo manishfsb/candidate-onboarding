@@ -7,6 +7,7 @@ import type { Db } from "@/lib/db";
 import { transition } from "@/lib/status";
 import { deadlines, offerConfig, utc } from "./config";
 import { offerEmail, termsEmail } from "./emails";
+import type { Letter } from "./letter-pdf";
 import { matchesTerms, prepareLetter, Terms, type LetterTerms, type Profile, type Review } from "./letter";
 
 export class OfferError extends Error {}
@@ -112,6 +113,16 @@ export async function revokeRequest(db: Db, id: string, revision: string) {
     await t.query(offer.letter_text ? "update offers set terms=$2 where id=$1" : "update offers set terms=$2, status='withdrawn' where id=$1",
       [offer.id, JSON.stringify(terms)]);
   });
+}
+
+/** What the PDF needs. The version in the address changes with each draft and status, so a browser never shows an old one. */
+export const pdfVersion = (offer: Pick<Offer, "id" | "status">) => `?v=${offer.id}-${offer.status}`;
+export function letterOf(offer: Offer | undefined, person: Profile): Letter | null {
+  if (!offer?.letter_text) return null;
+  return {
+    text: offer.letter_text, candidate: offer.terms.review?.candidate ?? person.full_name, region: offer.terms.region, hash: offer.letter_hash,
+    signature: offer.status === "signed" ? { name: offer.signature_name, at: offer.signed_at } : undefined,
+  };
 }
 
 /** What the hiring manager's link opens. Null when the link is wrong, old, replaced or withdrawn. */
@@ -233,7 +244,7 @@ export async function readLink(db: Db, token: string, lock = false) {
   const valid = offer.status === "sent" ? person.status === "offer" && Date.now() < signBy
     : offer.status === "signed" && Date.now() < expires;
   if (!valid) return null;
-  return { offer, letter: offer.letter_text, candidate: offer.terms.review?.candidate ?? person.full_name, signBy, expires };
+  return { offer, person, letter: offer.letter_text, candidate: offer.terms.review?.candidate ?? person.full_name, signBy, expires };
 }
 
 const normalized = (s: string) => s.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();

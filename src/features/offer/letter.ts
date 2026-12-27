@@ -52,6 +52,15 @@ const team = "At Niural, we understand how important it is that each person brin
 export const HEADINGS = ["Compensation", "Benefits", "Additional terms", "At-will employment", "Employment terms", "Conditions of this offer"];
 export const LEADS = ["Base pay.", "Pay structure.", "Bonus.", "Equity."];
 
+/** Splits off the underlined first words, such as "Base pay." */
+export function splitLead(block: string): [lead: string, rest: string] {
+  const lead = LEADS.find(words => block.startsWith(words + " ")) ?? "";
+  return [lead, block.slice(lead.length)];
+}
+
+/** The PDF's built-in fonts cover Western European letters. Other letters are shown as text only. */
+export const fitsPdf = (text: string) => /^[\n\x20-\x7E\xA0-\xFF€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]*$/.test(text);
+
 const confidential = "We are offering you this position because of your own skills and experience. Please do not bring or use confidential information or materials that belong to a current or former employer. Before you start, you will need to sign Niural's employee agreement, which covers confidentiality and the ownership of work.";
 const replaces = "This letter replaces any earlier discussions about the terms of your employment.";
 const sections: Record<Region, { benefits: string; employment: [string, string]; conditions: string }> = {
