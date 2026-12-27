@@ -121,7 +121,7 @@ export function letterOf(offer: Offer | undefined, person: Profile): Letter | nu
   if (!offer?.letter_text) return null;
   return {
     text: offer.letter_text, candidate: offer.terms.review?.candidate ?? person.full_name, region: offer.terms.region, hash: offer.letter_hash,
-    signature: offer.status === "signed" ? { name: offer.signature_name, at: offer.signed_at } : undefined,
+    signature: offer.status === "signed" ? { name: offer.signature_name, at: offer.signed_at, ip: offer.signer_ip } : undefined,
   };
 }
 
@@ -241,12 +241,12 @@ async function signedPdf(offer: Offer, person: Profile) {
   }
 }
 
-/** The candidate keeps this after the link closes, so it holds the whole letter and the signing record. */
+/** The candidate keeps this after the link closes, so it holds the whole letter. The IP address and fingerprint are only in the PDF and on the recruiter's page. */
 function signedCopy(offer: Offer, candidate: string, attached: boolean) {
   return [
     `Dear ${candidate},`,
     `Thank you for signing. ${attached ? "Your signed offer letter is attached as a PDF. Please save it for your records." : "Keep this email. It is your copy of the signed offer."}`,
-    `Signed by: ${offer.signature_name}\nSigned at: ${utc(offer.signed_at)}\nIP address: ${offer.signer_ip}\nLetter fingerprint (SHA-256): ${offer.letter_hash}`,
+    `Signed by: ${offer.signature_name}\nSigned at: ${utc(offer.signed_at)}`,
     `Accepted: ${ACCEPTANCE}`,
     ...(attached ? ["The Niural Recruiting Team"] : ["The letter you signed:", "----------", offer.letter_text, "----------"]),
   ].join("\n\n");

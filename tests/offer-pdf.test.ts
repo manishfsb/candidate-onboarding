@@ -129,7 +129,7 @@ test("each link opens only its own letter, and only while it works", async () =>
   const signed = await read(await candidate(sign_token));
   expect(signed).toMatch(new RegExp(squash(person.full_name) + "Candidatesignature[A-Z][a-z]+\\d{1,2},20\\d\\dat\\d{1,2}:\\d\\d[AP]MUTCDatesigned"));
   expect(signed).toContain(offer.letter_hash);
-  expect(signed).not.toContain("203.0.113.9");
+  expect(signed).toContain("SignedfromIPaddress:203.0.113.9");
 
   // The page shows the PDF. The download button saves the same file.
   const open = await candidateLetter(new Request(url), { params: Promise.resolve({ token: sign_token }) });
@@ -147,6 +147,7 @@ test("each link opens only its own letter, and only while it works", async () =>
   expect(mails.map(({ attachment }) => attachment?.filename)).toEqual([undefined, `Offer letter - ${person.full_name}.pdf`]);
   expect(pages(mails[1].attachment!.pdf).join("")).toBe(signed);
   expect(mails[1].text).toContain("attached as a PDF");
+  for (const part of ["203.0.113.9", offer.letter_hash]) expect(mails[1].text).not.toContain(part);
 });
 
 test("the signed copy has the letter as text when the PDF cannot draw the name", async () => {
@@ -167,6 +168,7 @@ test("the signed copy has the letter as text when the PDF cannot draw the name",
   expect(copy.attachment).toBeUndefined();
   expect(copy.text).toContain(offer.letter_text);
   expect(copy.text).not.toContain("attached");
+  for (const part of ["203.0.113.9", offer.letter_hash]) expect(copy.text).not.toContain(part);
 });
 
 test("a withdrawn offer has no PDF", async () => {
