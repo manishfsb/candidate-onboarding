@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { MockLabel } from "@/components/panel";
 import { isConfirmed } from "@/features/screening/research";
-import { StoredScreening } from "@/features/screening/score";
+import { relevantSkills, StoredScreening } from "@/features/screening/score";
 import { ResearchResult, ScreeningResult } from "@/lib/contracts";
 import { getDb } from "@/lib/db";
 import { STATUS_LABELS, type Status } from "@/lib/status";
@@ -52,6 +52,20 @@ function Navigation({ profile }: { profile: Profile }) {
   </nav>;
 }
 
+/** Only the skills that matter for this job. The others are one click away. */
+function Skills({ all, relevant }: { all: string[]; relevant: string[] | null }) {
+  const tags = (skills: string[]) => <div className={s.skills}>{skills.map((skill, index) => <span key={index}>{skill}</span>)}</div>;
+  if (!all.length) return "Not provided";
+  if (!relevant) return tags(all);
+  const others = all.filter(skill => !relevant.includes(skill));
+  return <>
+    {relevant.length ? tags(relevant) : "None that match this job"}
+    {others.length > 0 && <details className={s.others}>
+      <summary>{others.length} other{others.length === 1 ? "" : "s"}</summary>{tags(others)}
+    </details>}
+  </>;
+}
+
 function Background({ profile }: { profile: Profile }) {
   const result = profile.screening_state === "done" ? ScreeningResult.safeParse(profile.result).data : undefined;
   const pending = profile.screening_state === "pending" || profile.screening_state === "running";
@@ -71,8 +85,7 @@ function Background({ profile }: { profile: Profile }) {
     {result ? <dl>
       <div>
         <dt><Icon name="layers" size={16}/>Skills</dt>
-        <dd className={s.skills}>{result.skills.length
-          ? result.skills.map((skill, index) => <span key={index}>{skill}</span>) : "Not provided"}</dd>
+        <dd><Skills all={result.skills} relevant={relevantSkills(StoredScreening.safeParse(profile.result).data ?? result)}/></dd>
       </div>
     </dl> : <p className={s.missing}>{pending
       ? "Experience, education and skills will appear after screening."
