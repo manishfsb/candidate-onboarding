@@ -439,14 +439,23 @@ describe("hiring timeline", () => {
       { stage: "screened", start: day(3), days: 7, by: { type: "ai", name: "Claude" }, note: "To screened" },
       { stage: "applied", start: day(1), days: 2, by: null, note: null },
     ]);
-    // Screened and shortlisted in the same moment: no length is shown.
-    expect(names(start.slice(0, 3), [], "shortlisted", "shortlisted")).toEqual(["shortlisted 7", "screened null", "applied 2"]);
+  });
+
+  it("shows Screened only for people who waited there", () => {
+    // The score met the threshold, so the candidate went straight to Shortlisted.
+    expect(names(start.slice(0, 3), [], "shortlisted", "shortlisted")).toEqual(["shortlisted 7", "applied 2"]);
+    // Below the threshold at first, then shortlisted by a later recalculation or by a person.
+    const [applied, screened] = start;
+    for (const later of [move(5, "shortlisted", "ai", "Claude"), move(5, "shortlisted")])
+      expect(names([applied, screened, later], [], "shortlisted", "shortlisted")).toEqual(["shortlisted 7", "screened 2", "applied 2"]);
+    // Shortlisted at once, then moved back by a person.
+    expect(names([...start.slice(0, 3), move(5, "screened")], [], "screened", "screened")).toEqual(["screened 7", "shortlisted 2", "applied 2"]);
   });
 
   it("shows every interview round as its own stage", () => {
     const rounds = [round(5, 1), round(8, 2), round(12, 3, "confirmed")];
     expect(names(start, rounds, "in_interview", "third"))
-      .toEqual(["third 7", "second 4", "first 2", "shortlisted 3", "screened null", "applied 2"]);
+      .toEqual(["third 7", "second 4", "first 2", "shortlisted 3", "applied 2"]);
     expect(names([...start, move(15, "offer"), move(16, "offer_signed", "candidate")], rounds, "offer_signed", "offer_signed").slice(0, 4))
       .toEqual(["offer_signed 7", "offer 1", "third 3", "second 4"]);
   });

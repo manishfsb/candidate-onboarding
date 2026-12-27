@@ -39,7 +39,7 @@ const DAY = 86_400_000;
  * history says only "In Interview", so the rounds come from the interviews themselves.
  */
 export function buildHiringTimeline({ history, rounds, submitted, current }: Input): StageVisit[] {
-  const moves: { status: Status; start: Date | null; by: StageVisit["by"]; note: string | null }[] =
+  const steps: { status: Status; start: Date | null; by: StageVisit["by"]; note: string | null }[] =
     [...history].sort((a, b) => a.created_at.getTime() - b.created_at.getTime()).map(entry => ({
       status: entry.to_status,
       start: entry.created_at,
@@ -47,6 +47,13 @@ export function buildHiringTimeline({ history, rounds, submitted, current }: Inp
       by: entry.to_status === "applied" ? null : { type: entry.actor_type, name: entry.actor_name },
       note: entry.to_status === "applied" ? null : entry.reason,
     }));
+  // A passing score is saved as Screened and Shortlisted at the same moment. Screened means waiting for a
+  // person after a score below the threshold, so it is left out when the candidate never waited there.
+  const moves = steps.filter(({ status, start }, i) => {
+    const next = steps[i + 1];
+    return !(status === "screened" && next?.status === "shortlisted" && next.by?.type === "ai"
+      && next.start?.getTime() === start?.getTime());
+  });
   if (moves[0]?.status !== "applied") moves.unshift({ status: "applied", start: submitted, by: null, note: null });
   if (moves.at(-1)!.status !== current.status) moves.push({ status: current.status, start: null, by: null, note: null });
 
