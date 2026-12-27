@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { MockLabel } from "@/components/panel";
 import { isConfirmed } from "@/features/screening/research";
+import { StoredScreening } from "@/features/screening/score";
 import { ResearchResult, ScreeningResult } from "@/lib/contracts";
 import { getDb } from "@/lib/db";
 import { STATUS_LABELS, type Status } from "@/lib/status";
@@ -10,6 +11,8 @@ import { Avatar, Icon } from "./icons";
 import { LocalTime } from "./local-time";
 import { boardStage } from "./stages";
 import { StatusForm } from "./status-form";
+import { buildTimeline } from "./timeline";
+import { TimelineList } from "./timeline-list";
 import s from "./dashboard.module.css";
 
 interface Profile {
@@ -54,31 +57,30 @@ function Background({ profile }: { profile: Profile }) {
   const pending = profile.screening_state === "pending" || profile.screening_state === "running";
   // The number is the candidate's own claim when no job has usable dates.
   const confirmed = (profile.result as { experience?: { calculated: number | null } } | null)?.experience?.calculated !== null;
+  // Older screenings list employers only.
+  const roles = StoredScreening.shape.roles.safeParse((profile.result as { roles?: unknown } | null)?.roles).data
+    ?? result?.employers.map(employer => ({ employer, title: "", dates: null })) ?? [];
   return <section className={s.background}>
-    <h2>Background {result && profile.is_mock && <MockLabel/>}</h2>
+    <h2>Background {result && profile.is_mock && <MockLabel/>}
+      {result && <span className={s.total}><Icon name="job" size={14}/>
+        {confirmed ? `${result.years_experience} ${result.years_experience === 1 ? "year" : "years"}` : "Years not confirmed"}
+      </span>}
+    </h2>
+    {result && <TimelineList items={buildTimeline(roles, result.education)}/>}
+    {result && !result.education.length && <p className={s.missing}>No education on the resume.</p>}
     {result ? <dl>
-      <div>
-        <dt><Icon name="job" size={16}/>Experience</dt>
-        <dd>{confirmed ? `${result.years_experience} ${result.years_experience === 1 ? "year" : "years"}` : "Years not confirmed"}
-          {result.employers.length > 0 && <span> · {result.employers.join(", ")}</span>}
-        </dd>
-      </div>
-      <div>
-        <dt><Icon name="education" size={16}/>Education</dt>
-        <dd>{result.education.join(" · ") || "Not provided"}</dd>
-      </div>
       <div>
         <dt><Icon name="layers" size={16}/>Skills</dt>
         <dd className={s.skills}>{result.skills.length
           ? result.skills.map((skill, index) => <span key={index}>{skill}</span>) : "Not provided"}</dd>
       </div>
-      {result.achievements.length > 0 && <div>
-        <dt><Icon name="spark" size={16}/>Highlights</dt>
-        <dd>{result.achievements.map((text, index) => <p key={index}>{text}</p>)}</dd>
-      </div>}
     </dl> : <p className={s.missing}>{pending
       ? "Experience, education and skills will appear after screening."
       : "Background details are unavailable for this application."}</p>}
+    {result && result.achievements.length > 0 && <details className={s.highlights}>
+      <summary><Icon name="spark" size={16}/>Highlights ({result.achievements.length})<Icon name="down" size={14}/></summary>
+      <ul>{result.achievements.map((text, index) => <li key={index}>{text}</li>)}</ul>
+    </details>}
   </section>;
 }
 

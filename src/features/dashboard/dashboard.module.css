@@ -122,7 +122,33 @@
   font-weight: 650;
   letter-spacing: -.025em;
 }
-.background dl { margin-top: 8px; }
+.total {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: 0;
+}
+.background dl { margin-top: 14px; border-top: 1px solid #ecf0f6; }
+.highlights { margin-top: 14px; padding-top: 14px; border-top: 1px solid #ecf0f6; }
+.highlights summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sub);
+  font-size: 13px;
+  list-style: none;
+  cursor: pointer;
+}
+.highlights summary::-webkit-details-marker { display: none; }
+.highlights summary:hover { color: var(--blue); }
+.highlights summary svg:last-child { margin-left: auto; }
+.highlights[open] summary svg:last-child { transform: rotate(180deg); }
+.highlights ul { margin-top: 10px; padding-left: 24px; list-style: disc; line-height: 1.55; }
+.highlights li + li { margin-top: 5px; }
 .background dl > div {
   display: grid;
   grid-template-columns: 128px 1fr;
@@ -134,7 +160,6 @@
 .background dl > div:last-child { padding-bottom: 0; }
 .background dt { display: flex; align-items: center; gap: 8px; color: var(--sub); font-size: 13px; }
 .background dd { min-width: 0; line-height: 1.55; }
-.background dd p + p { margin-top: 8px; }
 .skills { display: flex; flex-wrap: wrap; gap: 5px; }
 .skills span {
   padding: 3px 9px;
