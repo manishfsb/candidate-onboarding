@@ -661,6 +661,22 @@ describe("reminders and flags", () => {
     expect((await active(i)).length).toBeGreaterThanOrEqual(3); // Still held.
   });
 
+  it("starts the reminder again when a recruiter sends new times", async () => {
+    const i = await offered();
+    await age(i, "offered_at", 49);
+    await runSchedulingJobs();
+    await age(i, "nudge_sent_at", 47);
+    await sendNewTimes(i.id);
+    await runSchedulingJobs();
+    // Neither a second reminder nor a flag right after the new times.
+    expect(await current(3)).toMatchObject({ nudge_sent_at: null, flagged_at: null, offered_at: expect.any(Date) });
+    expect(await mails("nudge:%")).toHaveLength(1);
+    await db.query("update interviews set requests = (select jsonb_agg(r || jsonb_build_object('at', now() - interval '49 hours')) from jsonb_array_elements(requests) r) where id = $1", [i.id]);
+    await age(i, "offered_at", 49);
+    await runSchedulingJobs();
+    expect(await mails("nudge:%")).toHaveLength(2);
+  });
+
   it("can offer the same times again when a recruiter sends new ones", async () => {
     const i = await offered();
     const held = await active(i);
@@ -822,11 +838,12 @@ describe("pages", () => {
   it("shows the recruiter only what can still be done, and keeps the messages of a cancelled interview", async () => {
     const i = await offered();
     expect((await schedulingParts(app(3))).past).toEqual({});
-    expect(await panel(3)).toMatch(/id="scheduling"[\s\S]*Waiting for Priya Nair to choose a time[\s\S]*Cancel this interview/);
+    expect(await panel(3)).toMatch(/id="scheduling"[\s\S]*Waiting for Priya Nair to choose a time[\s\S]*Send new times[\s\S]*Cancel interview/);
+    expect(await panel(3)).not.toMatch(/Check now|<summary>Cancel/);
     await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
     // The card of the round already names the interviewer and the time.
     expect(await panel(3)).not.toMatch(/Recruiter Screen with|>confirmed</);
-    expect(await panel(3)).toContain("Cancel this interview");
+    expect(await panel(3)).toContain("Cancel interview");
     await db.query("update interviews set status = 'completed' where id = $1", [i.id]);
     await db.query("update jobs set interview_rounds = 1 where id = (select job_id from applications where id = $1)", [app(3)]);
     expect(await schedulingParts(app(3))).toEqual({ now: null, past: {} });

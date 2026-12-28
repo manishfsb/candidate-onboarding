@@ -1,10 +1,11 @@
 import { MockLabel } from "@/components/panel";
+import { Icon } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
 import { RunButton } from "@/features/screening/run-button";
 import { isLive } from "@/lib/config";
 import { getDb } from "@/lib/db";
 import type { Status } from "@/lib/status";
-import { cancelInterview, checkNow, markHandled, sendNewTimes, startNow } from "./actions";
+import { cancelInterview, markHandled, sendNewTimes, startNow } from "./actions";
 import type { Limits, Window } from "./availability";
 import { isPlaced } from "./events";
 import { interviewsOf, interviewType, openNotices, slotsOf, type Interview, type TimeRequest } from "./store";
@@ -111,19 +112,17 @@ function InterviewCard({ i, slots }: { i: Interview; slots: Awaited<ReturnType<t
       {i.nudge_sent_at && <p className={s.sub}>Reminder sent <LocalTime at={i.nudge_sent_at} /></p>}
       {i.requests.map((r) => <Message key={r.id} r={r} i={i} />)}
       <div className={s.actions}>
-        <form action={checkNow.bind(null, i.id)}><RunButton label="Check now" busy="Checking..." /></form>
-        {i.status !== "confirmed" && (i.offered_at || i.flagged_at || notices.length > 0) && (
-          <form action={sendNewTimes.bind(null, i.id)}><RunButton label="Send new times" busy="Finding times..." /></form>
+        {i.status !== "confirmed" && (
+          <form action={sendNewTimes.bind(null, i.id)}>
+            <RunButton label="Send new times" busy="Finding times..." icon={<Icon name="refresh" size={15} />} />
+          </form>
         )}
         {notices.length > 0 && <form action={markHandled.bind(null, i.id)}><RunButton label="Mark as handled" busy="Saving..." /></form>}
       </div>
-      <details className={s.cancel}>
-        <summary>Cancel this interview</summary>
-        <form action={cancelInterview.bind(null, i.id)}>
-          <input name="note" required maxLength={2000} aria-label="Reason for cancelling" placeholder="Reason, saved in the history" />
-          <RunButton label="Cancel interview" busy="Cancelling..." />
-        </form>
-      </details>
+      <form action={cancelInterview.bind(null, i.id)} className={s.stop}>
+        <textarea name="note" required maxLength={2000} rows={2} aria-label="Reason for cancelling" placeholder="Reason for cancelling" />
+        <RunButton label="Cancel interview" busy="Cancelling..." icon={<Icon name="x" size={16} />} />
+      </form>
     </article>
   );
 }

@@ -47,7 +47,7 @@ If Claude fails, the message goes to a recruiter and the first times stay availa
 
 ## Running it
 
-- `POST /api/cron/scheduling` runs the timed job. Call it every few minutes with `Authorization: Bearer <CRON_SECRET>`. "Check now" on a candidate's profile does the same for one interview.
+- `POST /api/cron/scheduling` runs the timed job. Call it every few minutes with `Authorization: Bearer <CRON_SECRET>`.
 - `npm run eval:scheduling` checks how Claude reads 23 invented messages, twice each. On 2026-12-26 with Claude Haiku 5.5, 46 of 46 passed, on the first run after five cases about time zones and notes were added. The day before, with 18 messages, the last two runs passed 35 of 36 each. Both misses were the same message, "I pick up my kids until 3 that afternoon": one reading was too narrow and one went to a person. Neither allowed a time that had been ruled out. Earlier runs passed 27 of 28, 30 of 30 twice, and 32 of 34. In the last of those Claude read "6/1" as January 6, so code now sends such dates to a person. It is a small set, written by the builder, so it does not show how often real messages are misread.
 - `DEMO_INBOX` sends mail for made-up addresses to one real inbox.
 - Working hours, holidays and search limits are in `availability.ts`. Delays are in `src/lib/config.ts`.

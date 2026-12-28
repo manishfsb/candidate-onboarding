@@ -81,13 +81,13 @@ export function findNeeds(p: Facts, now: Date): Need[] {
         if (text.startsWith(RETRYING) && !overdue(at)) continue;
         const [what, todo] = text.split(/\s*Suggested:\s*/);
         add({ kind: i.not_held_at ? "not_held" : "notice", urgent: Boolean(i.not_held_at), group: "you", since: at, section: "scheduling",
-          text: sentence(what), suggestion: sentence(todo ?? "Open the profile and press “Check now”") });
+          text: sentence(what), suggestion: sentence(todo ?? "It is tried again by itself. If this stays, contact them directly") });
       }
 
       if (i.status === "awaiting_candidate" && !notices.length) {
         const since = last([i.offered_at ?? i.created_at, ...i.requests.flatMap((r) => [r.at, r.refused_at])]);
         if (!i.offered_at) { if (overdue(since)) add({
-          kind: "not_invited", group: "you", since, section: "scheduling", text: `No times for the ${type} have been sent yet.`, suggestion: "Open the profile and press “Check now”." }); }
+          kind: "not_invited", group: "you", since, section: "scheduling", text: `No times for the ${type} have been sent yet.`, suggestion: "Open the profile and press “Send new times”." }); }
         else if (waited(since)) add({
           kind: "choose_time", group: "others", since, section: "scheduling", text: `${p.name} has not chosen a time for the ${type}.${i.nudge_sent_at ? " A reminder was sent." : ""}`,
           suggestion: i.nudge_sent_at ? "Call them, or send new times." : "Nothing yet. A reminder goes out by itself.",
