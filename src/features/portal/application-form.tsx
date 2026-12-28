@@ -72,7 +72,8 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
       input.value = contact[name] ?? "";
       if (contact[name]) used.push(name);
     }
-    filled.current = contact;
+    // Only what was filled in here. A typed value that happens to match the resume is still the person's own.
+    filled.current = Object.fromEntries(used.map((name) => [name, contact[name]]));
     return used;
   }
 

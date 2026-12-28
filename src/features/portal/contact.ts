@@ -65,8 +65,8 @@ type Found = z.infer<typeof ContactLines> & Pick<Facts, "name_on_resume" | "link
 /** Keeps only details that the form would accept and, where the file's text can be read, that are in it. */
 export function checkContact(found: Found, resume: Resume): Contact {
   const text = resume.kind === "text" ? resume.text.toLowerCase() : null;
-  /** The number in one piece, however it is spaced. Digits of a date or of another number do not count. */
-  const shows = (number: string) => new RegExp(`(?<!\\d)${number.replace(/\D/g, "").split("").join("[\\s().\\-/]*")}(?!\\d)`).test(text!);
+  /** The number in one piece, however it is spaced and without its extension. Digits of a date or of another number do not count. */
+  const shows = (number: string) => new RegExp(`(?<!\\d)${number.replace(/\s*(x|ext).*$/i, "").replace(/\D/g, "").split("").join("[\\s().\\-/]*")}(?!\\d)`).test(text!);
   const { fullName, email, phone } = fields.shape;
   const name = fullName.safeParse(found.name_on_resume).data;
   const address = email.safeParse(found.email).data;

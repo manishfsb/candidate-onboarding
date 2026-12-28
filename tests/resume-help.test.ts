@@ -76,6 +76,8 @@ describe("checking contact details", () => {
     expect(phone("Call +1 (415) 555 0142.")).toBe("+1 415-555-0142");
     expect(phone("Born 1. Room 415, 555 people, code 0142")).toBeUndefined();
     expect(phone("Order 914155550142")).toBeUndefined();
+    const extension = (text: string, number: string) => checkContact({ ...nothing, phone: number }, asText(text)).phone;
+    for (const number of ["(555) 010-0142 x12", "(555) 010-0142 ext. 12"]) expect(extension(`Phone: ${number}`, number)).toBe(number);
   });
 
   it("takes only links that Claude read as the candidate's own", () => {

@@ -130,7 +130,7 @@ export function checkMatches(
     const job = jobs[role - 1];
     if (!job || seen.has(role)) return [];
     seen.add(role);
-    const known = numbersIn(JSON.stringify([Object.values(facts), job]));
+    const known = numbersIn([...Object.values(facts), job.title, job.experience_level, job.summary, ...job.responsibilities, ...job.requirements].join("\n"));
     const supported = reasons.flatMap(({ text, evidence }) => {
       // The evidence is shown below each reason. A number that is in neither the resume nor the role is made up.
       if (numbersIn(text).some((number) => !known.includes(number))) return [];

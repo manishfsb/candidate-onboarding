@@ -27,7 +27,7 @@ import { seedDemo } from "./helpers/demo";
 
 const path = vi.hoisted(() => vi.fn(() => "/admin"));
 vi.mock("next/navigation", () => ({
-  usePathname: path, useSearchParams: () => new URLSearchParams(),
+  usePathname: path, useRouter: () => ({ refresh() {} }), useSearchParams: () => new URLSearchParams(),
   redirect: (url: string) => { throw new Error("redirect " + url); },
 }));
 const auth = vi.hoisted(() => new Headers());
