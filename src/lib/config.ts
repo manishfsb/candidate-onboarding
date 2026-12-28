@@ -17,6 +17,10 @@ export const config = {
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
     } as Record<string, string>,
   },
+  roleMatching: {
+    compareRoles: 10, // full job descriptions compared with one resume
+    showRoles: 5,
+  },
   scheduling: {
     slotMinutes: 45,
     minOptions: 3,

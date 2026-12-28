@@ -20,6 +20,7 @@ import stageStyles from "./hiring-stages.module.css";
 interface Profile {
   job_id: string;
   email: string;
+  phone: string | null;
   location: string;
   submitted_at: Date;
   applied_days: number;
@@ -136,6 +137,9 @@ function ContactLinks({ profile, applicationId }: { profile: Profile; applicatio
     <a className={s.email} href={`mailto:${encodeURIComponent(profile.email).replace("%40", "@")}`}>
       <Icon name="mail"/>Email
     </a>
+    {profile.phone && <a href={`tel:${profile.phone.replace(/\s*(x|ext).*$/i, "").replace(/[^\d+]/g, "")}`} aria-label={`Call ${profile.phone}`}>
+      <Icon name="phone"/>{profile.phone}
+    </a>}
     <a href={`/api/admin/resumes/${applicationId}`} target="_blank" rel="noopener noreferrer"
       aria-label={`View resume${isPdf ? "" : " (Word file)"}`} title={isPdf ? undefined : "Word file"}>
       <Icon name="post"/><span className={s.website}>View resume</span>
@@ -222,7 +226,7 @@ export async function ProfilePanel({ applicationId, screening, research, intervi
        from applications where job_id = (select job_id from applications where id = $1)
        window by_submission as (order by submitted_at desc, id)
      )
-     select a.job_id, c.email, j.location, a.submitted_at, a.status, a.linkedin_url, a.portfolio_url, a.resume_mime,
+     select a.job_id, c.email, a.phone, j.location, a.submitted_at, a.status, a.linkedin_url, a.portfolio_url, a.resume_mime,
             greatest(0, floor(extract(epoch from (now() - a.submitted_at)) / 86400))::int as applied_days,
             (select case when not is_mock and result->>'state' is null then result end
              from research_profiles where application_id = a.id order by id desc limit 1) as research,

@@ -239,7 +239,7 @@ const named = (employer: string) => !/^\W*$|^(?:not (?:stated|given|provided|spe
 const LISTED = "Lists the skill: ";
 
 /** Gives every fact an id, so a rating must point at something that exists. */
-function numbered(facts: VisibleFacts): Record<string, string> {
+export function numbered(facts: VisibleFacts): Record<string, string> {
   const entries: [string, string][] = [
     ["Y1", facts.years === null ? "Total years unknown: no job has usable dates" : `${facts.years} years of work in total, from the job dates`],
   ];
@@ -468,13 +468,13 @@ export function resumeLinks(facts: Pick<Facts, "links">, clickable: string[]): s
 // Mocks ---------------------------------------------------------------------
 // Used only without a Claude key. They follow the layout of the demo resumes.
 
-function mockText(resume: Resume): string {
+export function mockText(resume: Resume): string {
   if (resume.kind === "text") return resume.text;
   const lines = resume.pdf.toString("latin1").matchAll(/\(((?:\\.|[^\\)])*)\) Tj/g);
   return [...lines].map((m) => m[1].replace(/\\(.)/g, "$1")).join("\n");
 }
 
-function mockFacts(resume: Resume): Facts {
+export function mockFacts(resume: Resume): Facts {
   const text = mockText(resume);
   const section = (title: string) => {
     const lines = text.split(/\r?\n/).map((line) => line.trim());

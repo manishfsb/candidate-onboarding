@@ -15,7 +15,7 @@ const SECTIONS: { heading: string; text?: string; items?: string[] }[] = [
   {
     heading: "What we collect",
     items: [
-      "Your name, email address, LinkedIn link, optional portfolio link and resume.",
+      "Your name, email address, LinkedIn link and resume, plus a phone number and portfolio link if you give them.",
       "Messages you send us, the interview times you choose and your time zone.",
       "Your answers to calendar invites, and notes made by the people reviewing your application.",
     ],
@@ -23,6 +23,7 @@ const SECTIONS: { heading: string; text?: string; items?: string[] }[] = [
   {
     heading: "How we use it",
     items: [
+      "When you choose a resume on the Careers page or the application form, Claude reads it to suggest roles or fill in your details. We do not save it until you submit an application, and the suggestions are not shown to the hiring team.",
       "To review your application, arrange interviews and write to you about them.",
       "An AI model, Claude, reads your resume and messages. It scores the resume against the job, helps to schedule interviews and compares the interview transcript with the job.",
       "For shortlisted applications, Claude may look up public professional information, such as a GitHub profile.",

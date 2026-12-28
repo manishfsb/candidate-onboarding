@@ -201,7 +201,7 @@ describe("public pages", () => {
 
   it("preselects the chosen role and offers all open roles and labeled fields", async () => {
     const html = renderToStaticMarkup(await ApplyPage(pageProps("software-engineer-ii-backend-nepal")));
-    for (const name of ["fullName", "email", "linkedin", "portfolio", "jobId", "resume"]) {
+    for (const name of ["fullName", "email", "phone", "linkedin", "portfolio", "jobId", "resume"]) {
       expect(html).toContain(`for="${name}"`);
       expect(html).toContain(`name="${name}"`);
     }
@@ -246,6 +246,7 @@ describe("server validation", () => {
     ["linkedin", "https://linkedin.com.example.com/in/taylor"], ["linkedin", "https://linkedin.com/"],
     ["linkedin", "not a url"], ["linkedin", "none"], ["linkedin", "linkedin.com/company/niural"], ["linkedin", "a@example.com"], ["portfolio", "n/a"], ["portfolio", "not a url"], ["portfolio", "javascript:alert(1)"], ["portfolio", "https://x:y@example.com"],
     ["portfolio", "https://example.com/x\0y"], ["portfolio", "https://."],
+    ["phone", "call me"], ["phone", "123"], ["phone", "+1 555 010 0199\nx"], ["phone", "1234567890123456"],
     ["fullName", "x\0y"], ["jobId", "not-a-uuid"],
   ])("rejects invalid %s (%s)", async (key, value) => {
     const response = await post({ [key]: value });
@@ -435,7 +436,7 @@ describe("application submission", () => {
     );
     expect(row).toMatchObject({
       full_name: "Taylor Example", status: "applied", screening_state: "pending",
-      linkedin_url: "https://www.linkedin.com/in/taylor-example", portfolio_url: null,
+      linkedin_url: "https://www.linkedin.com/in/taylor-example", portfolio_url: null, phone: null,
       resume_path: `${row.id}/resume.pdf`, resume_filename: "resume.pdf", resume_mime: "application/pdf",
     });
     expect(saveFile).toHaveBeenCalledWith(row.resume_path, pdf, "application/pdf");
@@ -456,17 +457,17 @@ describe("application submission", () => {
   it("reuses a candidate on another role without changing their name and saves DOCX and portfolio", async () => {
     const bytes = docx();
     const response = await post({
-      email: "MAYA.TORRES@example.com", fullName: "A Different Name", jobId: engineer,
+      email: "MAYA.TORRES@example.com", fullName: "A Different Name", jobId: engineer, phone: " +977 980-555-0142 ",
       portfolio: " https://github.com/example ", resume: file(bytes, "My CV.DOCX", "application/octet-stream"),
     });
     expect(response.status).toBe(201);
     const rows = await db.query(
-      `select c.full_name, a.job_id, a.resume_mime, a.portfolio_url from candidates c
+      `select c.full_name, a.job_id, a.resume_mime, a.portfolio_url, a.phone from candidates c
        join applications a on a.candidate_id = c.id where c.email = 'maya.torres@example.com' order by a.job_id`,
     );
     expect(rows).toMatchObject([
       { full_name: "Maya Torres", job_id: legacyOperator },
-      { full_name: "Maya Torres", job_id: engineer, resume_mime: docxMime, portfolio_url: "https://github.com/example" },
+      { full_name: "Maya Torres", job_id: engineer, resume_mime: docxMime, portfolio_url: "https://github.com/example", phone: "+977 980-555-0142" },
     ]);
     expect(saveFile).toHaveBeenCalledWith(expect.stringMatching(/^[a-f0-9-]+\/resume\.docx$/), bytes, docxMime);
   });
