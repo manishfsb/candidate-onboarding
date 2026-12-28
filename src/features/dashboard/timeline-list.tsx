@@ -27,7 +27,8 @@ export function TimelineList({ items }: { items: TimelineItem[] }) {
         <span className={s.node} role="img" aria-label={item.kind === "job" ? "Job" : "Education"}>
           <Icon name={item.kind} size={14}/>
         </span>
-        <p className={s.what}><strong>{item.title}</strong>{item.place && <span>{item.place}</span>}</p>
+        <p className={s.what}><strong>{item.title}</strong>{item.place && <span>{item.place}</span>}
+          {item.student && <em title="Work at a school during a degree. It counts toward the years. The degree itself does not.">Student work</em>}</p>
         <p className={s.when}>
           {item.dates ?? <span title="The resume gives no dates">No dates</span>}
           {item.length && <b>{item.length}</b>}

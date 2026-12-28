@@ -1,5 +1,5 @@
 import type { ActorType, Status } from "@/lib/status";
-import { boardStage, type Stage } from "./stages";
+import { boardStage, type ProfileStage, type Stage } from "./stages";
 
 export interface HistoryEntry {
   from_status: Status | null;
@@ -15,7 +15,7 @@ export interface Round {
   created_at: Date;
 }
 export interface StageVisit {
-  stage: Stage;
+  stage: ProfileStage;
   /** Only for interview stages. */
   round?: number;
   /** Null when the start was never recorded. */
@@ -30,17 +30,20 @@ interface Input {
   history: HistoryEntry[];
   rounds: Round[];
   submitted: Date;
-  /** What the board shows now. The first item always agrees with it. */
+  /** What the board shows now. The first item agrees with it, except during onboarding. */
   current: { status: Status; stage: Stage; days: number; clearedAt: Date | null };
+  /** Whether anything was done to onboard this person. Someone who has just signed always gets the stage. */
+  onboarding?: boolean;
 }
 
 const DAY = 86_400_000;
+const isBucket = (status: Status) => status === "screened" || status === "shortlisted";
 
 /**
- * Every stage the candidate has been in, newest first, with the names used on the board. The status
+ * Every stage the candidate has been in, newest first, with the names used on the board, plus Onboarding. The status
  * history says only "In Interview", so the rounds come from the interviews themselves.
  */
-export function buildHiringTimeline({ history, rounds, submitted, current }: Input): StageVisit[] {
+export function buildHiringTimeline({ history, rounds, submitted, current, onboarding }: Input): StageVisit[] {
   const steps: { status: Status; start: Date | null; by: StageVisit["by"]; note: string | null }[] =
     [...history].sort((a, b) => a.created_at.getTime() - b.created_at.getTime()).map(entry => ({
       status: entry.to_status,
@@ -49,15 +52,14 @@ export function buildHiringTimeline({ history, rounds, submitted, current }: Inp
       by: entry.to_status === "applied" ? null : { type: entry.actor_type, name: entry.actor_name },
       note: entry.to_status === "applied" ? null : entry.reason,
     }));
-  // A passing score is saved as Screened and Shortlisted at the same moment. Screened means waiting for a
-  // person after a score below the threshold, so it is left out when the candidate never waited there.
-  const moves = steps.filter(({ status, start }, i) => {
-    const next = steps[i + 1];
-    return !(status === "screened" && next?.status === "shortlisted" && next.by?.type === "ai"
-      && next.start?.getTime() === start?.getTime());
-  });
-  if (moves[0]?.status !== "applied") moves.unshift({ status: "applied", start: submitted, by: null, note: null });
-  if (moves.at(-1)!.status !== current.status) moves.push({ status: current.status, start: null, by: null, note: null });
+  if (steps[0]?.status !== "applied") steps.unshift({ status: "applied", start: submitted, by: null, note: null });
+  if (steps.at(-1)!.status !== current.status) steps.push({ status: current.status, start: null, by: null, note: null });
+  // Nobody is both Screened and Shortlisted. The latest score or the latest decision by a person counts, and the
+  // older one is left out. It stays in the status history.
+  const bucket = steps.findLast(({ status }) => isBucket(status))?.status;
+  const moves = steps.filter(({ status }) => !isBucket(status) || status === bucket)
+    // Leaving one out can bring two visits of the same stage together. They are shown as the later one.
+    .filter(({ status }, i, kept) => !(isBucket(status) && kept[i + 1]?.status === status));
 
   const visits: Omit<StageVisit, "days">[] = [];
   const shown = new Set<number>();
@@ -84,6 +86,10 @@ export function buildHiringTimeline({ history, rounds, submitted, current }: Inp
       visits.push({ stage: "offer", start: current.clearedAt, by: null, note: "Strong yes in every interview round" });
   });
   visits.at(-1)!.stage = current.stage;
+  // Onboarding starts with the signature. The status history has no step for it.
+  const signed = visits.findLastIndex(({ stage }) => stage === "offer_signed");
+  if (signed >= 0 && (onboarding || current.status === "offer_signed") && visits[signed + 1]?.stage !== "onboarded")
+    visits.splice(signed + 1, 0, { stage: "onboarding", start: visits[signed].start, by: null, note: null });
 
   return visits.map((visit, index) => {
     const next = visits[index + 1]?.start;

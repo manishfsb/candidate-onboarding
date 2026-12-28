@@ -9,7 +9,9 @@ import { checkAnalysis } from "@/features/interview/analysis";
 import { byWords, keepProven } from "@/features/interview/check";
 import { finishWithoutFeedback, reportNotHeld, settleFeedback, submitFeedback } from "@/features/interview/feedback";
 import { advance, runInterviewJobs } from "@/features/interview/flow";
-import { checkGuide, type Fact } from "@/features/interview/guide";
+import { earlierThan, fairNotes, leftOpen } from "@/features/interview/earlier";
+import { checkGuide, factsFor, withFocus, writeGuide, type Fact, type Question } from "@/features/interview/guide";
+import { purposeOf } from "@/features/interview/config";
 import { contextOf, InterviewerPage } from "@/features/interview/interviewer-page";
 import { saveNotes, setRecording } from "@/features/interview/notes";
 import { savePlan } from "@/features/interview/plan";
@@ -17,8 +19,8 @@ import { InterviewPanel, roundCards } from "@/features/interview/panel";
 import { assumedSpeaker, contains, personalQuestion, personalTopics, turnsOf, whoSaid } from "@/features/interview/quotes";
 import { RecordingNotice } from "@/features/interview/recording-notice";
 import { dropSummary, givenUp, runStep, type Steps } from "@/features/interview/steps";
-import { isLate, loadRound, roundsOf, type Round } from "@/features/interview/store";
-import { checkSummary, fairNotes, plainDisagreements, sourcesFor, whyPaused } from "@/features/interview/summary";
+import { isLate, jobOf, loadRound, roundsOf, type Round } from "@/features/interview/store";
+import { actionLabel, checkSummary, plainDisagreements, sourcesFor, whyPaused, withoutIds } from "@/features/interview/summary";
 import { hmacSha256 } from "@/lib/crypto";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import { transition } from "@/lib/status";
@@ -173,6 +175,46 @@ describe("what Claude returns is checked", () => {
       [["strong", false], ["none", true], ["none", true], ["none", false], ["not_asked", false], ["not_asked", false]]);
   });
 
+  it("never shows the candidate's own question as the interviewer's", () => {
+    const check = (transcript: string, evidence: "strong" | "none") => checkAnalysis({ summary: "", open_questions: [], addressed_to_ai: false,
+      topics: [{ id: "T1", evidence, asked: "Do you use SQL?", quote: evidence === "strong" ? "I write joins every day" : null, note: "" }] }, ["SQL"], transcript, people).topics[0];
+    expect(check("Rachel Stone: Hello.\nSam: Do you use SQL? I write joins every day.", "strong")).toMatchObject({ evidence: "strong", asked: null });
+    expect(check("Rachel Stone: Do you use SQL?\nSam: Do you use SQL? I write joins every day.", "strong")).toMatchObject({ asked: "Do you use SQL?" });
+    expect(check("Rachel Stone: Hello.\nSam: Do you use SQL?", "none")).toMatchObject({ evidence: "not_asked" });
+    // The candidate can appear under a second name, so an unnamed speaker proves nothing.
+    expect(check("Rachel Stone: Hello.\nSam: I write joins every day.\nSpeaker 2: Do you use SQL?", "strong")).toMatchObject({ evidence: "strong", asked: null });
+    expect(check("Rachel Stone: Hello.\nSam: I write joins every day.\nMarcus Lee: Do you use SQL?", "strong")).toMatchObject({ asked: "Do you use SQL?" });
+    // Nobody can be told apart, so a person has to read it.
+    expect(check("Speaker 1: Do you use SQL?\nSpeaker 2: No.", "none")).toMatchObject({ evidence: "none", unproven: true });
+  });
+
+  it("cuts a personal remark out everywhere it was written", () => {
+    const fair = (notes: string, ...quotes: string[]) => fairNotes({ feedback: { notes, bias_check: { flags: quotes.map((quote) => ({ kind: "personal", quote })) } } } as never);
+    expect(fair("She is too young. Strong SQL work. She is too young.", "She is too young.")).toBe("[left out] Strong SQL work. [left out]");
+    expect(fair("She’s  too young! Strong SQL.\n\nSQL: she's too\nyoung", "She's too young")).toBe("[left out]! Strong SQL.\n\nSQL: [left out]");
+    // Whole words only: the rest of the review stays readable.
+    expect(fair("Her age came up. She can manage people.", "age")).toBe("Her [left out] came up. She can manage people.");
+  });
+
+  it("asks exactly one question about the focus of the round", () => {
+    const { ask } = purposeOf(3, 3);
+    const q = (title: string, about: string): Question => ({ title, about, question: "?", listen_for: "", topic: "requirement" });
+    const others = ["A", "B", "C", "D", "E", "F"].map((title) => q(title, title));
+    const count = (questions: Question[]) => questions.filter(({ about }) => about === ask.text).length;
+    const added = withFocus(others, [], ask, 6);
+    expect(added).toHaveLength(6);
+    expect(added[0]).toMatchObject({ about: ask.text, title: "Reliable in production" });
+    expect(withFocus([q("One", ask.text), ...others.slice(0, 3), q("Two", ask.text)], [], ask, 6).map(({ title }) => title)).toEqual(["One", "A", "B", "C"]);
+    expect(count(withFocus([q("One", ask.text), ...others], [q("Mine", ask.text)], ask, 6))).toBe(0);
+  });
+
+  it("does not count a second question about the focus towards the minimum", () => {
+    const facts: Fact[] = [{ id: "M1", topic: "focus", text: "Focus" }, ...[1, 2, 3].map((n): Fact => ({ id: `R${n}`, topic: "requirement", text: `Need ${n}` }))];
+    const ask = (...ids: string[]) => ids.map((about, n) => ({ about, title: `Topic ${n}`, question: "Tell me more?", listen_for: "x" }));
+    expect(() => checkGuide(ask("M1", "M1", "R1", "R2"), facts)).toThrow(/enough/);
+    expect(checkGuide(ask("M1", "M1", "R1", "R2", "R3"), facts).map(({ about }) => about)).toEqual(["Focus", "Need 1", "Need 2", "Need 3"]);
+  });
+
   it("keeps only flags that quote the feedback, and contradictions that quote the transcript", () => {
     const flag = (kind: "contradicted" | "unsupported" | "vague", quote: string, transcript_quote: string | null = null) => ({ kind, quote, transcript_quote, concern: "c", suggestion: "s" });
     const data = { summary: "", flags: [flag("contradicted", "no SQL", "I write joins"), flag("contradicted", "never on time", "invented"), flag("vague", "not in the notes")] };
@@ -183,6 +225,24 @@ describe("what Claude returns is checked", () => {
 
   it("adds an obvious personal remark that Claude missed", () => {
     expect(keepProven({ flags: [], summary: "" }, { notes: "Good SQL. She is pregnant.", transcript: null }).flags).toMatchObject([{ kind: "personal", quote: "She is pregnant." }]);
+  });
+
+  it("never shows the ids of its sources", () => {
+    const sources = [{ id: "S1", label: "Resume gap" }, { id: "S3", label: "Research" }, { id: "S10", label: "Third Interview, transcript" }, { id: "S11", label: "Third Interview, transcript" }];
+    for (const [text, shown] of [
+      ["SQL was not shown (S1).", "SQL was not shown."],
+      ["SQL was not shown [S1, S10].", "SQL was not shown."],
+      ["S10, S11 and S1 leave this open.", "Resume gap and Third Interview, transcript leave this open."],
+      ["Is it real, given S10 and S11?", "Is it real, given Third Interview, transcript?"],
+      ["As S1 says, no SQL.", "As Resume gap says, no SQL."],
+      ["Uses AWS S3, S4HANA and iOS11.", "Uses AWS S3, S4HANA and iOS11."],
+    ]) expect(withoutIds(text, sources)).toBe(shown);
+    expect(withoutIds("S3 leaves the employment dates unclear.", sources)).toBe("Research leaves the employment dates unclear.");
+    // One of the sources is about Amazon's storage, so nobody can tell.
+    expect(withoutIds("Moved the files to S3.", [...sources, { id: "S4", label: "Resume strength", text: "Built uploads on S3" }])).toBe("Moved the files to S3.");
+    // Older summaries do not say what the ids stood for.
+    expect(withoutIds("S10 leaves payroll open.")).toBe("An earlier note leaves payroll open.");
+    expect(withoutIds("Is the sample note in S10, S11 and S12 real?")).toBe("Is the sample note in earlier notes real?");
   });
 
   it("never counts a difference found online against someone by itself", () => {
@@ -528,7 +588,7 @@ describe("feedback", () => {
     expect(round.feedback?.settled_at).toBeTruthy();
     expect(round.transcript?.is_mock).toBe(true); // The sample stands in and is labelled.
     expect(round.decision_summary).toBeTruthy();
-    expect(await panel()).toContain("A sample, not this conversation");
+    expect(await panel()).toMatch(/title="Not this conversation\. Left out of the decision summary\."><span[^>]*>Mocked</);
     // It must not count for or against anyone.
     expect(round.feedback?.bias_check?.compared).toBe("nothing");
     expect(calls("check")[0][0].prompt).toContain("No transcript is available");
@@ -791,6 +851,177 @@ describe("other ways an interview ends", () => {
     await submitFeedback(db, i.interviewer_token, { recommendation, notes: GOOD });
     await advance(i.id);
     expect(await db.query("select 1 from interviews where application_id = $1 and round = 2", [app(5)])).toHaveLength(started);
+  });
+});
+
+describe("each round builds on the ones before it", () => {
+  const topic = (title: string, question: string) => ({ title, question, topic: "requirement", about: "", listen_for: "" });
+  const shown = (title: string, evidence: string, more = {}) => ({ topic: title, evidence, quote: null, note: "", ...more });
+  /** Round 1 is over, with a real transcript. Round 2 is booked for later. */
+  async function twoRounds({ notes = "Clear about their work. Not sure they talked to the users.", rounds = 3 } = {}) {
+    await db.query("update jobs set interview_rounds = $2 where id = (select job_id from applications where id = $1)", [app(5), rounds]);
+    const { i } = await startsIn(-50);
+    await db.query("update interviews set guide = $2 where id = $1", [i.id, JSON.stringify({ model: "m", is_mock: false, questions: [topic("SQL", "Planned question?"), topic("Leading", "Whom did you lead?"), topic("Writing", "What do you write?")] })]);
+    await saveNotes(db, i.id, real(), "fireflies");
+    claude.analysis = { summary: "s", open_questions: ["Who used the tool?"], addressed_to_ai: false, topics: [
+      { id: "T1", evidence: "strong", asked: "Do you know SQL?", quote: "I write joins most days", note: "Daily" },
+      { id: "T2", evidence: "not_asked", asked: null, quote: null, note: "" }, { id: "T3", evidence: "none", asked: "Do you know SQL?", quote: null, note: "" }] };
+    const [two] = await db.query<{ id: string }>(
+      `insert into interviews (application_id, interviewer_id, round, status, candidate_token, interviewer_token)
+       values ($1, $2, 2, 'confirmed', 'c2', 'i2') returning id`, [i.application_id, i.interviewer_id]);
+    await db.query("insert into interview_slots (interview_id, interviewer_id, starts_at, ends_at, status) values ($1, $2, now() + interval '3 days', now() + interval '3 days 45 minutes', 'confirmed')", [two.id, i.interviewer_id]);
+    const finish = async () => { await submitFeedback(db, i.interviewer_token, { recommendation: "hire", notes, topics: [{ topic: "SQL", stars: 4, note: "" }] }); await advance(i.id); };
+    return { i, two: two.id, finish };
+  }
+
+  it("gives the next plan the questions, the answers and the feedback", async () => {
+    const { two, finish } = await twoRounds();
+    await finish();
+    await advance(two);
+    const { system, prompt } = calls("guide").at(-1)![0];
+    for (const text of ["Do you know SQL?", "I write joins most days", "Not sure they talked to the users", "Who used the tool?", "product design and skills interview", "How they would solve a realistic problem"])
+      expect(prompt).toContain(text);
+    expect(prompt).not.toContain("Why this role interests them");
+    expect(system).toContain("Never reveal");
+    const html = await page();
+    expect(html).toMatch(/This round:[\s\S]*scope, design[\s\S]*Earlier interviews[\s\S]*Do you know SQL\?[\s\S]*I write joins most days[\s\S]*Not sure they talked/);
+    expect(html).toContain("4 of 5");
+    expect(html).not.toMatch(/>Yes<|Strong yes/); // Their yes or no is not shown to the next interviewer.
+  });
+
+  it("drafts the next plan again when an earlier round changes, unless it was edited or emailed", async () => {
+    const { two, finish } = await twoRounds();
+    await advance(two);
+    expect(calls("guide")).toHaveLength(1);
+    expect(calls("guide")[0][0].prompt).not.toContain("earlier_interviews");
+    await finish();
+    await advance(two);
+    expect(calls("guide")).toHaveLength(2);
+    expect(calls("guide")[1][0].prompt).toContain("earlier_interviews");
+    await advance(two);
+    expect(calls("guide")).toHaveLength(2);
+    const [first] = await roundsOf(db, app(5));
+    await savePlan(db, "i2", { plan: JSON.stringify([topic("Mine", "My question?")]), forEveryone: false });
+    await dropSummary(db, first.i.id);
+    await advance(two);
+    expect(calls("guide")).toHaveLength(2);
+    await db.query("update interviews set guide = guide - 'edited_at' where id = $1", [two]);
+    await db.query("insert into interview_steps (interview_id, step, tries, tried_at, done_at) values ($1, 'guide_email', 1, now(), now())", [two]);
+    await dropSummary(db, first.i.id);
+    await advance(two);
+    expect(calls("guide")).toHaveLength(2);
+  });
+
+  it("waits with the email until an outdated plan is replaced, and says so when that fails", async () => {
+    const { i, two } = await twoRounds();
+    await advance(two);
+    const emailed = () => db.query("select 1 from messages where dedupe_key = $1", [`interview-guide:${two}`]);
+    await db.query("update interview_slots set starts_at = now() + interval '20 hours', ends_at = now() + interval '21 hours' where interview_id = $1", [two]);
+    await dropSummary(db, i.id);
+    expect(await page()).toContain("Claude is updating this plan");
+    claude.guide = new Error("overloaded");
+    for (let n = 0; n < 2; n++) {
+      await advance(two);
+      expect(await emailed()).toHaveLength(0);
+      await db.query("update interview_steps set tried_at = now() - interval '1 hour' where step = 'guide'");
+    }
+    // The last try failed too. The interviewer still needs a plan, and sees what it lacks.
+    await advance(two);
+    expect(await emailed()).toHaveLength(1);
+    expect(await page()).toContain("could not update this plan");
+    // The review form uses the same questions.
+    await db.query("update interview_slots set starts_at = now() - interval '3 minutes', ends_at = now() + interval '40 minutes' where interview_id = $1", [two]);
+    expect(await page()).toContain("could not update this plan");
+  });
+
+  it("never carries one candidate's project into the plan for the next", async () => {
+    const { i, two, finish } = await twoRounds();
+    await finish();
+    const job = await jobOf(db, app(5));
+    claude.guide = { questions: [
+      { about: "M1", title: "Invoice assistant", question: "How would you extend the invoice assistant for Acme?", listen_for: "x" },
+      ...job.requirements.slice(0, 3).map((_, n) => ({ about: `R${n + 1}`, title: `Acme ${n}`, question: "How did you test the Acme assistant?", listen_for: "x" })),
+    ] };
+    await advance(two);
+    const drafted = (await loadRound(db, two))!.guide!.questions;
+    expect(drafted.length).toBeGreaterThanOrEqual(4);
+    await expect(savePlan(db, "i2", { plan: JSON.stringify(drafted), forEveryone: true })).rejects.toThrow("only about this candidate");
+    // A page that was opened before the mark existed does not send it.
+    const unmarked = drafted.map((q) => ({ ...q, from_earlier: undefined }));
+    await expect(savePlan(db, "i2", { plan: JSON.stringify(unmarked), forEveryone: true })).rejects.toThrow("only about this candidate");
+    // Changing a word does not make it general. A topic that the interviewer adds is.
+    await savePlan(db, "i2", { plan: JSON.stringify([{ ...drafted[0], title: "Changed" }, { ...topic("Testing", "How do you test?"), topic: "own" }]), forEveryone: true });
+    const [{ questions }] = await db.query<{ questions: Question[] }>("select questions from interview_templates where round = 2");
+    expect(questions.map(({ title }) => title)).toEqual(["Testing"]);
+    expect(i.round).toBe(1);
+    // A plan from before the mark: nobody knows where its questions came from.
+    await db.query("update interviews set guide = $2 where id = $1", [two, JSON.stringify({ questions: unmarked, model: "m", is_mock: false })]);
+    await expect(savePlan(db, "i2", { plan: JSON.stringify(unmarked), forEveryone: true })).rejects.toThrow("only about this candidate");
+  });
+
+  it("keeps ratings and names out of the sample questions", async () => {
+    const past = { round: 1, name: "Recruiter Screen", interviewer: "Dana Ellis", topics: [{ topic: "SQL", question: "", shown: null, answer: null, note: "", stars: 2, planned: true }], open_questions: [], feedback: "Weak on joins." };
+    const job = await jobOf(db, app(5));
+    const facts = factsFor(job, { screening: null, research: null }, [past], 2);
+    expect(facts.map(({ text }) => text)).toContain("Rated 2 of 5 in the recruiter screen: SQL");
+    const { questions } = await writeGuide(job, facts, { round: 2, earlier: [past] });
+    const asked = questions.map(({ title, question }) => `${title} ${question}`).join("\n");
+    expect(asked).toContain("SQL");
+    expect(asked).not.toMatch(/Rated|of 5|Dana|feedback|recruiter screen/i);
+  });
+
+  it("keeps feedback back while its wording is checked, and personal remarks for good", async () => {
+    const { finish } = await twoRounds({ notes: "Clear about SQL. He is young and energetic." });
+    await finish();
+    expect(earlierThan(await roundsOf(db, app(5)), 2)[0]).toMatchObject({ feedback: null, topics: [{ stars: null }, {}, {}] });
+    await settleFeedback(db, (await roundsOf(db, app(5)))[0].i.interviewer_token, { notes: "Clear about SQL. He is young and energetic.", reason: "It is meant kindly" });
+    const [past] = earlierThan(await roundsOf(db, app(5)), 2);
+    expect(past.feedback).toContain("Clear about SQL.");
+    expect(past.feedback).not.toMatch(/young/);
+  });
+
+  it("marks a made-up review for people, but does not tell Claude", async () => {
+    const { i, two, finish } = await twoRounds();
+    await finish();
+    await advance(two);
+    const label = /What [\s\S]{0,60} wrote <span[^>]*>Mocked<\/span>/;
+    expect(await page()).toMatch(/What [\s\S]{0,60} wrote /);
+    expect(await page()).not.toMatch(label);
+    await db.query("update feedback set bias_check = $2 where interview_id = $1", [i.id, JSON.stringify({ flags: [], model: "sample", is_mock: true, summary: "", compared: "nothing" })]);
+    expect(await page()).toMatch(label);
+    expect(renderToStaticMarkup((await roundCards(app(5)))[1])).toMatch(/Review by [\s\S]{0,60}<span[^>]*>Mocked<\/span>/);
+    const own = (await loadRound(db, i.id))!;
+    expect(renderToStaticMarkup(createElement(InterviewerPage, { round: own, ...(await contextOf(db, own)) }))).toMatch(/Your review <span[^>]*>Mocked<\/span>/);
+    await dropSummary(db, i.id);
+    await advance(two);
+    expect(calls("guide").at(-1)![0].prompt).toContain("Not sure they talked to the users");
+    expect(calls("guide").at(-1)![0].prompt).not.toMatch(/is_mock|sample/i);
+  });
+
+  it("leaves out samples, plans that nobody knows were asked, and topics that a later round settled", async () => {
+    const past = (n: number, analysis: object | null, more = {}) => ({
+      i: { round: n, interviewer_name: `P${n}` }, guide: { questions: [topic("SQL", "Planned?")] }, feedback: null, transcript: analysis && { is_mock: false, analysis }, ...more,
+    }) as unknown as Round;
+    const said = (evidence: string) => ({ open_questions: [], topics: [shown("SQL", evidence)] });
+    expect(earlierThan([past(1, null)], 2)).toEqual([]);
+    expect(earlierThan([past(1, null, { transcript: { is_mock: true, analysis: said("strong") } })], 2)).toEqual([]);
+    expect(leftOpen(earlierThan([past(1, said("none"))], 2))).toEqual(["Asked in the recruiter screen, but the answer did not show it: SQL"]);
+    expect(leftOpen(earlierThan([past(1, said("none")), past(2, said("strong"))], 3))).toEqual([]);
+    expect(earlierThan([past(2, said("none"))], 2)).toEqual([]);
+  });
+
+  it("never suggests an offer while more interviews are planned", async () => {
+    const { finish } = await twoRounds();
+    claude.summary = { headline: "h", disagreements: [], for: [], against: [], open_questions: [], action: "offer", action_reason: "Ready." };
+    await finish();
+    const [one] = await roundsOf(db, app(5));
+    expect(one.decision_summary).toMatchObject({ action: "another_interview", stage: { round: 1, rounds: 3 } });
+    expect(actionLabel(one.decision_summary!)).toBe("Go on to the technical interview");
+    expect(await panel()).not.toContain("Ready.");
+    const { prompt } = calls("summary").at(-1)![0];
+    expect(prompt).toMatch(/after interview 1 of 3[\s\S]*Still planned:\n- Technical Interview[\s\S]*- Final Interview/);
+    expect(actionLabel({ action: "another_interview", stage: { round: 3, rounds: 3 } })).toBe("Hold another interview");
+    expect(actionLabel({ action: "another_interview" })).toBe("Hold another interview"); // Written before stages were saved.
   });
 });
 

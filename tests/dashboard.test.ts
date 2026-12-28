@@ -8,7 +8,7 @@ import Events from "@/app/admin/events/page";
 import Home from "@/app/admin/page";
 import Insights from "@/app/admin/insights/page";
 import NewJob from "@/app/admin/jobs/new/page";
-import { recentActivity, upcomingEvents } from "@/features/dashboard/activity";
+import { calendarEvents, recentActivity, upcomingEvents } from "@/features/dashboard/activity";
 import { stageKeys, stages } from "@/features/dashboard/stages";
 import { GET } from "@/app/api/admin/resumes/[id]/route";
 import { changeStatus, publishJob } from "@/features/dashboard/actions";
@@ -27,8 +27,9 @@ import { STATUSES } from "@/lib/status";
 import { seedDemo } from "./helpers/demo";
 
 const path = vi.hoisted(() => vi.fn(() => "/admin"));
+const query = vi.hoisted(() => new URLSearchParams());
 vi.mock("next/navigation", () => ({
-  usePathname: path, useRouter: () => ({ refresh() {} }), useSearchParams: () => new URLSearchParams(),
+  usePathname: path, useRouter: () => ({ refresh() {} }), useSearchParams: () => query,
   redirect: (url: string) => { throw new Error("redirect " + url); },
 }));
 const auth = vi.hoisted(() => new Headers());
@@ -58,6 +59,7 @@ beforeEach(async () => {
   await db.query("truncate interviewers, candidates cascade");
   await seedDemo(db);
   vi.clearAllMocks();
+  query.delete("week");
 });
 
 const page = async (params: SearchParams = {}) =>
@@ -109,6 +111,67 @@ describe("dashboard navigation", () => {
     expect(await page()).toContain("No candidates yet");
   });
 
+  it("shows every blocked time on the calendar until it is released, and only booked ones on Home", async () => {
+    const blocked = async () => (await calendarEvents()).filter((event) => event.state === "held" || event.state === "asked");
+    const before = await blocked();
+    const inDatabase = await db.query("select id from interview_slots where status in ('held', 'awaiting_interviewer') and ends_at > now()");
+    expect(before.length).toBeGreaterThan(0);
+    expect(before).toHaveLength(inDatabase.length);
+    query.set("week", before[0].starts_at.toISOString().slice(0, 10));
+    const html = renderToStaticMarkup(await Events());
+    expect(html).toContain(` · ${before.length} held times`);
+    expect(html).toContain("held until the candidate chooses");
+    expect((await upcomingEvents()).map((event) => event.id)).toEqual([id(205)]);
+    await db.query("update interview_slots set status = 'awaiting_interviewer' where id = (select id from interview_slots where status = 'held' and ends_at > now() limit 1)");
+    expect((await blocked()).filter((event) => event.state === "asked")).toHaveLength(1);
+    await db.query("update interview_slots set status = 'released' where status in ('held', 'awaiting_interviewer')");
+    expect(await blocked()).toHaveLength(0);
+  });
+
+  it("never hides a confirmed time that is still blocked, and says when no interview is expected", async () => {
+    const state = async () => (await calendarEvents()).filter((event) => event.id === id(205)).map((event) => event.state);
+    const slot = (starts: string, ends: string) => db.query(
+      `update interview_slots set starts_at = now() + $2::interval, ends_at = now() + $3::interval
+       where status = 'confirmed' and interview_id in (select id from interviews where application_id = $1)`, [id(205), starts, ends]);
+    expect(await state()).toEqual(["booked"]);
+    // Rejected, but the cancellation has not run yet.
+    await db.query("update applications set status = 'rejected' where id = $1", [id(205)]);
+    expect(await state()).toEqual(["stuck"]);
+    const [stuck] = (await calendarEvents()).filter((event) => event.id === id(205));
+    query.set("week", stuck.starts_at.toISOString().slice(0, 10));
+    expect(renderToStaticMarkup(await Events())).toContain("no interview is expected, but this time is still blocked");
+    await db.query("update applications set status = 'in_interview' where id = $1", [id(205)]);
+    // Feedback arrives during the interview.
+    await slot("-20 minutes", "25 minutes");
+    await db.query("update interviews set status = 'completed' where application_id = $1", [id(205)]);
+    expect(await state()).toEqual(["ended"]);
+    await db.query("update interviews set status = 'confirmed', not_held_at = now() where application_id = $1", [id(205)]);
+    expect(await state()).toEqual(["stuck"]);
+    await slot("-2 hours", "-1 hour");
+    expect(await state()).toEqual([]);
+  });
+
+  it("gives each interviewer one color, on the blocks and in the legend, that a new interviewer does not change", async () => {
+    const numbers = async () => new Map((await calendarEvents()).map((event) => [event.interviewer, event.interviewer_no]));
+    const before = await numbers();
+    expect(before.size).toBeGreaterThan(1);
+    expect(new Set(before.values()).size).toBe(before.size);
+    await db.query("insert into interviewers (name, email, created_at) values ('Aaron New', 'aaron.new@example.com', now() + interval '1 minute')");
+    expect(await numbers()).toEqual(before);
+
+    // Two interviewers with a time at the same moment.
+    const [first] = (await calendarEvents()).filter((event) => event.state === "held");
+    const [other] = await db.query<{ id: string }>("select id from interviews where interviewer_id <> $1 limit 1", [first.interviewer_id]);
+    await db.query("update interview_slots set status = 'released' where interviewer_id = (select interviewer_id from interviews where id = $1)", [other.id]);
+    await db.query("insert into interview_slots (interview_id, interviewer_id, starts_at, ends_at, status) select id, interviewer_id, $2, $3, 'held' from interviews where id = $1", [other.id, first.starts_at, first.ends_at]);
+    query.set("week", first.starts_at.toISOString().slice(0, 10));
+    const html = renderToStaticMarkup(await Events());
+    const colors = (tag: string) => new Set([...html.matchAll(new RegExp(`<${tag} [^>]*data-color="(\\d)"[^>]*><b[^>]*>([A-Z]+)</b>`, "g"))].map(([, color, initials]) => `${initials} ${color}`));
+    expect(colors("li").size).toBeGreaterThan(1);
+    expect(colors("a")).toEqual(colors("li"));
+    expect(new Set([...colors("li")].map((entry) => entry.split(" ")[1])).size).toBe(colors("li").size);
+  });
+
   it("offers a call on the profile without showing the number", async () => {
     expect(await profile(205)).not.toContain("tel:");
     await db.query("update applications set phone = '+1 (555) 010-0142' where id = $1", [id(205)]);
@@ -132,12 +195,26 @@ describe("dashboard navigation", () => {
     expect(home).toContain("Grace Kim");
     expect(await upcomingEvents()).toMatchObject([{ id: id(205) }]);
     expect(home).toContain('href="/admin/events"');
+    const [next] = await upcomingEvents();
+    // The interview can be in the week after this one, depending on the day the tests run.
+    query.set("week", next.starts_at.toISOString().slice(0, 10));
     const calendar = renderToStaticMarkup(await Events());
-    expect(calendar).toContain("1 interview in the next 2 weeks");
+    expect(calendar).toContain("1 upcoming interview");
     expect(calendar).toMatch(new RegExp(`aria-label="First Interview, Grace Kim, [^>]*href="/admin/candidates/${id(205)}"`));
     await db.query("update interviews set status = 'cancelled' where application_id = $1", [id(205)]);
     expect(await upcomingEvents()).toHaveLength(0);
-    expect(renderToStaticMarkup(await Events())).toContain("No interviews in the next 2 weeks");
+    expect(renderToStaticMarkup(await Events())).toContain("No upcoming interviews");
+    const grace = async () => (await calendarEvents()).filter((event) => event.id === id(205));
+    // The cancelled interview's slot was not released, so its time is still blocked.
+    expect(await grace()).toMatchObject([{ state: "stuck" }]);
+    // An interview that took place stays on the calendar. One that was not held or was cancelled does not.
+    await db.query("update interview_slots set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where status = 'confirmed' and interview_id in (select id from interviews where application_id = $1)", [id(205)]);
+    expect(await grace()).toHaveLength(0);
+    await db.query("update interviews set status = 'completed' where application_id = $1", [id(205)]);
+    expect(await grace()).toMatchObject([{ state: "ended", interviewer: expect.any(String) }]);
+    expect(await upcomingEvents()).toHaveLength(0);
+    await db.query("update interviews set not_held_at = now() where application_id = $1", [id(205)]);
+    expect(await grace()).toHaveLength(0);
     const insights = renderToStaticMarkup(await Insights());
     expect(insights).toContain("Page views are unavailable");
     expect(insights.indexOf(id(11))).toBeLessThan(insights.indexOf(id(12)));
@@ -224,6 +301,20 @@ describe("candidate list", () => {
     const { filters, rows } = await listCandidates({ role: id(11) });
     expect(filters.role).toBe(id(11));
     expect(rows).toHaveLength(5);
+  });
+
+  it("names the person a job is paused or closed for", async () => {
+    const [signed] = await db.query<{ id: string; job_id: string; name: string }>(
+      `select a.id, a.job_id, c.full_name as name from applications a join candidates c on c.id = a.candidate_id
+       where a.status = 'offer_signed' limit 1`);
+    const show = async (status: string) => {
+      await db.query("update jobs set status = $2 where id = $1", [signed.job_id, status]);
+      return page({ role: signed.job_id });
+    };
+    expect(await show("open")).not.toContain("signed the offer");
+    expect(await show("paused")).toMatch(new RegExp(`<a title="Paused because ${signed.name} signed the offer[^"]*" href="/admin/candidates/${signed.id}"`));
+    await db.query("update applications set status = 'onboarded' where id = $1", [signed.id]);
+    expect(await show("closed")).toContain(`title="Closed because ${signed.name} finished onboarding"`);
   });
 
   it("offers and filters every pipeline status", async () => {
@@ -353,6 +444,17 @@ describe("board stages", () => {
     }
   });
 
+  it("puts a dotted line between roles only when all roles are shown", async () => {
+    const lines = (html: string) => html.match(/data-new-role/g)?.length ?? 0;
+    const { rows } = await listCandidates();
+    const columns = new Map<string, Set<string>>();
+    for (const row of rows) columns.set(row.stage, (columns.get(row.stage) ?? new Set()).add(row.job_id));
+    const expected = [...columns.values()].reduce((sum, roles) => sum + roles.size - 1, 0);
+    expect(expected).toBeGreaterThan(0);
+    expect(lines(await page({ view: "candidates" }))).toBe(expected);
+    expect(lines(await page({ role: rows[0].job_id }))).toBe(0);
+  });
+
   it("only offers dashboard decisions that change the visible column", async () => {
     const { rows } = await listCandidates();
     for (const row of rows) {
@@ -479,23 +581,26 @@ describe("hiring timeline", () => {
     ]);
   });
 
-  it("shows Screened only for people who waited there", () => {
-    // The score met the threshold, so the candidate went straight to Shortlisted.
+  it("shows Screened or Shortlisted, never both, and the latest one counts", () => {
     expect(names(start.slice(0, 3), [], "shortlisted", "shortlisted")).toEqual(["shortlisted 7", "applied 2"]);
     // Below the threshold at first, then shortlisted by a later recalculation or by a person.
     const [applied, screened] = start;
     for (const later of [move(5, "shortlisted", "ai", "Claude"), move(5, "shortlisted")])
-      expect(names([applied, screened, later], [], "shortlisted", "shortlisted")).toEqual(["shortlisted 7", "screened 2", "applied 2"]);
+      expect(names([applied, screened, later], [], "shortlisted", "shortlisted")).toEqual(["shortlisted 7", "applied 4"]);
     // Shortlisted at once, then moved back by a person.
-    expect(names([...start.slice(0, 3), move(5, "screened")], [], "screened", "screened")).toEqual(["screened 7", "shortlisted 2", "applied 2"]);
+    expect(names([...start.slice(0, 3), move(5, "screened")], [], "screened", "screened")).toEqual(["screened 7", "applied 4"]);
+    // Moved back and forth. Only the last visit is left, with the reason the person gave.
+    const moved = show([...start.slice(0, 3), move(5, "screened"), move(6, "shortlisted")], [], "shortlisted", "shortlisted");
+    expect(moved.map(({ stage, start }) => [stage, start])).toEqual([["shortlisted", day(6)], ["applied", day(1)]]);
+    expect(moved[0]).toMatchObject({ by: { type: "human", name: "Rachel Stone" }, note: "To shortlisted" });
   });
 
   it("shows every interview round as its own stage", () => {
     const rounds = [round(5, 1), round(8, 2), round(12, 3, "confirmed")];
     expect(names(start, rounds, "in_interview", "third"))
       .toEqual(["third 7", "second 4", "first 2", "shortlisted 3", "applied 2"]);
-    expect(names([...start, move(15, "offer"), move(16, "offer_signed", "candidate")], rounds, "offer_signed", "offer_signed").slice(0, 4))
-      .toEqual(["offer_signed 7", "offer 1", "third 3", "second 4"]);
+    expect(names([...start, move(15, "offer"), move(16, "offer_signed", "candidate")], rounds, "offer_signed", "offer_signed").slice(0, 5))
+      .toEqual(["onboarding 7", "offer_signed null", "offer 1", "third 3", "second 4"]);
   });
 
   it("agrees with the board when every interviewer said strong yes", () => {
@@ -514,6 +619,18 @@ describe("hiring timeline", () => {
       .toEqual(["second 7", "offer 2", "second 2", "first 1"]);
   });
 
+  it("shows Onboarding from the signature until the person is onboarded", () => {
+    const history = [...start, move(9, "offer"), move(12, "offer_signed", "candidate")];
+    const top = (extra: HistoryEntry[], status: Current["status"], onboarding: boolean) =>
+      buildHiringTimeline({ history: [...history, ...extra], rounds: [round(5, 1)], submitted: day(1), onboarding, current: { status, stage: status as Current["stage"], days: 7, clearedAt: null } })
+        .slice(0, 3).map(({ stage, days }) => `${stage} ${days}`);
+    expect(top([], "offer_signed", false)).toEqual(["onboarding 7", "offer_signed null", "offer 3"]);
+    expect(top([move(16, "onboarded", "system")], "onboarded", true)).toEqual(["onboarded 7", "offer_signed 4", "offer 3"]);
+    // Withdrawn after signing. The stage stays only when something was started.
+    expect(top([move(14, "rejected")], "rejected", true)).toEqual(["rejected 7", "onboarding 2", "offer_signed null"]);
+    expect(top([move(14, "rejected")], "rejected", false)).toEqual(["rejected 7", "offer_signed 2", "offer 3"]);
+  });
+
   it("copes with missing history", () => {
     expect(names([], [], "applied", "applied")).toEqual(["applied 7"]);
     expect(show([], [], "in_interview", "first")).toMatchObject([{ stage: "first", start: null, days: 7 }, { stage: "applied", start: day(1), days: null }]);
@@ -524,7 +641,8 @@ describe("hiring timeline", () => {
     expect(new Set(rows.map(row => row.stage)).size).toBeGreaterThan(6);
     for (const row of rows) {
       const html = renderToStaticMarkup(await ProfilePanel({ applicationId: row.id }));
-      expect(html).toMatch(new RegExp(`aria-current="step"><button[^>]*><i data-stage="${row.stage}"`));
+      const shown = row.stage === "offer_signed" ? "onboarding" : row.stage;
+      expect(html).toMatch(new RegExp(`aria-current="step"><button[^>]*><i data-stage="${shown}"`));
       expect(html.match(/aria-current="step"/g)).toHaveLength(1);
       expect(html).not.toMatch(/Activity|→/);
     }
@@ -551,12 +669,11 @@ describe("stage details", () => {
   const slots = { screening: "SCREENING", research: "RESEARCH" };
 
   it("opens on the current stage, with the decision above the stages", async () => {
-    const html = await profile(203);
+    const html = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), scheduling: { now: "ARRANGE", past: {} } }));
     expect(html.match(/aria-expanded="true"/g)).toHaveLength(1);
     expect(html).toMatch(/aria-current="step"><button type="button" aria-expanded="true"/);
     expect(aside(html)).toContain('data-status="shortlisted"');
     expect(aside(html)).toContain("Score 88 meets the threshold");
-    expect(aside(html)).toContain('href="#scheduling"');
     expect(aside(html)).not.toContain("<textarea");
     expect(html.indexOf("<textarea")).toBeGreaterThan(0);
     expect(html.indexOf("<textarea")).toBeLessThan(html.indexOf("Hiring stages"));
@@ -569,7 +686,25 @@ describe("stage details", () => {
     const show = async (interviews?: Record<number, string>) => aside(renderToStaticMarkup(await ProfilePanel({ applicationId: row.id, interviews })));
     const html = await show({ 1: "Feedback 1", 2: "Feedback 2", 3: "Feedback 3" });
     expect(html.match(/Feedback \d/g)).toEqual([`Feedback ${round}`]);
-    expect(await show()).toMatch(/not booked yet[\s\S]*href="#scheduling"/);
+    expect(await show()).toContain("not booked yet");
+  });
+
+  it("puts scheduling in the current stage, and older messages in the stage of their round", async () => {
+    const parts = { now: "ARRANGE", past: { 1: "MESSAGES" } };
+    const where = (html: string, text: string) => panels(html).filter(panel => panel.text.includes(text)).map(({ name }) => name);
+    const shortlisted = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), scheduling: parts }));
+    // A first interview that was never booked has no stage of its own.
+    expect([where(shortlisted, "ARRANGE"), where(shortlisted, "MESSAGES")]).toEqual([["Shortlisted"], ["Shortlisted"]]);
+
+    const { rows } = await listCandidates();
+    const signed = rows.find(({ status }) => status === "offer_signed")!;
+    const html = renderToStaticMarkup(await ProfilePanel({ applicationId: signed.id, scheduling: { now: null, past: parts.past } }));
+    expect(where(html, "MESSAGES")).toEqual(["First Interview"]);
+
+    const booking = rows.find(({ status, stage }) => status === "in_interview" && ["first", "second", "third"].includes(stage))!;
+    const current = aside(renderToStaticMarkup(await ProfilePanel({ applicationId: booking.id, scheduling: { now: "ARRANGE", past: {} } })));
+    expect(current).toContain("ARRANGE");
+    expect(current).not.toContain("not booked yet");
   });
 
   it("puts the background under Applied, and the screening and research under Shortlisted", async () => {
@@ -597,14 +732,24 @@ describe("stage details", () => {
     }
   });
 
-  it("links to the offer and onboarding sections only when there is an offer", async () => {
+  it("has one place for the sent letter, the signed letter and the onboarding", async () => {
+    const parts = { offer: { draft: null, sent: "SENT", signed: "SIGNED" }, onboarding: "PROGRESS" };
     const { rows } = await listCandidates();
-    for (const row of rows.filter(({ status }) => ["offer", "offer_signed", "onboarded"].includes(status))) {
-      const [{ n }] = await db.query<{ n: number }>("select count(*)::int as n from offers where application_id = $1", [row.id]);
-      const html = aside(renderToStaticMarkup(await ProfilePanel({ applicationId: row.id })));
-      if (row.status === "offer") expect(html).toContain('href="#offer"');
-      else expect(html.includes('href="#onboarding"')).toBe(n > 0);
-    }
+    const where = async (applicationId: string, given: object = parts) => {
+      const html = renderToStaticMarkup(await ProfilePanel({ applicationId, ...given }));
+      return Object.fromEntries(["DRAFT", "SENT", "SIGNED", "PROGRESS"].flatMap(text => {
+        const found = panels(html).filter(panel => panel.text.includes(text)).map(({ name, hidden }) => `${name}${hidden ? "" : ", open"}`);
+        return found.length ? [[text, found.join(" + ")]] : [];
+      }));
+    };
+    const at = (status: string) => rows.find(row => row.status === status)!.id;
+    expect(await where(at("offer_signed"))).toEqual({ SENT: "Offer", SIGNED: "Signed", PROGRESS: "Onboarding, open" });
+    expect(await where(at("onboarded"))).toEqual({ SENT: "Offer", SIGNED: "Signed", PROGRESS: "Onboarded, open" });
+    expect(await where(at("offer"), { offer: { draft: null, sent: "SENT", signed: null } })).toEqual({ SENT: "Offer, open" });
+    // Every interview is finished, but the stage is still the last interview.
+    const waiting = rows.find(row => row.status === "in_interview" && row.stage !== "offer")!;
+    expect(await where(waiting.id, { offer: { draft: "DRAFT", sent: null, signed: null } })).toEqual({ DRAFT: expect.stringMatching(/Interview, open$/) });
+    expect(await where(waiting.id, { offer: { draft: null, sent: null, signed: null } })).toEqual({});
   });
 });
 
@@ -661,6 +806,25 @@ describe("career timeline", () => {
     expect(items.map(item => item.title)).toEqual(["A", "B", "C", "MBA, Example College", "D", "Undated, Example College"]);
   });
 
+  it("labels work at a school during a degree, and nothing else", () => {
+    const labelled = (title: string, employer: string, dates: string, education: string) =>
+      Boolean(buildTimeline([{ title, employer, dates }], [education], now).find(({ kind }) => kind === "job")!.student);
+    const degree = "BS, Example State University (2018 - 2022)";
+    expect(labelled("Research Assistant", "Example State University", "2020 - 2021", degree)).toBe(true);
+    expect(labelled("Machine Learning Researcher", "Example State University", "2020 - 2021", degree)).toBe(true);
+    // Only the graduation year is known, so the school has to be the same.
+    expect(labelled("Research Assistant", "Example State University", "2020 - 2021", "BS, Example State University, 2022")).toBe(true);
+    expect(labelled("Research Assistant", "Fernhill Labs", "2020 - 2021", "BS, Example State University, 2022")).toBe(false);
+    // Ordinary jobs with a word such as "graduate", and work that goes on long after the degree.
+    expect(labelled("Graduate Software Engineer", "Fernhill Labs", "2020 - 2024", degree)).toBe(false);
+    expect(labelled("Student Success Manager", "Example State University", "2020 - 2021", degree)).toBe(false);
+    expect(labelled("Research Assistant", "Example State University", "2020 - 2024", degree)).toBe(false);
+    expect(labelled("Research Assistant", "Example State University", "Jan 2021 - Aug 2022", "BS, Example State University (Aug 2018 - May 2022)")).toBe(true);
+    // A normal job next to evening classes, and research after the degree.
+    expect(labelled("UX Researcher", "Fernhill Labs", "2020 - 2021", degree)).toBe(false);
+    expect(labelled("Research Assistant", "Example State University", "2023 - 2024", degree)).toBe(false);
+  });
+
   it("shows older jobs on request and never hides education", async () => {
     const roles = Array.from({ length: 8 }, (_, i) => ({ title: `Role ${i}`, employer: `Employer ${i}`, dates: `${2024 - i} - ${2025 - i}` }));
     await db.query("update screenings set result = result || $2::jsonb where application_id = $1",
@@ -673,10 +837,10 @@ describe("career timeline", () => {
 
 describe("profile", () => {
   it("renders the same initial timestamps when browsers format dates differently", async () => {
-    const server = await profile(203);
+    const server = await profile(208);
     const locale = vi.spyOn(Date.prototype, "toLocaleString").mockReturnValue("Dec 23, 2026 at 9:20 PM UTC");
     try {
-      expect(await profile(203)).toBe(server);
+      expect(await profile(208)).toBe(server);
       expect(server).toMatch(/<time dateTime="(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})[^"]*">\1 \2 UTC<\/time>/);
     } finally {
       locale.mockRestore();
@@ -686,10 +850,10 @@ describe("profile", () => {
   it("shows structured background, supplied profiles and history with a link to the resume", async () => {
     const html = await profile(203);
     for (const text of [
-      "priya.nair@example.com", "UTC", "LinkedIn", "Website", "GitHub",
+      "priya.nair@example.com", "LinkedIn", "Website", "GitHub",
       "Cobalt Payments", "Juniper Health", "7 years", "TypeScript", "BA, Example State University",
       "Automated invoice review", "Mocked", "Shortlisted details", "Hiring stages",
-      "Applied", "Screened", "Claude", "Score 88 meets the threshold", "Undo shortlist",
+      "Applied", "Claude", "Score 88 meets the threshold", "Undo shortlist",
     ]) expect(html).toContain(text);
     expect(html).toContain(`href="/api/admin/resumes/${id(203)}" target="_blank"`);
     expect(html).toContain("View resume");
@@ -706,6 +870,23 @@ describe("profile", () => {
       "update applications set resume_mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' where id = $1", [id(203)],
     );
     expect(await profile(203)).toContain("View resume (Word file)");
+  });
+
+  it("shows every skill and at most five highlights, without a click", async () => {
+    await db.query("update screenings set result = result || $2::jsonb where application_id = $1", [id(203), JSON.stringify({
+      skills: ["SQL", "Falconry"], relevant_skills: ["SQL"], achievements: Array.from({ length: 7 }, (_, i) => `Result ${i + 1}`),
+    })]);
+    const background = (await profile(203)).split("Background")[1];
+    for (const text of ["SQL", "Falconry", "Highlights", "Result 5"]) expect(background).toContain(text);
+    expect(background).not.toMatch(/Result 6|1 other|Highlights \(|<details/);
+  });
+
+  it.each([[7, 3, true], [3, 7, true], [7, 6.5, false], [7, null, false]])("with %s years by dates and %s claimed, shows both: %s", async (calculated, stated, both) => {
+    await db.query("update screenings set result = result || $2::jsonb where application_id = $1",
+      [id(203), JSON.stringify({ years_experience: calculated, experience: { calculated, stated, undated: [] } })]);
+    const html = await profile(203);
+    expect(html).toContain(`${calculated} years`);
+    expect(html.includes("resume says")).toBe(both);
   });
 
   it("does not present a claimed number of years as a fact", async () => {

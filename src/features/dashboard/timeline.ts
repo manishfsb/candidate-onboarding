@@ -8,6 +8,8 @@ export interface TimelineItem {
   dates: string | null;
   /** "2.1 years". Only when both ends are clear. */
   length: string | null;
+  /** Research or teaching at a school while studying there. It counts as work, so it is labelled. */
+  student?: boolean;
 }
 
 interface Role {
@@ -87,11 +89,33 @@ function readEducation(text: string, now: Date) {
   return { title: title || text, period, ...describe(period, found[0][1], now) };
 }
 
+const ACADEMIC_JOB = /\b(?:research(?:er)?|(?:teaching|graduate|student|laboratory|lab) (?:assistant|fellow|intern)|(?:under)?graduate student|(?:doctoral|phd) (?:student|candidate)|student worker|thesis)\b/i;
+const SCHOOL = /\b(?:university|college|institute|school|academy)\b/i;
+
+/** Someone can stay on for a summer after the degree. */
+const MONTHS_AFTER = 3;
+
+/** Academic work at a school, all of it inside a degree. A degree with only an end date must be from the same school. */
+function isStudentWork(role: Role, job: Period | null, studies: { title: string; period: Period | null }[]): boolean {
+  // Someone can study in the evening next to a normal job, so the employer has to be a school.
+  if (!ACADEMIC_JOB.test(role.title) || !job?.start) return false;
+  const employer = role.employer.trim().toLowerCase();
+  const [start, last] = [monthOf(job.start, 1), job.end === "present" ? Infinity : monthOf(job.end, 12)];
+  return studies.some(({ title, period }) => {
+    const same = employer.length > 2 && title.toLowerCase().includes(employer);
+    if (!period || !(same || SCHOOL.test(role.employer))) return false;
+    const end = period.end === "present" ? Infinity : monthOf(period.end, 12);
+    if (start >= end || last > end + MONTHS_AFTER) return false;
+    return period.start && end - monthOf(period.start, 1) >= 12 ? start >= monthOf(period.start, 1) : same;
+  });
+}
+
 /**
  * Jobs and education in one list, newest first. Reads the dates that screening copied from the resume.
  * A job without clear dates stays below the job it follows on the resume. Undated education comes last.
  */
 export function buildTimeline(roles: Role[], education: string[], now = new Date()): TimelineItem[] {
+  const degrees = education.map(text => readEducation(text, now));
   let last = { end: Infinity, start: Infinity };
   const jobs = roles.map(role => {
     const period = role.dates ? readPeriod(role.dates) : null;
@@ -101,11 +125,11 @@ export function buildTimeline(roles: Role[], education: string[], now = new Date
       title: role.title.trim() || role.employer,
       place: role.title.trim() ? role.employer : null,
       ...(period ? describe(period, role.dates!, now) : { dates: role.dates?.trim() || null, length: null }),
+      ...(isStudentWork(role, period, degrees) && { student: true }),
     };
     return { item, ...last };
   });
-  const studies = education.map(text => {
-    const { title, period, dates, length } = readEducation(text, now);
+  const studies = degrees.map(({ title, period, dates, length }) => {
     const item: TimelineItem = { kind: "education", title, place: null, dates, length };
     return { item, ...(position(period) ?? { end: NOWHERE, start: NOWHERE }) };
   });

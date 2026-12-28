@@ -1,0 +1,43 @@
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.timeline { position: relative; margin-top: 14px; overflow-x: auto; border-radius: 9px; }
+.timeline:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
+.timeline ol { display: flex; padding: 2px 0 6px; }
+.timeline li { position: relative; flex: 0 1 132px; min-width: 104px; padding-right: 12px; }
+/* The line to the next step. It is dotted when that step has not happened yet. */
+.timeline li:not(:last-child)::before { content: ""; position: absolute; top: 14px; left: 34px; right: 4px; border-top: 2px solid #c9c2f5; }
+.timeline li:has(+ [data-next])::before { border-top: 2px dotted #a29bc4; }
+.timeline i { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #ece9fd; color: #4b3bd1; }
+.timeline [data-next] i { border: 2px dotted #8f86bd; background: white; color: #55536b; }
+.timeline strong { display: block; margin-top: 7px; font-size: 13px; font-weight: 600; line-height: 1.35; }
+.timeline li > span { display: block; color: #5d6880; font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.timeline [data-next] strong { color: #55536b; }
+
+.calendar { position: relative; margin-top: 14px; }
+.days { display: grid; overflow: clip; border: 1px solid #e1deec; border-radius: 10px; }
+.name { border-left: 1px solid #e9e7f1; border-bottom: 1px solid #e9e7f1; padding: 5px 2px; text-align: center; font-size: 12px; font-weight: 600; background: #faf9fc; }
+.name span { color: #64627a; font-weight: 400; }
+.days > div:first-child { border-bottom: 1px solid #e9e7f1; background: #faf9fc; }
+.hours { position: relative; color: #64627a; font-size: 10px; }
+.hours span { position: absolute; right: 6px; transform: translateY(-50%); white-space: nowrap; }
+.hours span:first-child { transform: none; }
+.day { position: relative; border-left: 1px solid #e9e7f1; background: linear-gradient(#eeecf3 1px, transparent 1px); }
+/* Days without a time are left out here. */
+.days [data-skipped] { border-left: 2px dashed #b9b4d6; }
+.day li:not(.jump) { position: absolute; inset-inline: 2px; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 5px; font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; color: #2f2399; }
+.day small { font-size: inherit; }
+.jump { position: absolute; inset-inline: 0; border-top: 2px dashed #b9b4d6; }
+/* The same looks as on the Events page. */
+.calendar [data-state=held] { --edge: 1px dashed #7a6bd6; }
+.calendar [data-state=awaiting_interviewer] { --edge: 2px solid #7a6bd6; }
+.calendar [data-state=confirmed] { --edge: 1px solid transparent; --fill: #dcd7fb; }
+.day [data-state] { border: var(--edge); background: var(--fill, white); }
+.key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 7px 0 10px; color: #5d6880; font-size: 12px; }
+.key [data-state]::before { content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 6px; border: var(--edge); border-radius: 3px; background: var(--fill, white); vertical-align: -1px; }
+.zone { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; }
+@media (max-width: 480px) {
+  .timeline li { min-width: 88px; padding-right: 6px; }
+  .day li:not(.jump) { inset-inline: 1px; }
+  /* The hour next to the calendar says it. */
+  .day small { display: none; }
+}

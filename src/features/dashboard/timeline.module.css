@@ -33,6 +33,7 @@
 .what strong { font-weight: 600; }
 .what span { color: var(--sub); }
 .what span::before { content: " · "; }
+.what em { display: inline-block; margin-left: 7px; padding: 0 7px; border-radius: 6px; color: #14684f; background: #def3eb; font-size: 12px; font-style: normal; font-weight: 550; }
 .when {
   display: flex;
   align-items: center;

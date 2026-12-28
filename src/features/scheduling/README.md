@@ -20,6 +20,10 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
    - The new invite goes out first. Then the old event is cancelled and Google tells both guests.
 8. A timed job sends the reminder, reads the answers from Google Calendar, and finishes anything that failed.
 
+## What the recruiter sees
+
+The candidate's current stage shows each step from left to right: times sent, reminder, reply, booking. The dotted last step is what the app does next and when. It follows the same rules as the timed job (`timeline.ts`). Below it, a small calendar shows the times that are held or waiting for the interviewer, on the recruiter's clock. The time of a booking is saved only for the first interview. For later ones the last step says "Interview booked", without saying when. The page loads its data again when the next step is due and when someone comes back to the tab.
+
 ## Two candidates can never get the same time
 
 - **Postgres decides.** The `no_overlapping_slots` rule refuses any two active times that overlap for one interviewer, even when two requests arrive in the same instant. The app then tries the next free time.
@@ -47,7 +51,7 @@ If Claude fails, the message goes to a recruiter and the first times stay availa
 
 ## Running it
 
-- `POST /api/cron/scheduling` runs the timed job. Call it every few minutes with `Authorization: Bearer <CRON_SECRET>`. "Check now" on a candidate's profile does the same for one interview.
+- `POST /api/cron/scheduling` runs the timed job. Call it every few minutes with `Authorization: Bearer <CRON_SECRET>`.
 - `npm run eval:scheduling` checks how Claude reads 23 invented messages, twice each. On 2026-12-26 with Claude Haiku 5.5, 46 of 46 passed, on the first run after five cases about time zones and notes were added. The day before, with 18 messages, the last two runs passed 35 of 36 each. Both misses were the same message, "I pick up my kids until 3 that afternoon": one reading was too narrow and one went to a person. Neither allowed a time that had been ruled out. Earlier runs passed 27 of 28, 30 of 30 twice, and 32 of 34. In the last of those Claude read "6/1" as January 6, so code now sends such dates to a person. It is a small set, written by the builder, so it does not show how often real messages are misread.
 - `DEMO_INBOX` sends mail for made-up addresses to one real inbox.
 - Working hours, holidays and search limits are in `availability.ts`. Delays are in `src/lib/config.ts`.
