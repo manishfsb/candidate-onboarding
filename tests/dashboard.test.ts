@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminLayout from "@/app/admin/layout";
 import OutboxPage from "@/app/admin/outbox/page";
 import AdminPage from "@/app/admin/candidates/page";
+import Events from "@/app/admin/events/page";
 import Home from "@/app/admin/page";
 import Insights from "@/app/admin/insights/page";
 import NewJob from "@/app/admin/jobs/new/page";
@@ -108,10 +109,19 @@ describe("dashboard navigation", () => {
     expect(await page()).toContain("No candidates yet");
   });
 
+  it("offers a call on the profile without showing the number", async () => {
+    expect(await profile(205)).not.toContain("tel:");
+    await db.query("update applications set phone = '+1 (555) 010-0142' where id = $1", [id(205)]);
+    const html = await profile(205);
+    expect(html).toMatch(/<a href="tel:\+15550100142"><svg.*?<\/svg>Call<\/a>/);
+    // Only the dialing link may hold it, in any notation.
+    expect(html.replace('href="tel:+15550100142"', "").replace(/[^\d<>]/g, "")).not.toContain("5550100142");
+  });
+
   it("shows the home summary, job shortcuts and confirmed interviews", async () => {
     const home = renderToStaticMarkup(await Home());
     const nav = renderToStaticMarkup(await AdminLayout({children: null}));
-    for (const label of ["Home", "Create job", "Your jobs", "Insights", "Settings", "admin"]) {
+    for (const label of ["Home", "Events", "Create job", "Your jobs", "Insights", "Settings", "admin"]) {
       expect(nav).toContain(label);
     }
     expect(nav).not.toMatch(/View careers|Running as mocks/);
@@ -121,8 +131,13 @@ describe("dashboard navigation", () => {
     expect(home).toMatch(/<time[^>]*>in \d+ (day|hour|minute)/);
     expect(home).toContain("Grace Kim");
     expect(await upcomingEvents()).toMatchObject([{ id: id(205) }]);
+    expect(home).toContain('href="/admin/events"');
+    const calendar = renderToStaticMarkup(await Events());
+    expect(calendar).toContain("1 interview in the next 2 weeks");
+    expect(calendar).toMatch(new RegExp(`aria-label="First Interview, Grace Kim, [^>]*href="/admin/candidates/${id(205)}"`));
     await db.query("update interviews set status = 'cancelled' where application_id = $1", [id(205)]);
     expect(await upcomingEvents()).toHaveLength(0);
+    expect(renderToStaticMarkup(await Events())).toContain("No interviews in the next 2 weeks");
     const insights = renderToStaticMarkup(await Insights());
     expect(insights).toContain("Page views are unavailable");
     expect(insights.indexOf(id(11))).toBeLessThan(insights.indexOf(id(12)));

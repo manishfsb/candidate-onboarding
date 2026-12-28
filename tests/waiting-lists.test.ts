@@ -38,6 +38,7 @@ describe("the lists on the homepage", () => {
     expect(show([casey])).not.toContain("tel:");
     const html = show([{ ...casey, phone: "+1 (555) 010-0142 x12" }]);
     expect(html).toContain('href="tel:+15550100142"');
+    expect(html).not.toContain("(555) 010-0142");
     expect(html).not.toContain("There is no phone number");
     // A link inside a link would break both.
     expect(html).not.toMatch(/<a [^>]*>(?:(?!<\/a>).)*<a /);

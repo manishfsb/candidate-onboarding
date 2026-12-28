@@ -67,7 +67,7 @@ function Row({ row, now }: { row: ListRow; now: Date }) {
   if (invite) return <div className={w.event}>{content}<InviteButton /></div>;
   if (call && person.phone) return <div className={w.event}>
     <Link className={s.open} href={pathOf(row)}>{content}</Link>
-    <a className={w.outline} href={callLink(person.phone)} title={person.phone} aria-label={`Call ${person.name}, ${person.phone}`}><Icon name="phone" size={15} />Call</a>
+    <a className={w.outline} href={callLink(person.phone)} aria-label={`Call ${person.name}`}><Icon name="phone" size={15} />Call</a>
   </div>;
   return <Link className={w.event} href={pathOf(row)}>{content}<Icon name="right" size={16} /></Link>;
 }

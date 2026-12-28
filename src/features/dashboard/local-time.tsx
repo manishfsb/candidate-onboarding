@@ -31,6 +31,11 @@ export function ViewerTimeZone({ children }: { children: React.ReactNode }) {
   return <ViewerZone value={zone}><Clock24 value={clock24}>{children}</Clock24></ViewerZone>;
 }
 
+/** The viewer's time zone and clock. The server does not know them, so the first draw uses UTC, like the other times. */
+export function useViewer() {
+  return { zone: useContext(ViewerZone) ?? "UTC", clock24: useContext(Clock24) };
+}
+
 export function LocalTime({ at, dateOnly = false, initialDate }: { at: Date; dateOnly?: boolean; initialDate?: string }) {
   const timeZone = useContext(ViewerZone);
   const clock24 = useContext(Clock24);
