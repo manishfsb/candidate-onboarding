@@ -7,7 +7,7 @@ import { requireAdmin } from "@/lib/auth";
 import { getDb, type Db } from "@/lib/db";
 import { closeInterview, resetOptions, resolveNotice } from "./cancel";
 import { beginScheduling } from "./offer";
-import { approveTime, askForTime, declineTimes, keepBooked, pickOpenTime, pickTime, ScheduleError } from "./respond";
+import { approveTime, askForTime, declineTimes, keepBooked, moveTime, offerTimes, pickTime, ScheduleError, sendTimes } from "./respond";
 import { settle } from "./settle";
 
 export interface FormState {
@@ -36,16 +36,24 @@ async function respond(form: FormData, change: (db: Db) => Promise<string>): Pro
   return {};
 }
 
-export async function chooseTime(token: string, _state: FormState, form: FormData): Promise<FormState> {
-  if (!field(form, "slot")) return { error: "Choose a time first." };
-  const [slot, timezone] = [field(form, "slot"), field(form, "timezone") || null];
-  // A suggested time has an id because it is held. Any other free time is sent as its start.
-  const [note, move] = [field(form, "message"), field(form, "move") === "1"];
+const starts = (form: FormData) => form.getAll("slot").filter((value): value is string => typeof value === "string" && value !== "");
+
+/** From the calendar: several times for the interviewer, or one new time for a booked interview. */
+export async function chooseTimes(token: string, _state: FormState, form: FormData): Promise<FormState> {
+  const chosen = starts(form);
+  if (!chosen.length) return { error: "Choose a time first." };
+  const [timezone, note, move] = [field(form, "timezone") || null, field(form, "message"), field(form, "move") === "1"];
   const result = await respond(form, (db) =>
-    UUID.test(slot) ? pickTime(db, String(token), slot, timezone, note) : pickOpenTime(db, String(token), slot, timezone, note, move));
+    move ? moveTime(db, String(token), chosen[0], timezone, note) : sendTimes(db, String(token), chosen, timezone, note));
   // Back from the calendar to the booking.
   if (move && !result.error) redirect(`/interview/${encodeURIComponent(String(token))}`);
   return result;
+}
+
+/** One of the times that the interviewer offered. */
+export async function chooseOffered(token: string, _state: FormState, form: FormData): Promise<FormState> {
+  if (!field(form, "slot")) return { error: "Choose a time first." };
+  return respond(form, (db) => pickTime(db, String(token), field(form, "slot"), field(form, "timezone") || null));
 }
 
 export async function keepTime(token: string, slotId: string) {
@@ -59,6 +67,15 @@ export async function requestTime(token: string, _state: FormState, form: FormDa
 export async function approve(token: string, _state: FormState, form: FormData): Promise<FormState> {
   if (!field(form, "slot")) return { error: "Choose a time first." };
   return respond(form, (db) => approveTime(db, String(token), field(form, "slot")));
+}
+
+/** The interviewer's own times, when none of the candidate's work. */
+export async function offerOthers(token: string, question: string, _state: FormState, form: FormData): Promise<FormState> {
+  const chosen = starts(form);
+  if (!chosen.length) return { error: "Choose a time first." };
+  const result = await respond(form, (db) => offerTimes(db, String(token), chosen, String(question)));
+  if (!result.error) redirect(`/interview/review/${encodeURIComponent(String(token))}`);
+  return result;
 }
 
 export async function decline(token: string, _state: FormState, form: FormData): Promise<FormState> {

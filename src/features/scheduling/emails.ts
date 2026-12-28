@@ -1,6 +1,6 @@
 import { config, isLive } from "@/lib/config";
 import { formatTime, outsideHours } from "./availability";
-import { interviewType, type Interview } from "./store";
+import { interviewType, offerOf, type Interview } from "./store";
 import { zonePlace } from "./zones";
 
 const escape = (text: string) =>
@@ -40,7 +40,8 @@ ${after.map(p).join("")}<p style="margin:0">${signature}</p></div>`,
 const candidateLink = (i: Interview) => `${config.appUrl()}/interview/${i.candidate_token}`;
 const interviewerLink = (i: Interview) => `${config.appUrl()}/interview/review/${i.interviewer_token}`;
 const roundName = (i: Interview) => interviewType(i.round).toLowerCase();
-const minutes = config.scheduling.slotMinutes;
+const { slotMinutes: minutes, minChoices, maxChoices } = config.scheduling;
+const forCandidate = (i: Interview, times: Date[]) => times.map((t) => formatTime(t, i.candidate_timezone ?? i.interviewer_timezone));
 
 /** Told before the call, in the first email and in the invite. `refused` = they already said no to it. */
 export const notetakerNotice = (howToRefuse: string, refused = false) =>
@@ -50,16 +51,16 @@ export const notetakerNotice = (howToRefuse: string, refused = false) =>
 
 export function offerEmail(i: Interview) {
   return compose({
-    subject: `Choose a time for your ${i.job_title} interview`,
+    subject: `Choose times for your ${i.job_title} interview`,
     name: i.candidate_name,
     before: [
       `We would like to invite you to a ${minutes}-minute video ${roundName(i)} with ${i.interviewer_name} for the ${i.job_title} role.`,
-      `Please choose a time that suits you. The page shows when ${i.interviewer_name} is free over the next two weeks, in your own time zone.`,
+      `Please choose ${minChoices} to ${maxChoices} times that suit you. The page shows when ${i.interviewer_name} is free over the next two weeks, in your own time zone.`,
     ],
-    button: { label: "Choose a time", url: candidateLink(i) },
+    button: { label: "Choose times", url: candidateLink(i) },
     after: [
-      "As soon as you choose, we will send you a calendar invite with the video link.",
-      ...notetakerNotice("You can turn it off on the same page after you choose a time."),
+      `${i.interviewer_name} confirms one of them, and you then get a calendar invite with the video link.`,
+      ...notetakerNotice("You can turn it off on the same page after you choose times."),
     ],
   });
 }
@@ -75,40 +76,49 @@ export function refusedEmail(i: Interview, time: string, booked?: string) {
   });
 }
 
+/** The interviewer could not make the candidate's times and gave their own. */
+export function offeredEmail(i: Interview, times: Date[]) {
+  return compose({
+    subject: `${i.interviewer_name} can make these times for your ${i.job_title} interview`,
+    name: i.candidate_name,
+    before: [`${i.interviewer_name} cannot make the times you chose. We are sorry about that. They can make these:`],
+    times: forCandidate(i, times),
+    button: { label: "Choose one", url: candidateLink(i) },
+    after: ["Your choice is booked at once, and you get a calendar invite. If none of them work, tell us on the same page and a recruiter will contact you."],
+  });
+}
+
 export function nudgeEmail(i: Interview) {
+  const offered = Boolean(offerOf(i));
   return compose({
-    subject: `Reminder: choose a time for your ${i.job_title} interview`,
+    subject: `Reminder: choose ${offered ? "a time" : "times"} for your ${i.job_title} interview`,
     name: i.candidate_name,
-    before: [`You have not chosen a time for your ${roundName(i)} with ${i.interviewer_name} yet. It takes less than a minute.`],
-    button: { label: "Choose a time", url: candidateLink(i) },
-    after: ["If none of the times work, you can ask for another one on the same page."],
+    before: [offered
+      ? `${i.interviewer_name} sent you times for your ${roundName(i)}, and you have not chosen one yet. It takes less than a minute.`
+      : `You have not chosen times for your ${roundName(i)} with ${i.interviewer_name} yet. It takes less than a minute.`],
+    button: { label: offered ? "Choose one" : "Choose times", url: candidateLink(i) },
+    after: ["If none of the times work, you can tell us on the same page."],
   });
 }
 
-export function fitsEmail(i: Interview, times: Date[]) {
+/** `quote` = what the candidate wrote, when the times come from their message. `reminder` = they did not answer the first email. */
+export function approvalEmail(i: Interview, times: Date[], quote: string | null, reminder = false) {
+  const one = times.length === 1;
   return compose({
-    subject: `A time that fits for your ${i.job_title} interview`,
-    name: i.candidate_name,
-    before: ["Thanks for telling us when you are free. We already hold a time that fits:"],
-    times: times.map((t) => formatTime(t, i.candidate_timezone ?? i.interviewer_timezone)),
-    button: { label: "Confirm this time", url: candidateLink(i) },
-  });
-}
-
-export function approvalEmail(i: Interview, times: Date[], quote: string | null) {
-  return compose({
-    subject: `Can you interview ${i.candidate_name} at a different time?`,
+    subject: `${reminder ? "Reminder: c" : "C"}hoose a time to interview ${i.candidate_name}`,
     name: i.interviewer_name,
     before: [
-      `${i.candidate_name} (${i.job_title}) asked for a different interview time.${quote ? " They wrote:" : ""}`,
+      ...(reminder ? [`${i.candidate_name} is still waiting for your answer.`] : []),
+      quote ? `${i.candidate_name} (${i.job_title}) asked for a different interview time. They wrote:`
+        : `${i.candidate_name} can do ${one ? "this time" : "any of these times"} for the ${i.job_title} ${roundName(i)}, ${minutes} minutes on video.`,
     ],
     quote: quote ?? undefined,
     times: times.map((t) => formatTime(t, i.interviewer_timezone)),
-    button: { label: "Approve or decline", url: interviewerLink(i) },
+    button: { label: one ? "Confirm or suggest others" : "Confirm one or suggest others", url: interviewerLink(i) },
     after: [
       ...(times.some((t) => outsideHours(t, i.interviewer_timezone))
-        ? [`Some of these are outside 9 AM to 5 PM, because of the time difference with ${zonePlace(i.candidate_timezone ?? i.interviewer_timezone)}. Decline if that does not suit you.`] : []),
-      "These times are free on your calendar and held until you answer. Approving one sends the invite.",
+        ? [`Some of these are outside 9 AM to 5 PM, because of the time difference with ${zonePlace(i.candidate_timezone ?? i.interviewer_timezone)}. Suggest others if that does not suit you.`] : []),
+      `${one ? "It is" : "They are"} held on your calendar until you answer. Confirming one sends the invite to both of you${one ? "" : " and frees the rest"}. If none work, choose times that do on the same page.`,
     ],
   });
 }

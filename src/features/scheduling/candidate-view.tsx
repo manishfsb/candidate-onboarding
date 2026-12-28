@@ -2,17 +2,18 @@ import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { Avatar } from "@/features/dashboard/icons";
 import { RecordingNotice } from "@/features/interview/recording-notice";
 import { config, isLive } from "@/lib/config";
-import { addDays, clock, startsIn, weekAfter } from "./clock";
-import { chooseTime, keepTime, requestTime } from "./actions";
+import { hoursFromNow } from "./availability";
+import { addDays, clock, roomFor, startsIn, weekAfter } from "./clock";
+import { chooseOffered, chooseTimes, keepTime, requestTime } from "./actions";
 import { ChooseForm } from "./choose-form";
-import { ActionButton, MessageForm } from "./forms";
+import { ActionButton, MessageForm, PickForm } from "./forms";
 import { When } from "./local-times";
 import { moveProblem } from "./move";
 import { MAX_MESSAGE } from "./reading";
 import { isPlaced } from "./events";
 import type { OpenTimes } from "./open-times";
 import { PERSON_WILL_ANSWER } from "./requests";
-import { interviewType, RETRYING, type Interview, type Slot } from "./store";
+import { interviewType, offerOf, RETRYING, type Interview, type Slot } from "./store";
 import s from "./scheduling.module.css";
 
 const BOX = {
@@ -67,9 +68,9 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
   const [soon, later] = [blocks(free?.soon), blocks(free?.later)];
   // The pictures are drawn here, so the ids behind them stay on the server. The dashboard shows the same ones.
   const form = {
-    action: chooseTime.bind(null, i.candidate_token),
-    candidate: { name: i.candidate_name, picture: <Avatar id={i.application_id} /> },
-    interviewer: { name: i.interviewer_name, picture: <Avatar id={i.interviewer_id} /> },
+    action: chooseTimes.bind(null, i.candidate_token),
+    me: { name: i.candidate_name, picture: <Avatar id={i.application_id} /> },
+    other: { name: i.interviewer_name, picture: <Avatar id={i.interviewer_id} />, role: "Interviewer" },
     title: `${interviewType(i.round)} - ${i.job_title}`, minutes: config.scheduling.slotMinutes, fallbackZone: zone, soon, later,
     firstDay: addDays(clock(sent, i.interviewer_timezone).day, 1),
   };
@@ -84,7 +85,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
     const asked = slots.find((slot) => slot.status === "awaiting_interviewer");
     if (changing && !problem && others && !asked)
       return (
-        <ChooseForm {...form} suggested={[]} booked={{ start: booked.starts_at.toISOString(), week: week(booked.starts_at) }}
+        <ChooseForm {...form} mode="move" least={1} most={1} back="Close and keep your current time" suggested={[]} booked={{ start: booked.starts_at.toISOString(), week: week(booked.starts_at) }}
           status={<p role="status" className={s.notice}>Your interview is booked for {time}. It stays booked until you have a new time. <a href="?">Keep this time</a></p>}
           box={forRecruiter || unread ? null : box}>
           {forRecruiter && <Sent text={forRecruiter.text} byRecruiter />}
@@ -139,23 +140,52 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
     );
   }
 
-  const held = slots.filter((slot) => slot.status === "held" && slot.starts_at > new Date());
+  const { minChoices, maxChoices, noticeHours, slotMinutes } = config.scheduling;
+  const held = slots.filter((slot) => slot.status === "held" && slot.starts_at > hoursFromNow(noticeHours));
   const waiting = i.status === "awaiting_interviewer" && !working;
-  if (waiting)
+  if (waiting) {
+    const asked = slots.filter((slot) => slot.status === "awaiting_interviewer" && slot.starts_at > new Date());
     return (
       <div className={s.page}>
         <h1>Waiting for {i.interviewer_name}</h1>
         <p className={s.intro}>{intro}</p>
-        <p role="status" className={s.notice}>
-          {last?.invite ? last.outcome : `We asked ${i.interviewer_name} about the time you requested. You will get a calendar invite when they approve it.`}
-        </p>
-        <p className={s.intro}>You can close this tab. If they cannot make it, we will get back to you about another time. If the time no longer suits you, reply to our email.</p>
+        {asked.length > 0 ? (
+          <>
+            <p role="status" className={s.notice}>We asked {i.interviewer_name} to confirm {asked.length === 1 ? "this time" : "one of these times"}. You will get a calendar invite when they do.</p>
+            <ul className={s.asked}>
+              {asked.map((slot) => <li key={slot.id}><When start={slot.starts_at.toISOString()} end={slot.ends_at.toISOString()} fallback={zone} /></li>)}
+            </ul>
+          </>
+        ) : <p role="status" className={s.notice}>We are asking {i.interviewer_name} for other times. We will email you when they answer.</p>}
+        <p className={s.intro}>You can close this tab. If {i.interviewer_name} cannot make {asked.length === 1 ? "it" : "any of them"}, you will get an email with times they can make. If your plans change, reply to our email.</p>
         {isLive.notetaker() && <div className={s.section}><RecordingNotice interview={i} /></div>}
         {messages.length > 0 && <Sent text={(forRecruiter ?? messages.at(-1)!).text} byRecruiter={Boolean(forRecruiter)} />}
       </div>
     );
+  }
+  if (offerOf(i))
+    return (
+      <div className={s.page}>
+        {working && <AutoRefresh />}
+        <h1>{held.length ? `${i.interviewer_name} can make these times` : "A recruiter will contact you"}</h1>
+        <p className={s.intro}>{intro}</p>
+        {held.length > 0 ? (
+          <div className={s.section}>
+            <PickForm action={chooseOffered.bind(null, i.candidate_token)} label="Book this time" fallbackZone={zone}
+              options={held.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString(), end: slot.ends_at.toISOString() }))} />
+          </div>
+        ) : <p className={s.notice}>The times {i.interviewer_name} sent are no longer available. A recruiter will contact you to agree a time.</p>}
+        <div className={s.divided}>
+          {forRecruiter || working ? <Sent text={(forRecruiter ?? messages.at(-1)!).text} byRecruiter /> : (
+            <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Send to the recruiter" title={held.length ? "None of these work?" : "Something to add?"}
+              hint="Write which days and hours you can do. A recruiter will contact you to agree a time." placeholder="For example: I can do any day after 4 PM." required
+              fallbackZone={zone} maxLength={MAX_MESSAGE} />
+          )}
+        </div>
+      </div>
+    );
   const canWrite = !working && (i.offered_at || held.length > 0);
-  // The page with a calendar has its own box, because a note there is sent together with the time.
+  // The page with a calendar has its own box, because a note there is sent together with the times.
   const writeForm = canWrite && (
     <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Send" title={BOX.title}
       hint={BOX.hint} placeholder={BOX.placeholder} required
@@ -183,7 +213,9 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
   return (
     <>
       {working && <AutoRefresh />}
-      <ChooseForm {...form}
+      <ChooseForm {...form} mode="choose" most={maxChoices}
+        // Fewer are fine when the calendar has no room for more.
+        least={Math.max(1, Math.min(minChoices, free ? roomFor([...free.soon, ...free.later], slotMinutes) : held.length))}
         suggested={held.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString(), week: week(slot.starts_at) }))}
         status={
           <>

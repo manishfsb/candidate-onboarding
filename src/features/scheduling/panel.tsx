@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { MockLabel } from "@/components/panel";
 import { Icon } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
@@ -10,7 +11,7 @@ import type { Limits, Window } from "./availability";
 import { isPlaced } from "./events";
 import type { HeldTime } from "./held-days";
 import { HeldTimes, Timeline } from "./progress";
-import { interviewsOf, interviewType, openNotices, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
+import { interviewsOf, interviewType, offerOf, openNotices, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
 import { sentFor, stepsOf, type Step } from "./timeline";
 import s from "./scheduling.module.css";
 
@@ -44,7 +45,7 @@ export async function schedulingParts(applicationId: string): Promise<Scheduling
 
   const past: SchedulingParts["past"] = {};
   for (const round of new Set(interviews.map((i) => i.round))) {
-    const told = interviews.filter((i) => i.round === round && !isOpen(i) && (i.status === "cancelled" || i.requests.length > 0));
+    const told = interviews.filter((i) => i.round === round && !isOpen(i) && (i.status === "cancelled" || i.requests.some((r) => !r.picked)));
     if (told.length) past[round] = <div key={round} className={s.panel}>{told.map((i) => <Past key={i.id} i={i} />)}</div>;
   }
   if (!open.length && !canStart) return { now: null, past };
@@ -80,7 +81,7 @@ function Past({ i }: { i: Interview }) {
 /** A booked interview has its own card with the interviewer and the time. */
 function headline(i: Interview) {
   switch (i.status) {
-    case "awaiting_candidate": return i.offered_at ? `Waiting for ${i.candidate_name} to choose a time` : i.flagged_at ? "The invitation may not have arrived" : "Finding times";
+    case "awaiting_candidate": return i.offered_at ? `Waiting for ${i.candidate_name} to choose${offerOf(i) ? " one of the interviewer’s times" : " times"}` : i.flagged_at ? "The invitation may not have arrived" : "Finding times";
     case "awaiting_interviewer": return `Waiting for ${i.interviewer_name} to confirm a time`;
   }
 }
@@ -142,7 +143,8 @@ function Message({ r, i }: { r: TimeRequest; i: Interview }) {
     <div className={s.request}>
       <p>
         <strong>{r.from === "candidate" ? i.candidate_name : i.interviewer_name}</strong>{" "}
-        {r.moved_from ? "moved the interview" : r.invite ? "chose a later time" : r.with_booking ? "added a note when choosing a time" : r.from === "candidate" ? "wrote" : r.text ? "declined" : "declined without a reason"}{" "}
+        {r.moved_from ? "moved the interview" : r.invite ? "chose a new time" : r.picked ? `chose ${r.proposed.length === 1 ? "1 time" : `${r.proposed.length} times`}` : r.with_booking ? "added a note when choosing times"
+          : r.from === "candidate" ? "wrote" : r.proposed.length ? "sent other times" : r.text ? "declined" : "declined without a reason"}{" "}
         <span className={s.sub}><LocalTime at={new Date(r.at)} /></span>
       </p>
       {r.text && <blockquote className={s.quote}>{r.text}</blockquote>}
@@ -156,7 +158,7 @@ function Message({ r, i }: { r: TimeRequest; i: Interview }) {
         </p>
       )}
       <p className={s.sub}>
-        {r.invite && <><LocalTime at={new Date(r.proposed[0])} />. </>}
+        {(r.invite || r.picked) && r.proposed.map((at, n) => <Fragment key={at}>{n > 0 && "; "}<LocalTime at={new Date(at)} /></Fragment>)}{(r.invite || r.picked) && ". "}
         {r.done ? r.outcome : "Being answered"}
       </p>
     </div>

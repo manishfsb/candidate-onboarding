@@ -1,7 +1,7 @@
 import { getDb, type Db } from "@/lib/db";
 import { transition } from "@/lib/status";
 import { settle } from "./settle";
-import { ACTIVE, lockInterview, needPerson, openNotices, recordAction, releaseSlots } from "./store";
+import { ACTIVE, lockInterview, needPerson, openNotices, recordAction, releaseSlots, saveRequests } from "./store";
 
 /**
  * Frees everything held for someone who left the interview stage. Does nothing for a person who is
@@ -54,6 +54,9 @@ export async function resetOptions(db: Db, interviewId: string, byRecruiter = fa
       `update interviews set status = 'awaiting_candidate', offered_at = null, nudge_sent_at = null, flagged_at = null where id = $1`,
       [i.id],
     );
+    // The interviewer's own times are gone, so the next choice needs their confirmation again.
+    i.requests = i.requests.map((r) => (r.offered ? { ...r, offered: false } : r));
+    await saveRequests(t, i.id, i.requests);
     // Whether an email then goes out is shown by the status, not claimed here.
     if (byRecruiter) await recordAction(t, i, openNotices(i).join("\n"), "Asked the app to offer new times.");
     await needPerson(t, i.id, null);

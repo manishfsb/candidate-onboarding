@@ -3,12 +3,12 @@ import { calendar } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
 import { getDb, type Db } from "@/lib/db";
 import { deliver, unsure } from "./deliver";
-import { formatTime } from "./availability";
-import { approvalEmail, notetakerNotice, offerEmail, refusedEmail } from "./emails";
+import { formatTime, hoursFromNow } from "./availability";
+import { approvalEmail, notetakerNotice, offeredEmail, offerEmail, refusedEmail } from "./emails";
 import { canForget, googleId, homeOf, idOf, interviewKey, inviteKey, isInterview, isInvited, isPlaced, pendingId } from "./events";
 import { holdOptions } from "./holds";
 import { answerRequests } from "./requests";
-import { askedWith, findInterview, flagQuestion, lockInterview, needPerson, releaseSlots, RETRYING, saveRequests, slotsOf, type Interview } from "./store";
+import { askedWith, findInterview, flagQuestion, lockInterview, needPerson, offerOf, questionOf, releaseSlots, RETRYING, saveRequests, slotsOf, type Interview } from "./store";
 
 /**
  * Brings Google Calendar and email in line with the database. Every step checks whether it was
@@ -43,19 +43,20 @@ export async function settle(interviewId: string): Promise<boolean> {
   }
 }
 
-/** Google can be down for days. Times that passed before the first email are replaced, never sent. */
+/** Google can be down for days. Times that came too close before the first email are replaced, never sent. */
 async function dropUnsentPastTimes(db: Db, id: string) {
   await db.tx(async (t) => {
     const i = await lockInterview(t, id);
     if (i.status !== "awaiting_candidate" || i.offered_at || i.flagged_at) return;
     const held = (await slotsOf(t, id)).filter((s) => s.status === "held");
-    const upcoming = held.filter((s) => s.starts_at > new Date());
+    const soonest = hoursFromNow(config.scheduling.noticeHours);
+    const upcoming = held.filter((s) => s.starts_at > soonest);
     if (upcoming.length === held.length) return;
     // Too few left to be a choice: free them all, and `advance` holds a full set.
     if (upcoming.length < config.scheduling.minOptions) await releaseSlots(t, id, ["held"]);
     else
       await t.query(
-        "update interview_slots set status = 'released' where interview_id = $1 and status = 'held' and starts_at <= now()", [id],
+        "update interview_slots set status = 'released' where interview_id = $1 and status = 'held' and starts_at <= $2", [id, soonest],
       );
   });
 }
@@ -73,7 +74,7 @@ async function advance(db: Db, id: string): Promise<boolean> {
 
   if (i.status === "awaiting_candidate" && !i.offered_at && !i.flagged_at) {
     const held = slots.filter((s) => s.status === "held");
-    if (held.some((s) => s.starts_at <= new Date())) return false;
+    if (held.some((s) => s.starts_at <= hoursFromNow(config.scheduling.noticeHours))) return false;
     if (held.length) {
       const result = await deliver(db, {
         ...offerEmail(i),
@@ -93,8 +94,8 @@ async function advance(db: Db, id: string): Promise<boolean> {
     const asked = slots.filter((s) => s.status === "awaiting_interviewer");
     const quote = askedWith(i);
     // One email per question, however many of its times are left.
-    const question = i.requests.findLast((r) => r.proposed.length);
-    // A later time is answered from its calendar invite, which `addHolds` sends.
+    const { question } = questionOf(i);
+    // An invite is answered in Google Calendar. `addHolds` sends it.
     if (asked.length && question && !question.invite) {
       const result = await deliver(db, {
         ...approvalEmail(i, asked.map((s) => s.starts_at), quote),
@@ -104,6 +105,7 @@ async function advance(db: Db, id: string): Promise<boolean> {
     }
   }
   await tellAboutRefusal(db, i);
+  await tellAboutOffer(db, i);
   if (i.status === "confirmed" && !isPlaced(i.calendar_event_id)) await sendInvite(db, i);
   if (i.status === "cancelled" && i.calendar_event_id) await removeEvent(db, i);
   // Last, so a time is never free on the calendar before the invite is on it.
@@ -111,7 +113,7 @@ async function advance(db: Db, id: string): Promise<boolean> {
   return true;
 }
 
-/** The interviewer said no to a later time, so the candidate chooses again. */
+/** The interviewer said no in the calendar invite. */
 async function tellAboutRefusal(db: Db, i: Interview) {
   const request = i.requests.findLast((r) => r.refused_at);
   if (!request || request.told || !["awaiting_candidate", "confirmed"].includes(i.status)) return;
@@ -124,6 +126,23 @@ async function tellAboutRefusal(db: Db, i: Interview) {
   await db.tx(async (t) => {
     const now = await lockInterview(t, i.id);
     await saveRequests(t, i.id, now.requests.map((r) => (r.id === request.id ? { ...r, told: true } : r)));
+    if (result === "stuck") await needPerson(t, i.id, unsure(i.candidate_name));
+  });
+}
+
+/** The interviewer gave times of their own, so the candidate chooses one of those. */
+async function tellAboutOffer(db: Db, i: Interview) {
+  const offer = offerOf(i);
+  if (!offer || offer.told || i.status !== "awaiting_candidate") return;
+  const held = (await slotsOf(db, i.id)).filter((s) => s.status === "held");
+  if (!held.length) return;
+  const result = await deliver(db, {
+    ...offeredEmail(i, held.map((s) => s.starts_at)), to: i.candidate_email, dedupeKey: `offered:${offer.id}`, applicationId: i.application_id,
+  });
+  if (result === "sending") return;
+  await db.tx(async (t) => {
+    const now = await lockInterview(t, i.id);
+    await saveRequests(t, i.id, now.requests.map((r) => (r.id === offer.id ? { ...r, told: true } : r)));
     if (result === "stuck") await needPerson(t, i.id, unsure(i.candidate_name));
   });
 }
@@ -145,7 +164,7 @@ async function addHolds(db: Db, i: Interview) {
             booked
               ? `${i.candidate_name} would like to move the interview here from ${formatTime(booked.starts_at, i.interviewer_timezone)}.\n\n` +
                 "Answer Yes to move it. The candidate is then added to this event and the earlier one is cancelled. Answer No and nothing changes."
-              : `${i.candidate_name} could not find a time in the first two weeks and chose this one.\n\n` +
+              : `${i.candidate_name} chose this time.\n\n` +
                 "Answer Yes to book it. The candidate is then added to this event. Answer No and they will be asked to choose again.",
           attendees: [{ email: i.interviewer_email }],
         })).eventId
@@ -222,7 +241,7 @@ async function sendInvite(db: Db, i: Interview) {
     ...text,
     start: slot.starts_at,
     end: slot.ends_at,
-    // The interviewer's calendar was free, so they are down as Yes. The candidate's own Yes shows they saw it.
+    // The interviewer confirmed this time, so they are down as Yes. The candidate's own Yes shows they saw it.
     attendees: [{ email: i.candidate_email }, { email: i.interviewer_email, accepted: true }],
   });
   const [saved] = await db.query<{ status: string }>(

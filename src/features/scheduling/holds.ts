@@ -1,17 +1,20 @@
 import { calendar, type TimeRange } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
 import type { Db } from "@/lib/db";
-import { businessDays, freeTimes, HOURS, overlaps, rangeOf, spread, type Limits } from "./availability";
+import { businessDays, freeTimes, HOURS, hoursFromNow, overlaps, rangeOf, spread, type Limits } from "./availability";
 import { lockInterview, needPerson, type Interview } from "./store";
 
 /** Finding and reserving times. Google knows about other meetings; Postgres stops double bookings. */
 
-/** Free times by the interviewer's Google Calendar. Our own bookings are checked in `holdTimes`. */
-export async function findTimes(i: Interview, dayCount: number, limits: Limits[] = [], step = HOURS.step, hours: { start: number; end: number } = HOURS) {
+/** Free times by the interviewer's Google Calendar, from `notice` hours from now. Our own bookings are checked in `holdTimes`. */
+export async function findTimes(
+  i: Interview, dayCount: number, limits: Limits[] = [], step = HOURS.step, hours: { start: number; end: number } = HOURS, notice = config.scheduling.noticeHours,
+) {
   const timezone = i.interviewer_timezone;
   const days = businessDays(new Date(), dayCount, timezone);
   const busy = await calendar().busy(i.calendar_id, rangeOf(days, timezone, hours));
-  return freeTimes({ days, timezone, busy, limits, step, hours });
+  const from = hoursFromNow(notice);
+  return freeTimes({ days, timezone, busy, limits, step, hours }).filter((time) => time.start >= from);
 }
 
 /** The calendar Google will use. An empty setting means the default one, so the two must match. */
@@ -21,10 +24,10 @@ const calendarOf = (i: Interview) => {
   return [standard, (i.calendar_id || standard).toLowerCase()];
 };
 
-/** Times that are held or booked on this calendar, for any candidate. `mine` = held or booked for this interview. */
+/** Times that are held or booked on this calendar, for any candidate. `mine` = held for this interview. */
 export async function takenTimes(db: Db, i: Interview): Promise<(TimeRange & { mine: boolean })[]> {
   const rows = await db.query<{ starts_at: Date; ends_at: Date; mine: boolean }>(
-    `select s.starts_at, s.ends_at, s.interview_id = $3 and s.status in ('held', 'confirmed') as mine from interview_slots s join interviewers v on v.id = s.interviewer_id
+    `select s.starts_at, s.ends_at, s.interview_id = $3 and s.status = 'held' as mine from interview_slots s join interviewers v on v.id = s.interviewer_id
      where ${CALENDAR} = $2 and s.status <> 'released' and s.ends_at > now()`,
     [...calendarOf(i), i.id],
   );

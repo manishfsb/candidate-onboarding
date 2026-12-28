@@ -1,63 +1,143 @@
-import { approve, decline } from "./actions";
+import { Avatar } from "@/features/dashboard/icons";
+import { AutoRefresh } from "@/features/screening/auto-refresh";
+import { config } from "@/lib/config";
+import { approve, decline, offerOthers } from "./actions";
+import { outsideHours } from "./availability";
+import { ChooseForm } from "./choose-form";
+import { addDays, clock, roomFor, weekAfter } from "./clock";
 import { isInvited } from "./events";
 import { MessageForm, PickForm } from "./forms";
 import { When } from "./local-times";
+import type { OpenTimes } from "./open-times";
 import { MAX_MESSAGE } from "./reading";
-import { outsideHours } from "./availability";
-import { askedWith, type Interview, type Slot } from "./store";
+import { askedWith, interviewType, offerOf, questionOf, type Interview, type Slot } from "./store";
 import s from "./scheduling.module.css";
 
-export function InterviewerView({ interview: i, slots }: { interview: Interview; slots: Slot[] }) {
+const WORDS = {
+  title: "Or write when you can",
+  hint: "We look for free times that match and send them to the candidate.",
+  placeholder: "For example: any morning next week, or Thursday after 2 PM.",
+};
+
+/** The interviewer confirms one of the candidate's times, or gives times of their own. */
+export function InterviewerView({ interview: i, slots, options, taken, choosing, open: free }: {
+  interview: Interview; slots: Slot[];
+  /** The times they can still confirm. */
+  options: Slot[];
+  /** How many of the candidate's times were left out, because something else is on the calendar now. */
+  taken: number;
+  /** They are choosing times of their own. */
+  choosing: boolean;
+  /** Null when they are not choosing, or when Google did not answer. */
+  open: OpenTimes | null;
+}) {
   const zone = i.interviewer_timezone;
   const booked = slots.find((slot) => slot.status === "confirmed");
-  const asked = slots.filter((slot) => slot.status === "awaiting_interviewer" && slot.starts_at > new Date());
+  const inPipeline = ["shortlisted", "in_interview"].includes(i.application_status);
+  const { question } = questionOf(i);
   const message = askedWith(i);
-  const outside = asked.some((slot) => outsideHours(slot.starts_at, zone));
-  const open = ["shortlisted", "in_interview"].includes(i.application_status);
+  const range = (slot: Slot) => <When start={slot.starts_at.toISOString()} end={slot.ends_at.toISOString()} fallback={zone} />;
 
-  if (open && i.status === "confirmed" && booked)
+  if (inPipeline && slots.some((slot) => slot.status === "awaiting_interviewer" && slot.starts_at > new Date() && isInvited(i, slot.id)))
+    return (
+      <div className={s.page}>
+        <h1>Please answer the calendar invite</h1>
+        <p className={s.intro}>{i.candidate_name} chose a time and it is in your Google Calendar. Answer Yes to confirm it, or No if you cannot make it.</p>
+      </div>
+    );
+
+  if (inPipeline && i.status === "confirmed" && booked)
     return (
       <div className={s.page}>
         <h1>Interview booked</h1>
         <p className={s.intro}>{i.candidate_name}, {i.job_title}</p>
         <div className={s.booked}>
-          <strong><When start={booked.starts_at.toISOString()} end={booked.ends_at.toISOString()} fallback={zone} /></strong>
+          <strong>{range(booked)}</strong>
           <p>The invite is on your calendar and was sent to {i.candidate_name}.</p>
         </div>
       </div>
     );
 
-  if (open && asked.some((slot) => isInvited(i, slot.id)))
+  const sent = slots.filter((slot) => slot.status === "held");
+  if (inPipeline && i.status === "awaiting_candidate" && offerOf(i) && sent.length)
     return (
       <div className={s.page}>
-        <h1>Please answer the calendar invite</h1>
-        <p className={s.intro}>{i.candidate_name} chose a time and it is in your Google Calendar. Answer Yes to book it, or No and they will choose again.</p>
+        <h1>Waiting for {i.candidate_name}</h1>
+        <p role="status" className={s.notice}>We sent {i.candidate_name} these times. They choose one, and you then get the invite.</p>
+        <ul className={s.asked}>{sent.map((slot) => <li key={slot.id}>{range(slot)}</li>)}</ul>
       </div>
     );
 
-  if (!open || i.status !== "awaiting_interviewer" || !asked.length)
+  if (!inPipeline || i.status !== "awaiting_interviewer" || !question)
     return (
       <div className={s.page}>
         <h1>Nothing is waiting for your answer</h1>
-        <p className={s.intro}>If you just declined, we are looking for another time. We will email you if we need you again.</p>
+        <p className={s.intro}>We will email you if we need you again.</p>
       </div>
     );
 
+  if (i.requests.some((r) => !r.done && r.from === "interviewer"))
+    return (
+      <div className={s.page}>
+        <AutoRefresh />
+        <h1>We are reading your message</h1>
+        <p className={s.intro}>This takes a few seconds.</p>
+      </div>
+    );
+
+  const seen = slots.filter((slot) => slot.status === "awaiting_interviewer").map((slot) => slot.id);
+  const others = `${taken === 1 ? "One time is" : `${taken} times are`} no longer free on your calendar and ${taken === 1 ? "is" : "are"} left out.`;
+  if (!choosing)
+    return (
+      <div className={s.page}>
+        <h1>{options.length === 1 ? "Can you make this time?" : "Which time suits you?"}</h1>
+        <p className={s.intro}>
+          {interviewType(i.round)} with {i.candidate_name} for the {i.job_title} role. {options.length === 1 ? "This time is" : "These times are"} held on your calendar.
+          {options.some((slot) => outsideHours(slot.starts_at, zone)) && " Some are outside 9 AM to 5 PM, because of the time difference."}
+          {taken > 0 && ` ${others}`}
+        </p>
+        {message && <blockquote className={s.quote}>{message}</blockquote>}
+        <div className={s.section}>
+          <PickForm action={approve.bind(null, i.interviewer_token)} label="Confirm and send the invite" fallbackZone={zone}
+            options={options.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString(), end: slot.ends_at.toISOString() }))} />
+        </div>
+        <p className={s.divided}>None of these work? <a href="?other=1">Choose times that suit you</a></p>
+      </div>
+    );
+
+  const answer = i.requests.findLast((r) => r.from === "interviewer");
+  const unclear = answer && i.requests.indexOf(answer) > i.requests.indexOf(question);
+  const status = (
+    <p role="status" className={s.notice}>
+      {unclear ? "We could not match your message to free times. Please choose them on the calendar. A recruiter knows about it too."
+        : options.length ? `${i.candidate_name} gets your times by email and chooses one.`
+        : `${taken ? `Something else is on your calendar at the times ${i.candidate_name} chose.` : `It is too late for the times ${i.candidate_name} chose.`} Please choose others.`}
+    </p>
+  );
+  const box = { ...WORDS, action: decline.bind(null, i.interviewer_token), maxLength: MAX_MESSAGE, draft: unclear ? answer.text : "", after: answer?.id ?? "", seen: seen.join(",") };
+  const now = new Date();
+  const blocks = (times: OpenTimes["soon"] = []) =>
+    times.map((time) => ({ start: time.start.toISOString(), end: time.end.toISOString(), week: weekAfter(now, time.start, zone) }));
+  const [soon, later] = [blocks(free?.soon), blocks(free?.later)];
+  if (!soon.length && !later.length)
+    return (
+      <div className={s.page}>
+        <h1>When can you do it?</h1>
+        <p className={s.intro}>{interviewType(i.round)} with {i.candidate_name} for the {i.job_title} role.</p>
+        <p role="status" className={s.notice}>{free ? "Your calendar has no free time in the next four weeks." : "We could not read your calendar just now. Reload the page to try again, or write to us below."}</p>
+        <div className={s.divided}>
+          <MessageForm {...WORDS} action={box.action} label="Send" required seen={seen} fallbackZone={zone} maxLength={MAX_MESSAGE} />
+        </div>
+      </div>
+    );
+  const { minChoices, maxChoices, slotMinutes } = config.scheduling;
   return (
-    <div className={s.page}>
-      <h1>{i.candidate_name} asked for a different time</h1>
-      <p className={s.intro}>{i.job_title} interview. These times are free on your calendar and match the request.{outside && " Some are outside 9 AM to 5 PM, because of the time difference."}</p>
-      {message && <blockquote className={s.quote}>{message}</blockquote>}
-      <div className={s.section}>
-        <PickForm action={approve.bind(null, i.interviewer_token)} label="Approve and send the invite" fallbackZone={zone}
-          options={asked.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString(), end: slot.ends_at.toISOString() }))} />
-      </div>
-      <div className={s.divided}>
-        <MessageForm action={decline.bind(null, i.interviewer_token)} label="Decline these times" title="None of these work?"
-          hint="We will look for the next best time. Any limits you add here are used in the search."
-          placeholder="For example: I'm at an offsite on Thursday. Mornings are better." required={false} seen={asked.map((slot) => slot.id)}
-          fallbackZone={zone} maxLength={MAX_MESSAGE} />
-      </div>
-    </div>
+    <ChooseForm mode="offer" suggested={[]} soon={soon} later={later} firstDay={addDays(clock(now, zone).day, 1)}
+      action={offerOthers.bind(null, i.interviewer_token, question.id)}
+      me={{ name: i.interviewer_name, picture: <Avatar id={i.interviewer_id} /> }}
+      other={{ name: i.candidate_name, picture: <Avatar id={i.application_id} />, role: "Candidate" }}
+      least={Math.max(1, Math.min(minChoices, roomFor([...soon, ...later], slotMinutes)))} most={maxChoices}
+      title={`${interviewType(i.round)} - ${i.job_title}`} minutes={slotMinutes} fallbackZone={zone}
+      back={options.length ? `Back to the times ${i.candidate_name} chose` : null} status={status} box={box} />
   );
 }

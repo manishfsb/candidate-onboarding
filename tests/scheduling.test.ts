@@ -16,10 +16,10 @@ import { beginScheduling, cancelInterviews } from "@/features/scheduling";
 import { googleId, pendingId } from "@/features/scheduling/events";
 import { InterviewerView } from "@/features/scheduling/interviewer-view";
 import { runSchedulingJobs } from "@/features/scheduling/jobs";
-import { openTimes } from "@/features/scheduling/open-times";
+import { clashingSlots, openTimes } from "@/features/scheduling/open-times";
 import { schedulingParts } from "@/features/scheduling/panel";
 import { check } from "@/features/scheduling/reading";
-import { approveTime, askForTime, declineTimes, keepBooked, pickOpenTime, pickTime, ScheduleError } from "@/features/scheduling/respond";
+import { approveTime, askForTime, declineTimes, keepBooked, moveTime, offerTimes, pickTime, ScheduleError, sendTimes } from "@/features/scheduling/respond";
 import { heldDays } from "@/features/scheduling/held-days";
 import { looksAgain } from "@/features/scheduling/progress";
 import { settle } from "@/features/scheduling/settle";
@@ -76,6 +76,11 @@ vi.mock("@/lib/adapters/calendar", async () => {
       step("busy");
       const all: TimeRange[] = [...google.meetings, ...[...google.events.values()].filter((e) => e.calendarId === calendarId)];
       return all.filter((e) => e.start < range.end && e.end > range.start);
+    },
+    async clashes(calendarId, range, ignore) {
+      step("clashes");
+      return google.meetings.some((e) => overlaps(e, range)) ||
+        [...google.events.entries()].some(([id, e]) => e.calendarId === calendarId && !ignore.includes(id) && overlaps(e, range));
     },
     async createHold(calendarId, { key, title, start, end }) {
       step("hold");
@@ -157,6 +162,32 @@ const statusOf = async (n: number) =>
 async function offered(n = 3) {
   await beginScheduling(app(n));
   return current(n);
+}
+/** The first three suggested times, or this start and two suggested ones that do not touch it. */
+async function choice(i: Interview, start?: Date | string) {
+  const held = (await active(i)).map((s) => s.starts_at);
+  const at = start === undefined ? [] : [new Date(start)];
+  return [...at, ...held.filter((time) => at.every((a) => Math.abs(a.getTime() - time.getTime()) >= 45 * 60_000))].slice(0, 3).map((time) => time.toISOString());
+}
+const send = async (i: Interview, start?: Date | string, zone: string | null = null, note = "") =>
+  sendTimes(db, i.candidate_token, await choice(i, start), zone, note);
+/** The candidate sends times, and the interviewer confirms this one or the first. */
+async function agree(i: Interview, start?: Date | string, zone: string | null = null, note = "") {
+  await send(i, start, zone, note);
+  const asked = await active(i, "awaiting_interviewer");
+  await approveTime(db, i.interviewer_token, (start ? asked.find((s) => s.starts_at.getTime() === new Date(start).getTime())! : asked[0]).id);
+}
+/** What the interviewer sees, as the page builds it. */
+async function review(i: Interview, other = false) {
+  const now = (await findInterview(db, "id", i.id))!;
+  const slots = await slotsOf(db, i.id);
+  const asked = slots.filter((s) => s.status === "awaiting_interviewer");
+  const taken = await clashingSlots(now, asked);
+  const options = asked.filter((s) => !taken.has(s.id));
+  const choosing = now.status === "awaiting_interviewer" && (other || !options.length);
+  return renderToStaticMarkup(createElement(InterviewerView, {
+    interview: now, slots, options, taken: taken.size, choosing, open: choosing ? await openTimes(db, now, "interviewer") : null,
+  }));
 }
 /** Declines the times that are on the interviewer's page now. */
 const refuse = async (i: Interview, reason: string) =>
@@ -318,7 +349,7 @@ describe("offering times", () => {
     await db.query("update jobs set interview_rounds = 2 where id = (select job_id from applications where id = $1)", [app(6)]);
     const i = await offered(6);
     expect(i).toMatchObject({ round: 2, status: "awaiting_candidate" });
-    await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+    await agree(i);
     expect(await statusOf(6)).toBe("in_interview");
   });
 
@@ -333,7 +364,7 @@ describe("offering times", () => {
       // Starting again never opens another interview for the same round.
       await beginScheduling(app(3));
       expect(await interviewsOf(db, app(3))).toHaveLength(n + 1);
-      await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+      await agree(i);
       await settle(i.id);
       const [event] = [...google.events.values()].filter((e) => e.attendees.length);
       expect(event).toMatchObject({ calendarId, attendees: ["priya.nair@example.com", `${calendarId}@example.com`] });
@@ -402,10 +433,10 @@ describe("offering times", () => {
 });
 
 describe("choosing a time", () => {
-  it("books it, frees the rest and sends the invite", async () => {
+  it("sends several times, then books the confirmed one, frees the rest and sends the invite", async () => {
     const i = await offered();
     const [first, second] = await active(i);
-    await pickTime(db, i.candidate_token, first.id, "Europe/London");
+    await agree(i, first.starts_at, "Europe/London");
     expect(await statusOf(3)).toBe("in_interview");
     await settle(i.id);
     const after = await current(3);
@@ -424,8 +455,8 @@ describe("choosing a time", () => {
     vi.stubEnv("FIREFLIES_API_KEY", "key");
     try {
       const i = await offered();
-      expect((await mails("offer:%"))[0].body).toMatch(/AI notetaker, Fireflies.*unless you say no.*after you choose a time/);
-      await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+      expect((await mails("offer:%"))[0].body).toMatch(/AI notetaker, Fireflies.*unless you say no.*after you choose times/);
+      await agree(i);
       await settle(i.id);
       expect(google.invites).toEqual([expect.stringMatching(/AI notetaker, Fireflies.*with the same link/)]);
     } finally {
@@ -440,7 +471,7 @@ describe("choosing a time", () => {
     vi.stubEnv("FIREFLIES_API_KEY", "key");
     try {
       await db.query("insert into interview_steps (interview_id, step, done_at) values ($1, 'no_recording', now())", [i.id]);
-      await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+      await agree(i);
       await settle(i.id);
       expect(google.invites).toEqual([expect.stringMatching(/answer Yes/)]);
       expect(google.invites[0]).not.toMatch(/notetaker/i);
@@ -451,12 +482,16 @@ describe("choosing a time", () => {
 
   it("accepts a double click, refuses a second choice, and books once when both arrive together", async () => {
     const i = await offered();
-    const [first, second] = await active(i);
-    const results = await Promise.allSettled([first, second].map((s) => pickTime(db, i.candidate_token, s.id, null)));
+    const times = await choice(i);
+    await sendTimes(db, i.candidate_token, times, null);
+    await expect(sendTimes(db, i.candidate_token, [...times].reverse(), null)).resolves.toBe(i.id);
+    expect((await current(3)).requests).toHaveLength(1);
+    const [first, second] = await active(i, "awaiting_interviewer");
+    const results = await Promise.allSettled([first, second].map((s) => approveTime(db, i.interviewer_token, s.id)));
     expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
     const [chosen] = await active(i, "confirmed");
-    await expect(pickTime(db, i.candidate_token, chosen.id, null)).resolves.toBe(i.id);
-    await expect(pickTime(db, i.candidate_token, chosen.id === first.id ? second.id : first.id, null)).rejects.toThrow(/already confirmed/);
+    await expect(approveTime(db, i.interviewer_token, chosen.id)).resolves.toBe(i.id);
+    await expect(approveTime(db, i.interviewer_token, chosen.id === first.id ? second.id : first.id)).rejects.toThrow(/already confirmed/);
     // At once, both may ask Google, but for the same event. After that, nothing asks again.
     await Promise.all([settle(i.id), settle(i.id)]);
     expect(google.events.size).toBe(1);
@@ -471,19 +506,22 @@ describe("choosing a time", () => {
 
   it("refuses released, past, unknown and other people's times", async () => {
     const [a, b] = [await offered(3), await offered(4)];
-    const [[mine, past], [theirs]] = [await active(a), await active(b)];
+    for (const i of [a, b]) await send(i);
+    const [[mine, close], [theirs]] = [await active(a, "awaiting_interviewer"), await active(b, "awaiting_interviewer")];
     await db.query("update interview_slots set status = 'released' where id = $1", [mine.id]);
-    await db.query("update interview_slots set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where id = $1", [past.id]);
-    for (const slot of [mine.id, past.id, theirs.id, "not-an-id"])
-      await expect(pickTime(db, a.candidate_token, slot, null)).rejects.toThrow(ScheduleError);
-    await expect(pickTime(db, "wrong-token", theirs.id, null)).rejects.toThrow(/no longer open/);
-    // The interviewer's link cannot be used as the candidate's.
-    await expect(pickTime(db, b.interviewer_token, theirs.id, null)).rejects.toThrow(/no longer open/);
+    // Less than the time a candidate needs to notice the invite.
+    await db.query("update interview_slots set starts_at = now() + interval '3 hours', ends_at = now() + interval '4 hours' where id = $1", [close.id]);
+    for (const slot of [mine.id, close.id, theirs.id, "not-an-id"])
+      await expect(approveTime(db, a.interviewer_token, slot)).rejects.toThrow(ScheduleError);
+    await expect(approveTime(db, "wrong-token", theirs.id)).rejects.toThrow(/no longer open/);
+    // The candidate's link cannot confirm.
+    await expect(approveTime(db, b.candidate_token, theirs.id)).rejects.toThrow(/no longer open/);
+    await expect(pickTime(db, b.candidate_token, theirs.id, null)).rejects.toThrow(/waiting for/);
   });
 
   it("keeps the booking when Google fails, and sends the invite later", async () => {
     const i = await offered();
-    await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+    await agree(i);
     google.fail = (call) => call === "interview";
     await settle(i.id);
     expect(await current(3)).toMatchObject({ status: "confirmed", calendar_event_id: expect.stringMatching(/^pending:/), meet_link: null, attention: expect.stringMatching(/try again/) });
@@ -498,13 +536,12 @@ describe("asking for another time", () => {
   const text = "Could we do 10 to 12 instead?";
   const morning = (offset: number) => w({ from: day(offset), to: day(offset), start: "10:00", end: "12:00" });
 
-  it("asks the interviewer, keeps the first options, and books when approved", async () => {
+  it("asks the interviewer, frees the first options, and books when approved", async () => {
     const i = await offered();
-    const before = await active(i);
     claudeSays({ quote: "10 to 12", ok: [morning(8)] });
     const asked = await asks(i, text);
     expect(asked.status).toBe("awaiting_interviewer");
-    expect(await active(i)).toHaveLength(before.length);
+    expect(await active(i)).toEqual([]);
     const proposals = await active(i, "awaiting_interviewer");
     expect(proposals.length).toBeGreaterThan(0);
     for (const p of proposals) expect(clock(p.starts_at, NY).day).toBe(day(8));
@@ -532,56 +569,58 @@ describe("asking for another time", () => {
     expect(generateObject.mock.calls[0][0].prompt).toContain("Asia/Tokyo");
   });
 
-  it("points to a held time that already fits, without asking the interviewer", async () => {
+  it("asks about the held times first when they fit", async () => {
     const i = await offered();
-    const [slot] = await active(i);
+    const slot = (await active(i)).at(-1)!;
     const at = clock(slot.starts_at, NY);
     claudeSays({ quote: "that day", ok: [w({ from: at.day, to: at.day })] });
     const asked = await asks(i, "Any time that day");
-    expect(asked).toMatchObject({ status: "awaiting_candidate", attention: null });
-    expect(asked.requests[0].outcome).toMatch(/already hold a time that fits/);
-    expect(await mails("fits:%")).toHaveLength(1);
-    expect(await mails("approve:%")).toEqual([]);
+    expect(asked).toMatchObject({ status: "awaiting_interviewer", attention: null });
+    const times = await active(i, "awaiting_interviewer");
+    expect(times.map((s) => s.id)).toContain(slot.id);
+    expect(times.length).toBeLessThanOrEqual(5);
+    for (const time of times) expect(clock(time.starts_at, NY).day).toBe(at.day);
+    expect(await mails("approve:%")).toHaveLength(1);
   });
 
   it("uses the interviewer's reason and never suggests a declined time again", async () => {
     const i = await offered();
-    claudeSays({ quote: "10 to 12", ok: [morning(8), morning(9)] });
+    claudeSays({ quote: "10 to 12", ok: [8, 9].map((n) => w({ from: day(n), to: day(n), start: "09:00", end: "15:00" })) });
     await asks(i, text);
     const declined = await active(i, "awaiting_interviewer");
     claudeSays({ quote: "offsite", avoid: [w({ from: day(8), to: day(8) })] });
     await refuse(i, "I'm at an offsite that day");
     await settle(i.id);
-    const next = await active(i, "awaiting_interviewer");
+    const next = await active(i);
     expect(next.length).toBeGreaterThan(0);
     for (const n of next) {
       expect(clock(n.starts_at, NY).day).toBe(day(9));
       expect(declined.some((d) => d.starts_at < n.ends_at && d.ends_at > n.starts_at)).toBe(false);
     }
-    expect(await mails("approve:%")).toHaveLength(2);
+    // They have already said yes to these, so the candidate's choice is booked at once.
+    expect(await mails("approve:%")).toHaveLength(1);
+    expect(await mails("offered:%")).toHaveLength(1);
+    await pickTime(db, i.candidate_token, next[0].id, null);
+    expect((await current(3)).status).toBe("confirmed");
   });
 
-  it("tries the next best time after a decline without a usable reason, and stops after three", async () => {
+  it("needs days or hours from an interviewer who declines", async () => {
     const i = await offered();
-    claudeSays({ quote: "10 to 12", ok: [w({ from: day(6), to: day(12) })] });
-    await asks(i, text);
-    const refused = await active(i, "awaiting_interviewer");
-    await refuse(i, "");
-    await settle(i.id);
-    expect(generateObject).toHaveBeenCalledTimes(1);
-    expect((await current(3)).status).toBe("awaiting_interviewer");
-    for (const next of await active(i, "awaiting_interviewer"))
-      expect(refused.some((r) => r.starts_at < next.ends_at && r.ends_at > next.starts_at)).toBe(false);
+    await send(i);
+    await expect(refuse(i, " ")).rejects.toThrow(/Write which days/);
     claudeSays({ kind: "busy", quote: "busy" });
     await refuse(i, "busy");
     await settle(i.id);
-    expect((await current(3)).status).toBe("awaiting_interviewer");
-    await refuse(i, "");
+    // The recruiter knows, and the interviewer can still choose times on their page.
+    expect(await current(3)).toMatchObject({ status: "awaiting_interviewer", attention: expect.stringMatching(/not sure when they can/) });
+    expect(await review(i)).toMatch(/Choose times that suit you[\s\S]*could not match your message/);
+    expect(await mails("offered:%")).toEqual([]);
+    const { soon } = await openTimes(db, await current(3), "interviewer");
+    const starts = soon.slice(0, 3).map((b) => b.start.toISOString());
+    await offerTimes(db, i.interviewer_token, starts, (await current(3)).requests[0].id);
     await settle(i.id);
-    expect(await current(3)).toMatchObject({ status: "awaiting_candidate", attention: expect.stringMatching(/declined 3 times/) });
-    expect(await active(i, "awaiting_interviewer")).toEqual([]);
-    expect((await active(i)).length).toBeGreaterThanOrEqual(3);
-    await expect(refuse(i, "")).rejects.toThrow(/nothing waiting/i);
+    expect(await current(3)).toMatchObject({ status: "awaiting_candidate", attention: null });
+    expect(await mails("offered:%")).toHaveLength(1);
   });
 
   it("goes to the recruiter when nothing matches, and the first options still work", async () => {
@@ -589,7 +628,7 @@ describe("asking for another time", () => {
     claudeSays({ quote: "midnight", ok: [w({ start: "00:00", end: "01:00" })] });
     const asked = await asks(i, "Only at midnight");
     expect(asked).toMatchObject({ status: "awaiting_candidate", attention: expect.stringMatching(/No free time/) });
-    await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+    await agree(i);
     expect((await current(3)).attention).toBeNull();
   });
 
@@ -628,7 +667,7 @@ describe("asking for another time", () => {
     claudeSays({ quote: "10 to 12", ok: [morning(8)] });
     await asks(i, text);
     const [proposal] = await active(i, "awaiting_interviewer");
-    await expect(pickTime(db, i.candidate_token, (await active(i))[0].id, null)).rejects.toThrow(/waiting for Rachel/);
+    await expect(sendTimes(db, i.candidate_token, [proposal.starts_at.toISOString()].concat(day(9)), null)).rejects.toThrow(/waiting for Rachel/);
     // The interviewer's answer still counts.
     await approveTime(db, i.interviewer_token, proposal.id);
     await settle(i.id);
@@ -735,7 +774,7 @@ describe("reminders and flags", () => {
 
   it("does not remind someone who answered or who is waiting for a recruiter", async () => {
     const [a, b] = [await offered(3), await offered(4)];
-    await pickTime(db, a.candidate_token, (await active(a))[0].id, null);
+    await agree(a);
     claudeSays({ kind: "question", quote: "hi" });
     await asks(b, "hi");
     for (const i of [a, b]) await age(i, "offered_at", 60);
@@ -762,7 +801,7 @@ describe("reminders and flags", () => {
 describe("the calendar invite", () => {
   async function booked() {
     const i = await offered();
-    await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+    await agree(i);
     await settle(i.id);
     return i;
   }
@@ -801,7 +840,7 @@ describe("cancelling", () => {
     const i = await offered();
     await reject(3);
     const [slot] = await active(i);
-    await expect(pickTime(db, i.candidate_token, slot.id, null)).rejects.toThrow(/no longer open/);
+    await expect(sendTimes(db, i.candidate_token, [slot.starts_at.toISOString()], null)).rejects.toThrow(/no longer open/);
     await cancelInterviews(app(3));
     expect(google.events.size).toBe(0);
     expect(google.notified).toEqual([]);
@@ -811,7 +850,7 @@ describe("cancelling", () => {
 
   it("removes a booked interview and tells the candidate, later if Google was down", async () => {
     const i = await offered();
-    await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+    await agree(i);
     await settle(i.id);
     await reject(3);
     google.fail = (call) => call === "delete";
@@ -835,7 +874,7 @@ describe("cancelling", () => {
 
   it("lets a recruiter cancel a booked interview and start again", async () => {
     const i = await offered();
-    await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+    await agree(i);
     await settle(i.id);
     const form = new FormData();
     form.set("note", "Interviewer is ill");
@@ -854,8 +893,7 @@ describe("pages", () => {
     renderToStaticMarkup(createElement(CandidateView, {
       interview: (await findInterview(db, "id", i.id))!, slots: await slotsOf(db, i.id), open: await openTimes(db, (await findInterview(db, "id", i.id))!),
     }));
-  const interviewerPage = async (i: Interview) =>
-    renderToStaticMarkup(createElement(InterviewerView, { interview: (await findInterview(db, "id", i.id))!, slots: await slotsOf(db, i.id) }));
+  const interviewerPage = (i: Interview) => review(i);
   const panel = scheduling;
 
   it("shows each step to the right person", async () => {
@@ -877,9 +915,9 @@ describe("pages", () => {
   it("shows the recruiter only what can still be done, and keeps the messages of a cancelled interview", async () => {
     const i = await offered();
     expect((await schedulingParts(app(3))).past).toEqual({});
-    expect(await panel(3)).toMatch(/id="scheduling"[\s\S]*Waiting for Priya Nair to choose a time[\s\S]*Send new times[\s\S]*Cancel interview/);
+    expect(await panel(3)).toMatch(/id="scheduling"[\s\S]*Waiting for Priya Nair to choose times[\s\S]*Send new times[\s\S]*Cancel interview/);
     expect(await panel(3)).not.toMatch(/Check now|<summary>Cancel/);
-    await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
+    await agree(i, undefined, NY);
     // The card of the round already names the interviewer and the time.
     expect(await panel(3)).not.toMatch(/Recruiter Screen with|>confirmed</);
     expect(await panel(3)).toContain("Cancel interview");
@@ -932,7 +970,7 @@ describe("pages", () => {
 
 describe("review findings", () => {
   const book = async (i: Interview) => {
-    await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+    await agree(i);
     await settle(i.id);
   };
   const reject = (n: number) => transition(db, { applicationId: app(n), to: "rejected", actor: human, reason: "Not a fit" });
@@ -959,6 +997,29 @@ describe("review findings", () => {
       for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "");
     }
     expect(sent).toEqual([googleId(pendingId("hold:abc"))]);
+  });
+
+  it("asks Google about other events at a held time, and ignores our hold, free and declined ones", async () => {
+    const { calendar } = await vi.importActual<typeof import("@/lib/adapters/calendar")>("@/lib/adapters/calendar");
+    const db0 = (globalThis as unknown as { __db: unknown }).__db;
+    for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "x");
+    let items: object[] = [];
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ access_token: "t", expires_in: 3600, items })));
+    const clash = async (...found: object[]) => {
+      items = found;
+      return calendar().clashes(null, { start: new Date(), end: new Date(Date.now() + 1) }, ["ours"]);
+    };
+    try {
+      expect(await clash()).toBe(false);
+      expect(await clash({ id: "ours", status: "tentative" })).toBe(false);
+      expect(await clash({ id: "a", status: "confirmed", transparency: "transparent" })).toBe(false);
+      expect(await clash({ id: "a", status: "confirmed", attendees: [{ email: "x", self: true, responseStatus: "declined" }] })).toBe(false);
+      expect(await clash({ id: "ours", status: "tentative" }, { id: "a", status: "confirmed" })).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.stubGlobal("__db", db0);
+      for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "");
+    }
   });
 
   it.each(["hold", "interview"])("F1: removes a Google event whose answer was lost: %s", async (call) => {
@@ -1030,19 +1091,14 @@ describe("review findings", () => {
     expect((await current(3)).attention).toBeNull();
   });
 
-  it("F4: still reads a message that was waiting when the time was booked", async () => {
+  it("F4: reads a waiting message before it takes a choice", async () => {
     const i = await offered();
     await askForTime(db, i.candidate_token, "I need an interpreter", null);
+    await expect(send(i)).rejects.toThrow(/still working on your last message/);
     claudeSays({ kind: "accommodation", quote: "interpreter" });
+    await settle(i.id);
     await book(i);
     expect(await current(3)).toMatchObject({ status: "confirmed", attention: expect.stringMatching(/adjustment/) });
-    // A wish for another time is settled by the booking.
-    const other = await offered(4);
-    await askForTime(db, other.candidate_token, "mornings", null);
-    claudeSays({ quote: "mornings", ok: [w({ end: "12:00" })] });
-    await book(other);
-    expect(await current(4)).toMatchObject({ status: "confirmed", attention: null });
-    expect((await current(4)).requests.every((r) => r.done)).toBe(true);
   });
 
   it("F5: finds three times when the preferred hour would block two", () => {
@@ -1055,7 +1111,7 @@ describe("review findings", () => {
     expect(picks.map((p) => p.start)).toEqual([at("2027-01-04T09:30"), at("2027-01-04T10:30"), at("2027-01-05T14:00")]);
   });
 
-  it("F6: gives the page back to the candidate when the interviewer missed the times", async () => {
+  it("F6: asks the interviewer for other times when they missed these", async () => {
     const i = await offered();
     await ask(i);
     await db.query(
@@ -1063,10 +1119,13 @@ describe("review findings", () => {
        from (select id, row_number() over (order by starts_at) as n from interview_slots where interview_id = $1 and status = 'awaiting_interviewer') n where n.id = s.id`, [i.id]);
     await runSchedulingJobs();
     const after = await current(3);
-    expect(after).toMatchObject({ status: "awaiting_candidate", attention: expect.stringMatching(/did not answer before/) });
+    expect(after).toMatchObject({ status: "awaiting_interviewer", attention: expect.stringMatching(/did not answer before/) });
     expect(after.requests[0].outcome).toMatch(/did not answer in time/);
-    expect((await active(i)).length).toBeGreaterThanOrEqual(3);
-    await expect(askForTime(db, i.candidate_token, "Friday", null)).resolves.toBe(i.id);
+    expect(await review(i)).toMatch(/Choose times that suit you[\s\S]*It is too late for the times Priya Nair chose/);
+    // Told once, and never again after a recruiter handled it.
+    await markHandled(i.id);
+    await runSchedulingJobs();
+    expect((await current(3)).attention).toBeNull();
   });
 
   it.each([[1, "keeps the rest"], [3, "finds new ones"]])("F7: never emails a time that has passed (%i passed, %s)", async (passed) => {
@@ -1087,18 +1146,19 @@ describe("review findings", () => {
     expect(google.events.size).toBe(now.length);
   });
 
-  it("F8: an old tab cannot decline times it never showed", async () => {
+  it("F8: an old tab cannot answer a newer question", async () => {
     const i = await offered();
     await ask(i);
     const old = (await active(i, "awaiting_interviewer")).map((s) => s.id);
-    await refuse(i, "");
-    await settle(i.id);
+    const [{ id: question }] = (await current(3)).requests;
+    await sendNewTimes(i.id);
+    await send(i);
     const fresh = await active(i, "awaiting_interviewer");
-    expect(fresh.length).toBeGreaterThan(0);
-    await expect(declineTimes(db, i.interviewer_token, "", old)).rejects.toThrow(/have changed/);
+    await expect(declineTimes(db, i.interviewer_token, "Friday", old)).rejects.toThrow(/have changed/);
+    const free = (await openTimes(db, await current(3), "interviewer")).soon.slice(0, 3).map((b) => b.start.toISOString());
+    await expect(offerTimes(db, i.interviewer_token, free, question)).rejects.toThrow(/have changed/);
     expect(await active(i, "awaiting_interviewer")).toEqual(fresh);
-    expect(renderToStaticMarkup(createElement(InterviewerView, { interview: await current(3), slots: await slotsOf(db, i.id) })))
-      .toContain(`name="seen" value="${fresh.map((slot) => slot.id).join(",")}"`);
+    expect(await review(i, true)).toContain(`name="seen" value="${fresh.map((slot) => slot.id).join(",")}"`);
   });
 
   it("F9: asks a recruiter when it is not sure about an interviewer's limit", async () => {
@@ -1108,7 +1168,7 @@ describe("review findings", () => {
     await refuse(i, "I may be unavailable all next week");
     await settle(i.id);
     const after = await current(3);
-    expect(after).toMatchObject({ status: "awaiting_candidate", attention: expect.stringMatching(/not sure about/) });
+    expect(after).toMatchObject({ status: "awaiting_interviewer", attention: expect.stringMatching(/not sure when/) });
     expect(after.requests[1].reading?.confidence).toBe("low");
     expect(await active(i, "awaiting_interviewer")).toEqual([]);
   });
@@ -1127,18 +1187,29 @@ describe("review findings", () => {
     expect(await panelText(3)).toContain("Position paused");
   });
 
-  it("tells a recruiter once that the interviewer is silent, with one approval email per question", async () => {
+  it("reminds a silent interviewer once after 24 hours, then tells a recruiter once", async () => {
     const i = await offered();
-    const asked = await ask(i);
-    const old = asked.requests.map((r) => ({ ...r, at: new Date(Date.now() - 50 * 3_600_000).toISOString() }));
-    await db.query("update interviews set requests = $2 where id = $1", [i.id, JSON.stringify(old)]);
-    await runSchedulingJobs();
-    expect((await current(3)).attention).toMatch(/has not answered the time request/);
-    await markHandled(i.id);
-    const [first] = await active(i, "awaiting_interviewer");
-    await db.query("update interview_slots set status = 'released' where id = $1", [first.id]);
-    await runSchedulingJobs();
+    await send(i);
+    // The times are far enough away for the whole wait.
+    await db.query("update interview_slots set starts_at = starts_at + interval '14 days', ends_at = ends_at + interval '14 days' where interview_id = $1 and status = 'awaiting_interviewer'", [i.id]);
+    const back = async (hours: number) => {
+      const moved = (at?: string) => at && new Date(Date.parse(at) - hours * 3_600_000).toISOString();
+      const requests = (await current(3)).requests.map((r) => ({ ...r, at: moved(r.at), reminded_at: moved(r.reminded_at) }));
+      await db.query("update interviews set requests = $2 where id = $1", [i.id, JSON.stringify(requests)]);
+      await Promise.all([runSchedulingJobs(), runSchedulingJobs()]);
+      await runSchedulingJobs();
+    };
+    await back(23);
+    expect(await mails("remind:%")).toEqual([]);
+    await back(2);
+    expect(await mails("remind:%")).toMatchObject([{ recipient: "rachel.stone@example.com", subject: expect.stringMatching(/^Reminder: choose a time/) }]);
     expect((await current(3)).attention).toBeNull();
+    await back(25);
+    expect((await current(3)).attention).toMatch(/has not answered the time request or the reminder/);
+    await markHandled(i.id);
+    await back(25);
+    expect((await current(3)).attention).toBeNull();
+    expect(await mails("remind:%")).toHaveLength(1);
     expect(await mails("approve:%")).toHaveLength(1);
   });
 
@@ -1220,7 +1291,7 @@ describe("review findings", () => {
     claudeSays({ kind: "unclear", quote: "might be away" });
     await refuse(i, "I might be away for part of it");
     await settle(i.id);
-    expect(await current(3)).toMatchObject({ status: "awaiting_candidate", attention: expect.stringMatching(/not sure about/) });
+    expect(await current(3)).toMatchObject({ status: "awaiting_interviewer", attention: expect.stringMatching(/not sure when/) });
     expect(await panelText(3)).toContain("High confidence");
   });
 
@@ -1230,7 +1301,7 @@ describe("review findings", () => {
     await db.query("update interviews set offered_at = null where id = $1", [i.id]);
     await db.query("update interview_slots set status = 'released' where interview_id = $1 and status = 'awaiting_interviewer'", [i.id]);
     await runSchedulingJobs();
-    expect((await current(3)).status).toBe("awaiting_candidate");
+    expect(await current(3)).toMatchObject({ status: "awaiting_interviewer", attention: expect.stringMatching(/did not answer before/) });
   });
 
   it("F12: accepts a decline after one of the shown times has passed", async () => {
@@ -1239,7 +1310,7 @@ describe("review findings", () => {
     const [first, ...rest] = await active(i, "awaiting_interviewer");
     expect(rest.length).toBeGreaterThan(0);
     await db.query("update interview_slots set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where id = $1", [first.id]);
-    await expect(declineTimes(db, i.interviewer_token, "", rest.map((s) => s.id))).resolves.toBe(i.id);
+    await expect(declineTimes(db, i.interviewer_token, "Friday", rest.map((s) => s.id))).resolves.toBe(i.id);
   });
 
   it("F13: does not claim that new times were sent", async () => {
@@ -1289,7 +1360,7 @@ describe("review findings", () => {
     const i = await offered();
     claudeSays({ kind: "accommodation", quote: "interpreter" });
     await asks(i, "I need an interpreter");
-    await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+    await agree(i);
     expect(await page()).toContain("[refreshing]");
     google.fail = (call) => call === "interview";
     await settle(i.id);
@@ -1316,18 +1387,25 @@ describe("free times beyond the suggested ones", () => {
   const daysAfter = (i: Interview, at: Date) =>
     (Date.parse(clock(at, NY).day) - Date.parse(clock(i.offered_at!, NY).day)) / 86_400_000;
   const pick = async (i: Interview, start: Date, zone: string | null = null) => {
-    await pickOpenTime(db, i.candidate_token, start.toISOString(), zone);
+    await agree(i, start, zone);
     await settle(i.id);
     return current(3);
   };
   const event = () => [...google.events.values()].find((e) => e.calendarId === null && e.attendees.length > 0);
   /** Rachel has her own calendar, as in the live setup. */
   const separate = () => db.query("update interviewers set calendar_id = email where email like 'rachel%'");
+  /** An interview where one time was sent as a calendar invite, from before candidates sent several times. */
   const later = async () => {
     await separate();
     const i = await offered();
     const time = (await list(i)).later[3];
-    return { i, time, asked: await pick(i, time.start, "Europe/London") };
+    const [slot] = await db.query<{ id: string }>(
+      "insert into interview_slots (interview_id, interviewer_id, starts_at, ends_at, status) values ($1, $2, $3, $4, 'awaiting_interviewer') returning id",
+      [i.id, i.interviewer_id, time.start, time.end]);
+    const request = { id: slot.id, from: "candidate", text: "", at: new Date().toISOString(), done: true, reading: null, model: null, is_mock: false, outcome: "Asked.", proposed: [time.start.toISOString()], invite: slot.id };
+    await db.query("update interviews set status = 'awaiting_interviewer', requests = $2 where id = $1", [i.id, JSON.stringify([request])]);
+    await settle(i.id);
+    return { i, time, asked: await current(3) };
   };
 
   it("sends an email with a link and no list of times", async () => {
@@ -1357,7 +1435,9 @@ describe("free times beyond the suggested ones", () => {
 
   it("does not let a candidate's own suggestions cut a free day into pieces", async () => {
     const i = await offered();
-    const held = await active(i);
+    // The first day can start late, because of the 24 hours' notice.
+    const held = (await active(i)).filter((s) => s.starts_at.getTime() > Date.now() + 48 * 3_600_000);
+    expect(held.length).toBeGreaterThan(0);
     const { soon } = await blocks(i);
     for (const s of held) {
       const block = soon.find((b) => b.start <= s.starts_at && b.end >= s.ends_at)!;
@@ -1371,7 +1451,7 @@ describe("free times beyond the suggested ones", () => {
     const start = new Date(first.starts_at.getTime() + 15 * 60_000);
     const held = (await active(i)).length;
     google.meetings = [{ start: first.ends_at, end: new Date(first.ends_at.getTime() + 60 * 60_000) }];
-    await expect(pickOpenTime(db, i.candidate_token, start.toISOString(), null)).rejects.toThrow(/no longer available/);
+    await expect(send(i, start)).rejects.toThrow(/no longer available/);
     expect(await active(i)).toHaveLength(held);
     google.meetings = [];
     const after = await pick(i, start);
@@ -1387,14 +1467,14 @@ describe("free times beyond the suggested ones", () => {
     const that = (await blocks(i)).soon.filter((b) => clock(b.start, NY).day === day(6));
     expect(that).toEqual([{ start: at(12), end: at(13) }]);
     for (const start of [at(12, 30), at(14, 30), at(15, 30), at(16, 30)])
-      await expect(pickOpenTime(db, i.candidate_token, start.toISOString(), null)).rejects.toThrow(/no longer available/);
+      await expect(send(i, start)).rejects.toThrow(/no longer available/);
     expect((await pick(i, at(12, 15))).status).toBe("confirmed");
   });
 
   it("books the last start of the day", async () => {
     const i = await offered();
     const at = (h: number, m: number) => atClock(day(6), h * 60 + m, NY)!;
-    await expect(pickOpenTime(db, i.candidate_token, at(16, 30).toISOString(), null)).rejects.toThrow(/no longer available/);
+    await expect(send(i, at(16, 30))).rejects.toThrow(/no longer available/);
     expect((await pick(i, at(16, 15))).status).toBe("confirmed");
   });
 
@@ -1410,7 +1490,7 @@ describe("free times beyond the suggested ones", () => {
     expect(await list(i)).toEqual({ soon: [], later: [] });
   });
 
-  it("books a time in the first two weeks at once, with the interviewer down as Yes", async () => {
+  it("books the confirmed time with the interviewer down as Yes", async () => {
     const i = await offered();
     const { soon } = await list(i);
     const after = await pick(i, soon[7].start, "Europe/London");
@@ -1419,17 +1499,14 @@ describe("free times beyond the suggested ones", () => {
       start: soon[7].start, attendees: ["priya.nair@example.com", "rachel.stone@example.com"], accepted: ["rachel.stone@example.com"],
     })]);
     expect(await statusOf(3)).toBe("in_interview");
-    expect(await mails("approve:%")).toEqual([]);
-    // A second click, then a different choice.
-    await expect(pickOpenTime(db, i.candidate_token, soon[7].start.toISOString(), null)).resolves.toBe(i.id);
-    await expect(pickOpenTime(db, i.candidate_token, soon[20].start.toISOString(), null)).rejects.toThrow(/already confirmed/);
+    await expect(sendTimes(db, i.candidate_token, [soon[20], soon[24], soon[28]].map((t) => t.start.toISOString()), null)).rejects.toThrow(/already confirmed/);
   });
 
   it("gives one time to only one of two candidates who click together", async () => {
     const [a, b] = [await offered(3), await offered(4)];
     const free = (await list(b)).soon.map((t) => t.start.getTime());
     const time = (await list(a)).soon.find((t) => free.includes(t.start.getTime()))!;
-    const results = await Promise.allSettled([a, b].map((i) => pickOpenTime(db, i.candidate_token, time.start.toISOString(), null)));
+    const results = await Promise.allSettled([a, b].map((i) => send(i, time.start)));
     expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
     const loser = results[0].status === "rejected" ? a : b;
     expect((await active(loser)).length).toBeGreaterThanOrEqual(3);
@@ -1439,13 +1516,13 @@ describe("free times beyond the suggested ones", () => {
     const i = await offered();
     const { soon, later } = await list(i);
     google.meetings = [soon[5], later[5]];
-    for (const t of [soon[5], later[5]]) await expect(pickOpenTime(db, i.candidate_token, t.start.toISOString(), null)).rejects.toThrow(/no longer available/);
+    for (const t of [soon[5], later[5]]) await expect(send(i, t.start)).rejects.toThrow(/no longer available/);
     google.fail = (call) => call === "busy";
-    await expect(pickOpenTime(db, i.candidate_token, soon[9].start.toISOString(), null)).rejects.toThrow(/try again/);
+    await expect(send(i, soon[9].start)).rejects.toThrow(/try again/);
     google.fail = null;
     const odd = [new Date(soon[9].start.getTime() + 5 * 60_000).toISOString(), atClock(day(1), 6 * 60, NY)!.toISOString(), "2020-01-06T15:00:00Z", "nonsense", ""];
-    for (const start of odd) await expect(pickOpenTime(db, i.candidate_token, start, null)).rejects.toThrow(/no longer available/);
-    await expect(pickOpenTime(db, i.interviewer_token, soon[9].start.toISOString(), null)).rejects.toThrow(/no longer open/);
+    for (const start of odd) await expect(sendTimes(db, i.candidate_token, [start], null)).rejects.toThrow(/no longer available/);
+    await expect(sendTimes(db, i.interviewer_token, await choice(i), null)).rejects.toThrow(/no longer open/);
     expect((await current(3)).status).toBe("awaiting_candidate");
   });
 
@@ -1456,10 +1533,9 @@ describe("free times beyond the suggested ones", () => {
     expect((await active(i)).length).toBeGreaterThanOrEqual(3);
     expect(await mails("approve:%")).toEqual([]);
     expect(await statusOf(3)).toBe("shortlisted");
-    // Nothing changes until she answers, and a repeat click sends no second invite.
+    // Nothing changes until she answers.
     google.interviewer = "tentative";
     await runSchedulingJobs();
-    await pick(i, time.start);
     expect((await current(3)).status).toBe("awaiting_interviewer");
     expect(google.created.filter((key) => key.startsWith("confirm:"))).toHaveLength(1);
   });
@@ -1511,21 +1587,15 @@ describe("free times beyond the suggested ones", () => {
     expect([...free.soon, ...free.later].some((t) => overlaps(t, time))).toBe(false);
     // Another choice still works.
     google.interviewer = "needs_action";
-    expect((await pick(i, free.later[0].start)).status).toBe("awaiting_interviewer");
+    expect((await pick(i, free.later[0].start)).status).toBe("confirmed");
   });
 
-  it("tells a recruiter after three refusals and after 48 hours of silence", async () => {
+  it("tells a recruiter after 48 hours of silence", async () => {
     const { i } = await later();
     const old = (await current(3)).requests.map((r) => ({ ...r, at: new Date(Date.now() - 50 * 3_600_000).toISOString() }));
     await db.query("update interviews set requests = $2 where id = $1", [i.id, JSON.stringify(old)]);
     await runSchedulingJobs();
     expect((await current(3)).attention).toMatch(/has not answered/);
-    for (let n = 0; n < 3; n++) {
-      google.interviewer = "declined";
-      await runSchedulingJobs();
-      if (n < 2) await pick(i, (await list(i)).later[n * 5].start);
-    }
-    expect(await current(3)).toMatchObject({ status: "awaiting_candidate", attention: expect.stringMatching(/said no to 3 times/) });
   });
 
   it("tells the candidate when the time passes without an answer", async () => {
@@ -1537,12 +1607,10 @@ describe("free times beyond the suggested ones", () => {
     expect(event()).toBeUndefined();
   });
 
-  it.each(["suggested", "soon", "later"])("refuses another time while the interviewer is asked, also from an old tab: %s", async (kind) => {
+  it.each(["suggested", "soon", "later"] as const)("refuses another choice while the interviewer is asked, also from an old tab: %s", async (kind) => {
     const { i, time } = await later();
     const free = await list(i);
-    const second = kind === "suggested"
-      ? pickTime(db, i.candidate_token, (await active(i))[0].id, null)
-      : pickOpenTime(db, i.candidate_token, (kind === "soon" ? free.soon : free.later)[10].start.toISOString(), null);
+    const second = send(i, kind === "suggested" ? undefined : free[kind][10].start);
     await expect(second).rejects.toThrow(/waiting for Rachel/);
     await settle(i.id);
     // The interviewer still has the same invite, and heard nothing new.
@@ -1567,12 +1635,14 @@ describe("free times beyond the suggested ones", () => {
     }
   });
 
-  it("asks about one time when two are chosen at the same moment", async () => {
+  it("asks one question when two choices are sent at the same moment", async () => {
     const i = await offered();
     const times = (await list(i)).later;
-    const results = await Promise.allSettled([times[3], times[12]].map((t) => pickOpenTime(db, i.candidate_token, t.start.toISOString(), null)));
+    const results = await Promise.allSettled([times[3], times[12]].map((t) => send(i, t.start)));
     expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
-    expect(await active(i, "awaiting_interviewer")).toHaveLength(1);
+    expect(await active(i, "awaiting_interviewer")).toHaveLength(3);
+    await settle(i.id);
+    expect(await mails("approve:%")).toHaveLength(1);
   });
 
   it("shows no way to choose while waiting, and the calendar again after a No", async () => {
@@ -1600,12 +1670,12 @@ describe("free times beyond the suggested ones", () => {
     const [slot] = await active(i, "awaiting_interviewer");
     await expect(approveTime(db, i.interviewer_token, slot.id)).rejects.toThrow(/calendar invite/);
     await expect(refuse(i, "no")).rejects.toThrow(/calendar invite/);
-    expect(renderToStaticMarkup(createElement(InterviewerView, { interview: await current(3), slots: await slotsOf(db, i.id) }))).toMatch(/answer the calendar invite/);
+    expect(await review(i)).toMatch(/answer the calendar invite/);
   });
 
   it("prints a suggested time once, and no times for what is taken", async () => {
     const i = await offered();
-    const [slot] = await active(i);
+    const slot = (await active(i)).find((s) => s.starts_at.getTime() > Date.now() + 48 * 3_600_000)!;
     const at = (h: number) => atClock(clock(slot.starts_at, NY).day, h * 60, NY)!;
     await db.query("update interview_slots set starts_at = $2, ends_at = $3 where id = $1", [slot.id, at(9), new Date(at(9).getTime() + 45 * 60_000)]);
     google.events.clear();
@@ -1623,25 +1693,9 @@ describe("free times beyond the suggested ones", () => {
     const html = renderToStaticMarkup(createElement(CandidateView, { interview: i, slots: await slotsOf(db, i.id), open: await blocks(i) }));
     expect(html).toMatch(/<button type="button"[^>]*aria-label="Close"/);
     const closed = (unsent: boolean) => renderToStaticMarkup(createElement(Closed, { status: null, unsent, onReturn: () => {} }));
-    expect(closed(false)).toMatch(/No time booked yet[\s\S]*link in your email[\s\S]*Choose a time/);
+    expect(closed(false)).toMatch(/No times chosen yet[\s\S]*link in your email[\s\S]*Choose times/);
     expect(closed(false)).not.toContain("has not been sent");
     expect(closed(true)).toContain("has not been sent");
-  });
-
-  it("limits how many invites one link can cause", async () => {
-    const { i } = await later();
-    const times = (await list(i)).later;
-    const no = async () => {
-      google.interviewer = "declined";
-      await runSchedulingJobs();
-      google.interviewer = "needs_action";
-    };
-    for (let n = 0; n < 5; n++) {
-      await no();
-      await pick(i, times[n * 6].start);
-    }
-    await no();
-    await expect(pickOpenTime(db, i.candidate_token, times[40].start.toISOString(), null)).rejects.toThrow(/contact the recruiting team/);
   });
 
   it("does not send the reminder right after a refusal", async () => {
@@ -1664,9 +1718,9 @@ describe("free times beyond the suggested ones", () => {
     expect(page).toMatch(/Suggested times<[\s\S]*Other available times</);
     expect(page).toContain("<small>Week 1</small>");
     expect(page).not.toMatch(/Not available|has to confirm|Tick this/);
-    expect(html({ soon: [], later: free.later }, [])).toMatch(/<small>Week 3<[\s\S]*Rachel Stone has to confirm</);
+    expect(html({ soon: [], later: free.later }, [])).toMatch(/<small>Week 3<[\s\S]*Available times</);
     expect(html({ soon: [], later: free.later }, [])).not.toMatch(/Suggested times|Other available/);
-    expect(page).toMatch(/find a time that works for you\?/);
+    expect(page).toMatch(/find enough times that work for you\?/);
     expect(page).not.toContain("has to confirm</li>");
     // With nothing left in the first two weeks, the later ones are shown at once.
     expect(html({ soon: [], later: free.later }, [])).toMatch(/, free 9:00 AM/);
@@ -1693,17 +1747,17 @@ describe("the text box", () => {
   it("sends a note together with a suggested time, and a recruiter sees it", async () => {
     const i = await offered();
     claudeSays({ kind: "accommodation", quote: "live captions" });
-    await pickTime(db, i.candidate_token, (await active(i))[0].id, NY, " I need live captions ");
+    await agree(i, undefined, NY, " I need live captions ");
     expect(await page()).toMatch(/Your message[\s\S]*I need live captions[\s\S]*A recruiter will read/);
     await settle(i.id);
     const after = await current(3);
     expect(after).toMatchObject({ status: "confirmed", meet_link: expect.any(String), attention: expect.stringMatching(/needs an adjustment/) });
-    expect(after.requests).toMatchObject([{ text: "I need live captions", with_booking: true, done: true }]);
+    expect(after.requests).toMatchObject([{ text: "I need live captions", with_booking: true, done: true }, { picked: true, text: "" }]);
     const panel = (await scheduling(3)).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    expect(panel).toMatch(/Needs you\. Priya Nair needs an adjustment.*added a note when choosing a time.*I need live captions.*a request for an adjustment/);
+    expect(panel).toMatch(/Needs you\. Priya Nair needs an adjustment.*added a note when choosing times.*I need live captions.*a request for an adjustment/);
     // A second click does not send it again.
-    await pickTime(db, i.candidate_token, (await active(i, "confirmed"))[0].id, NY, "I need live captions");
-    expect((await current(3)).requests).toHaveLength(1);
+    await approveTime(db, i.interviewer_token, (await active(i, "confirmed"))[0].id);
+    expect((await current(3)).requests).toHaveLength(2);
     // Health details are for the recruiter, so they are not in the invite.
     expect(JSON.stringify([...google.events.values()])).not.toContain("captions");
   });
@@ -1712,7 +1766,7 @@ describe("the text box", () => {
     const i = await offered();
     claudeSays({ kind, quote: "Friday", ok: [w({ start: "09:00", end: "10:00" })] });
     const [slot] = await active(i);
-    await pickTime(db, i.candidate_token, slot.id, NY, "Friday is my birthday");
+    await agree(i, slot.starts_at, NY, "Friday is my birthday");
     await settle(i.id);
     expect(await current(3)).toMatchObject({ status: "confirmed", attention: expect.stringMatching(/added a note/) });
     expect((await active(i, "confirmed")).map((s) => s.id)).toEqual([slot.id]);
@@ -1721,30 +1775,31 @@ describe("the text box", () => {
   it("books the time even when Claude cannot read the note", async () => {
     const i = await offered();
     generateObject.mockRejectedValueOnce(new Error("overloaded"));
-    await pickOpenTime(db, i.candidate_token, startsIn((await blocks(i)).soon[1], 45)[0].toISOString(), NY, "captions please");
+    await agree(i, startsIn((await blocks(i)).soon[1], 45)[0], NY, "captions please");
     await settle(i.id);
     expect(await current(3)).toMatchObject({ status: "confirmed", meet_link: expect.any(String), attention: expect.stringMatching(/Claude could not read/) });
   });
 
-  it("keeps a later time waiting for the interviewer when a note comes with it", async () => {
+  it("keeps the times waiting for the interviewer when a note comes with it", async () => {
     const i = await offered();
     claudeSays({ kind: "accommodation", quote: "captions" });
     const start = startsIn((await blocks(i)).later[0], 45)[0];
-    await pickOpenTime(db, i.candidate_token, start.toISOString(), NY, "captions please");
+    await send(i, start, NY, "captions please");
     // The page is not blocked while the note is read.
     expect(await page()).toMatch(/We asked Rachel Stone to confirm[\s\S]*captions please/);
     await settle(i.id);
     expect(await current(3)).toMatchObject({ status: "awaiting_interviewer", attention: expect.stringMatching(/adjustment/) });
-    expect((await active(i, "awaiting_interviewer")).map((s) => s.starts_at)).toEqual([start]);
-    expect(JSON.stringify([...google.events.values()])).not.toContain("captions");
-    google.interviewer = "accepted";
-    await runSchedulingJobs();
+    expect((await active(i, "awaiting_interviewer")).map((s) => s.starts_at)).toContainEqual(start);
+    // Not the interviewer either: it can be about someone's health.
+    expect(JSON.stringify([...google.events.values(), await mails("approve:%"), await review(i)])).not.toContain("captions");
+    await approveTime(db, i.interviewer_token, (await active(i, "awaiting_interviewer"))[0].id);
+    await settle(i.id);
     expect(await current(3)).toMatchObject({ status: "confirmed", attention: expect.stringMatching(/adjustment/) });
   });
 
   it("refuses a note that is too long before anything is booked", async () => {
     const i = await offered();
-    await expect(pickTime(db, i.candidate_token, (await active(i))[0].id, NY, "x".repeat(1001))).rejects.toThrow(/under 1,000/);
+    await expect(send(i, undefined, NY, "x".repeat(1001))).rejects.toThrow(/under 1,000/);
     expect((await current(3)).status).toBe("awaiting_candidate");
   });
 
@@ -1764,7 +1819,7 @@ describe("the text box", () => {
     const i = await offered();
     await nepal(i, { start: "07:00", end: "09:00" });
     const starts = await localStarts(i);
-    expect(starts).toHaveLength(3);
+    expect(starts).toHaveLength(5);
     for (const start of starts) expect(start >= 7 && start <= 8.25, String(start)).toBe(true);
     for (const slot of await active(i, "awaiting_interviewer")) expect(clock(slot.ends_at, NY).minutes).toBeLessThanOrEqual(22 * 60);
     expect((await mails("approve:%"))[0].body).toMatch(/outside 9 AM to 5 PM, because of the time difference with Nepal/);
@@ -1781,10 +1836,6 @@ describe("the text box", () => {
 
   it("stays inside working hours when those suit, or when both are in the same time zone", async () => {
     const i = await offered();
-    // A suggested time already suits an evening in Nepal, so nobody has to be asked.
-    expect(await nepal(i, { start: "19:00", end: "22:00" })).toMatchObject({ status: "awaiting_candidate", attention: null });
-    expect(await mails("fits:%")).toHaveLength(1);
-    // The suggested times do not reach this day.
     await nepal(i, { from: day(8), to: day(8), start: "19:00", end: "22:00" });
     expect(await active(i, "awaiting_interviewer")).not.toHaveLength(0);
     for (const slot of await active(i, "awaiting_interviewer")) expect(clock(slot.starts_at, NY).minutes).toBeGreaterThanOrEqual(9 * 60);
@@ -1811,14 +1862,20 @@ describe("moving a booked interview", () => {
   const booked = async (n = 3) => {
     const i = await offered(n);
     const slot = (await active(i)).findLast((s) => s.starts_at.getTime() > Date.now() + 48 * 3_600_000)!;
-    await pickTime(db, i.candidate_token, slot.id, NY);
+    await agree(i, slot.starts_at, NY);
     await settle(i.id);
     google.notified = [];
     return { i, slot, event: (await current(n)).calendar_event_id! };
   };
+  /** Asks for another time. The interviewer then has a calendar invite to answer. */
   const move = async (i: Interview, at: Date, note = "") => {
-    await pickOpenTime(db, i.candidate_token, at.toISOString(), NY, note, true);
+    await moveTime(db, i.candidate_token, at.toISOString(), NY, note);
     await settle(i.id);
+  };
+  const sayYes = async () => {
+    google.interviewer = "accepted";
+    await runSchedulingJobs();
+    google.interviewer = "needs_action";
   };
   /** A free start that does not touch the booked time. */
   const elsewhere = async (i: Interview, from: TimeRange, part: "soon" | "later" = "soon", hoursAway = 0) =>
@@ -1834,10 +1891,11 @@ describe("moving a booked interview", () => {
     await db.query("update interviews set candidate_rsvp = 'accepted' where id = $1", [i.id]);
     const at = await elsewhere(i, rangeOfSlot(slot));
     await move(i, at, "I need captions");
+    await sayYes();
     const after = await current(3);
     expect(after).toMatchObject({ status: "confirmed", candidate_rsvp: "needs_action", meet_link: expect.any(String) });
     expect((await active(i, "confirmed")).map((s) => s.starts_at)).toEqual([at]);
-    expect([...google.events.values()]).toMatchObject([{ start: at, attendees: [i.candidate_email, i.interviewer_email], accepted: [i.interviewer_email] }]);
+    expect([...google.events.values()]).toMatchObject([{ start: at, attendees: [i.interviewer_email, i.candidate_email] }]);
     // Both guests hear that the old one is off.
     expect(google.notified).toEqual([event]);
     expect(after.requests.find((r) => r.moved_from)).toMatchObject({ moved_from: slot.starts_at.toISOString(), outcome: expect.stringMatching(/^Moved from .* to /) });
@@ -1849,15 +1907,12 @@ describe("moving a booked interview", () => {
     expect(has(free, at)).toBe(false);
   });
 
-  it("can move by half an hour, into part of its own time", async () => {
+  it("does not offer a time that overlaps the booking, because the booking stays until the interviewer confirms", async () => {
     const { i, slot } = await booked();
-    const at = [30, -30, 15, -15].map((m) => new Date(slot.starts_at.getTime() + m * 60_000));
-    const free = (await blocks(i)).soon;
-    const near = at.find((time) => has(free, time))!;
-    expect(near).toBeDefined();
-    await move(i, near);
-    expect((await active(i, "confirmed")).map((s) => s.starts_at)).toEqual([near]);
-    expect(google.events.size).toBe(1);
+    const near = new Date(slot.starts_at.getTime() + 30 * 60_000);
+    expect(has((await blocks(i)).soon, near)).toBe(false);
+    await expect(move(i, near)).rejects.toThrow(/no longer available/);
+    expect((await active(i, "confirmed")).map((s) => s.id)).toEqual([slot.id]);
   });
 
   it("never offers times that are held or booked for someone else", async () => {
@@ -1876,11 +1931,13 @@ describe("moving a booked interview", () => {
     const { i, slot, event } = await booked();
     const at = await elsewhere(i, rangeOfSlot(slot));
     const other = await offered(4);
+    const free = await choice(other, at);
     // Taken after the calendar was read and before the move is saved.
     await db.query("update interview_slots set status = 'released' where interview_id = $1", [other.id]);
+    await settle(other.id);
     const results = await Promise.allSettled([
-      pickOpenTime(db, other.candidate_token, at.toISOString(), NY),
-      pickOpenTime(db, i.candidate_token, at.toISOString(), NY, "", true),
+      sendTimes(db, other.candidate_token, free, NY),
+      moveTime(db, i.candidate_token, at.toISOString(), NY),
     ]);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     await settle(i.id); await settle(other.id);
@@ -1891,7 +1948,7 @@ describe("moving a booked interview", () => {
       expect((await current(3)).calendar_event_id).toBe(event);
       expect(google.notified).toEqual([]);
     }
-    const all = await db.query<{ n: number }>("select count(*)::int as n from interview_slots where starts_at = $1 and status = 'confirmed'", [at]);
+    const all = await db.query<{ n: number }>("select count(*)::int as n from interview_slots where starts_at = $1 and status = 'awaiting_interviewer'", [at]);
     expect(all[0].n).toBe(1);
   });
 
@@ -1907,18 +1964,19 @@ describe("moving a booked interview", () => {
       await db.query("insert into interview_slots (interview_id, interviewer_id, starts_at, ends_at, status) values ($1, $2, $3::timestamptz, $3::timestamptz + interval '45 minutes', 'confirmed')", [other.id, other.interviewer_id, at]);
       return [];
     });
-    await expect(pickOpenTime(db, i.candidate_token, at.toISOString(), NY, "", true)).rejects.toThrow(/no longer available/);
+    await expect(moveTime(db, i.candidate_token, at.toISOString(), NY)).rejects.toThrow(/no longer available/);
     spy.mockRestore();
     expect((await active(i, "confirmed")).map((s) => s.id)).toEqual([slot.id]);
-    expect(await current(3)).toMatchObject({ calendar_event_id: event, meet_link: expect.any(String), requests: [] });
+    expect(await current(3)).toMatchObject({ calendar_event_id: event, meet_link: expect.any(String), requests: [{ picked: true }] });
   });
 
   it.each(["fails", "answer is lost"])("finishes later when Google %s, and leaves one event", async (how) => {
     const { i, slot, event } = await booked();
     const at = await elsewhere(i, rangeOfSlot(slot));
-    if (how === "fails") google.fail = (call) => call === "interview";
-    else google.loseAnswer = "interview";
     await move(i, at);
+    if (how === "fails") google.fail = (call) => call === "guest";
+    else google.loseAnswer = "guest";
+    await sayYes();
     // The old invite stays until the new one is out, so nobody is left without one.
     expect(google.events.has(event)).toBe(true);
     expect((await active(i, "confirmed")).map((s) => s.starts_at)).toEqual([at]);
@@ -1931,8 +1989,9 @@ describe("moving a booked interview", () => {
 
   it("removes the old invite later when only that step fails", async () => {
     const { i, slot, event } = await booked();
-    google.fail = (call) => call === "delete";
     await move(i, await elsewhere(i, rangeOfSlot(slot)));
+    google.fail = (call) => call === "delete";
+    await sayYes();
     expect(google.events.size).toBe(2);
     google.fail = null;
     await runSchedulingJobs();
@@ -1975,6 +2034,17 @@ describe("moving a booked interview", () => {
     expect(has((await blocks(i)).later, at)).toBe(false);
   });
 
+  it("tells a recruiter after three refused moves", async () => {
+    const { i, slot } = await booked();
+    for (let n = 0; n < 3; n++) {
+      await move(i, await elsewhere(i, rangeOfSlot(slot), "later"));
+      google.interviewer = "declined";
+      await runSchedulingJobs();
+      google.interviewer = "needs_action";
+    }
+    expect(await current(3)).toMatchObject({ status: "confirmed", attention: expect.stringMatching(/said no to 3 times/) });
+  });
+
   it("lets the candidate keep the current time, but not pick a third one, while the interviewer is asked", async () => {
     const { i, slot, event } = await askLater();
     await keepBooked(db, i.candidate_token, (await active(i, "awaiting_interviewer"))[0].id);
@@ -1993,6 +2063,7 @@ describe("moving a booked interview", () => {
     }
     await keepBooked(db, i.candidate_token, (await active(i, "awaiting_interviewer"))[0].id);
     await move(i, near);
+    await sayYes();
     expect([...google.events.values()].map((e) => e.start)).toEqual([near]);
     expect(await active(i, "awaiting_interviewer")).toEqual([]);
   });
@@ -2048,9 +2119,11 @@ describe("moving a booked interview", () => {
       expect(google.invites.at(-1)).toMatch(/AI notetaker/);
       await chooseRecording(i.candidate_token, false);
       await move(i, await elsewhere(i, rangeOfSlot(slot)));
-      expect(google.invites).toHaveLength(2);
-      expect(google.invites[1]).toMatch(/This is a new time/);
-      expect(google.invites[1]).not.toMatch(/notetaker/i);
+      await sayYes();
+      // The booking, the question to the interviewer, then the text for both.
+      expect(google.invites).toHaveLength(3);
+      expect(google.invites[2]).toMatch(/This is a new time/);
+      expect(google.invites[2]).not.toMatch(/notetaker/i);
     } finally {
       vi.stubEnv("FIREFLIES_API_KEY", "");
     }
@@ -2060,15 +2133,18 @@ describe("moving a booked interview", () => {
     const { i, slot } = await booked();
     const at = await elsewhere(i, rangeOfSlot(slot));
     // The first page, still open from before the booking.
-    await expect(pickOpenTime(db, i.candidate_token, at.toISOString(), NY)).rejects.toThrow(/already confirmed/);
+    await expect(sendTimes(db, i.candidate_token, [at.toISOString()], NY)).rejects.toThrow(/already confirmed/);
     // A time under 24 hours away could not be moved again, whatever time of day this runs.
     const next = async () => elsewhere(i, rangeOfSlot((await active(i, "confirmed"))[0]), "soon", 25);
-    for (let n = 0; n < 3; n++) await move(i, await next());
+    for (let n = 0; n < 3; n++) {
+      await move(i, await next());
+      await sayYes();
+    }
     await expect(move(i, await next())).rejects.toThrow(/already moved 3 times/);
     const { i: soon, slot: near } = await booked(4);
     const free = await elsewhere(soon, rangeOfSlot(near));
     await db.query("update interview_slots set starts_at = now() + interval '23 hours', ends_at = now() + interval '23 hours 45 minutes' where id = $1", [near.id]);
-    await expect(pickOpenTime(db, soon.candidate_token, free.toISOString(), NY, "", true)).rejects.toThrow(/until 24 hours before/);
+    await expect(moveTime(db, soon.candidate_token, free.toISOString(), NY)).rejects.toThrow(/until 24 hours before/);
     expect(await page(false, 4)).not.toContain("Change the time");
   });
 
@@ -2078,7 +2154,7 @@ describe("moving a booked interview", () => {
     expect(first).toMatch(/Your interview is booked[\s\S]*Change the time/);
     const change = await page(true);
     expect(change).toMatch(/Change your interview time[\s\S]*stays booked until you have a new time/);
-    expect(change).toMatch(/Your current time[\s\S]*Move to this time/);
+    expect(change).toMatch(/Your current time[\s\S]*Ask Rachel to confirm/);
     expect(change).toContain('name="move" value="1"');
     expect(change).not.toContain("Suggested time");
     expect(change).not.toContain(i.interviewer_token);
@@ -2132,7 +2208,7 @@ describe("the timeline and the held times", () => {
   it("announces new times when every held time passes before the reminder", async () => {
     const i = await offered();
     await db.query("update interview_slots set status = 'released' where interview_id = $1 and id <> $2", [i.id, (await active(i))[0].id]);
-    await db.query("update interview_slots set starts_at = now() + interval '5 hours', ends_at = now() + interval '6 hours' where interview_id = $1 and status = 'held'", [i.id]);
+    await db.query("update interview_slots set starts_at = now() + interval '29 hours', ends_at = now() + interval '30 hours' where interview_id = $1 and status = 'held'", [i.id]);
     expect(await labels(i)).toEqual(["Times sent", "(New times)"]);
     expect(await hoursLeft(i)).toBeCloseTo(5, 1);
   });
@@ -2141,7 +2217,7 @@ describe("the timeline and the held times", () => {
     const i = await offered();
     claudeSays({ quote: "10 to 12", ok: [w({ from: day(8), to: day(8), start: "10:00", end: "12:00" })] });
     await asks(i, "10 to 12 please");
-    expect(await labels(i)).toEqual(["Times sent", "Replied", "Asked Rachel", "(Needs you)"]);
+    expect(await labels(i)).toEqual(["Times sent", "Replied", "Asked Rachel", "(Reminder)"]);
     const [asked] = await active(i, "awaiting_interviewer");
     await approveTime(db, i.interviewer_token, asked.id);
     await settle(i.id);
@@ -2154,12 +2230,12 @@ describe("the timeline and the held times", () => {
 
   it("does not invent a time for a booking that has none", async () => {
     const i = await offered();
-    await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
+    await agree(i, undefined, NY);
     await settle(i.id);
     expect((await steps(i)).find((s) => s.label === "Booked")!.at).toBeInstanceOf(Date);
     // Only the first interview moves the candidate to another stage, so later ones have no saved time.
     await db.query("update interviews set round = 2 where id = $1", [i.id]);
-    expect(await labels(i)).toEqual(["Times sent", "(Interview booked)"]);
+    expect(await labels(i)).toEqual(["Times sent", "Times chosen", "(Interview booked)"]);
   });
 
   it("does not claim an order between a reply and a later booking without a saved time", async () => {
@@ -2167,24 +2243,24 @@ describe("the timeline and the held times", () => {
     await db.query("update interviews set round = 2 where id = $1", [i.id]);
     claudeSays({ kind: "question", quote: "Is it on video?" });
     await asks(i, "Is it on video?");
-    await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
+    await agree(i, undefined, NY);
     await settle(i.id);
-    expect(await labels(i)).toEqual(["Times sent", "Replied", "(Interview booked)"]);
+    expect(await labels(i)).toEqual(["Times sent", "Replied", "Times chosen", "(Interview booked)"]);
   });
 
   it("follows a wish to move that the interviewer refuses, as the timed job does", async () => {
     const i = await offered();
-    await pickTime(db, i.candidate_token, (await active(i)).at(-1)!.id, NY);
+    await agree(i, (await active(i)).at(-1)!.starts_at, NY);
     await settle(i.id);
     await db.query("update interview_slots set starts_at = starts_at + interval '7 days', ends_at = ends_at + interval '7 days' where interview_id = $1 and status = 'confirmed'", [i.id]);
     const { later: free } = await openTimes(db, (await findInterview(db, "id", i.id))!);
-    await pickOpenTime(db, i.candidate_token, startsIn(free.at(-1)!, 45)[0].toISOString(), NY, "", true);
+    await moveTime(db, i.candidate_token, startsIn(free.at(-1)!, 45)[0].toISOString(), NY);
     await settle(i.id);
-    expect(await labels(i)).toEqual(["Times sent", "Booked", "Later time picked", "(Needs you)"]);
+    expect(await labels(i)).toEqual(["Times sent", "Times chosen", "Booked", "New time picked", "(Needs you)"]);
     expect(await hoursLeft(i)).toBeCloseTo(48, 1);
     google.interviewer = "declined";
     await runSchedulingJobs();
-    expect(await labels(i)).toEqual(["Times sent", "Booked", "Later time picked", "Not confirmed", "(Interview)"]);
+    expect(await labels(i)).toEqual(["Times sent", "Times chosen", "Booked", "New time picked", "Not confirmed", "(Interview)"]);
   });
 
   it("shows held times as a calendar instead of a list, and none after the booking", async () => {
@@ -2194,7 +2270,7 @@ describe("the timeline and the held times", () => {
     expect(html).toMatch(/Next: <\/span>Reminder<\/strong><span><time[^>]*>in /);
     // Every time that is shown names its time zone.
     expect(html).toMatch(/Times sent<\/strong><span><time[^>]*>\w+ \d+, \d+:\d\d [AP]M UTC</);
-    await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
+    await agree(i, undefined, NY);
     expect(await scheduling(3)).not.toContain("Times on the calendar");
   });
 
@@ -2216,5 +2292,208 @@ describe("the timeline and the held times", () => {
     // Weeks apart: only the days with a time are drawn, with a mark where days are missing.
     const far = heldDays([slot("a", "2027-01-05T15:00:00Z"), slot("b", "2027-01-28T15:00:00Z")], NY);
     expect(far.days.map((d) => [d.day, d.skipped])).toEqual([["2027-01-05", false], ["2027-01-28", true]]);
+  });
+});
+
+describe("several times from the candidate, then from the interviewer", () => {
+  const HOUR = 3_600_000;
+  const isos = (slots: { starts_at: Date }[]) => slots.map((s) => s.starts_at.toISOString());
+  const free = async (by: "candidate" | "interviewer" = "candidate") => {
+    const { soon, later } = await openTimes(db, await current(3), by);
+    return [...soon, ...later].flatMap((b) => startsIn(b, 45)).filter((at) => at.getUTCMinutes() === 0);
+  };
+  const page = async () => {
+    const i = await current(3);
+    return renderToStaticMarkup(createElement(CandidateView, {
+      interview: i, slots: await slotsOf(db, i.id), open: i.status === "awaiting_candidate" ? await openTimes(db, i) : null,
+    }));
+  };
+  const question = async () => (await current(3)).requests.findLast((r) => r.picked)!.id;
+  /** The candidate sent times, and the interviewer answered with their own. */
+  const offeredBack = async () => {
+    const i = await offered();
+    await send(i);
+    await settle(i.id);
+    const starts = (await free("interviewer")).slice(0, 12).filter((_, n) => n % 4 === 0).map((at) => at.toISOString());
+    await offerTimes(db, i.interviewer_token, starts, await question());
+    await settle(i.id);
+    return { i, starts };
+  };
+
+  it("emails the interviewer once with every time, earliest first, and holds only those", async () => {
+    const i = await offered();
+    const times = (await choice(i)).reverse();
+    await sendTimes(db, i.candidate_token, times, NY);
+    await settle(i.id);
+    const asked = await active(i, "awaiting_interviewer");
+    expect(isos(asked)).toEqual([...times].sort());
+    expect(await active(i)).toEqual([]);
+    expect([...google.events.values()].map((e) => e.start.toISOString()).sort()).toEqual(isos(asked));
+    const [mail, ...more] = await mails("approve:%");
+    expect(more).toEqual([]);
+    expect(mail.recipient).toBe("rachel.stone@example.com");
+    expect(mail.body.match(/^- /gm)).toHaveLength(3);
+    expect(await statusOf(3)).toBe("shortlisted");
+    // The candidate cannot confirm it themselves.
+    await expect(pickTime(db, i.candidate_token, asked[0].id, NY)).rejects.toThrow(/waiting for Rachel/);
+    expect(await page()).toMatch(/Waiting for Rachel Stone[\s\S]*one of these times/);
+    expect(await page()).not.toMatch(/<button|<form/);
+  });
+
+  it("refuses too few, too many, overlapping and too early times, and changes nothing", async () => {
+    const i = await offered();
+    const held = await active(i);
+    const all = (await free()).map((at) => at.toISOString());
+    const at = (iso: string, minutes: number) => new Date(Date.parse(iso) + minutes * 60_000).toISOString();
+    const soonest = new Date(Math.ceil((Date.now() + 23 * HOUR) / 900_000) * 900_000).toISOString();
+    const tries: [string[], RegExp][] = [
+      [all.slice(0, 2), /at least 3/], [[all[0], all[0], all[0]], /at least 3/], [all.slice(0, 6), /at most 5/],
+      [[all[8], at(all[8], 30), all[20]], /overlap/], [[soonest, all[8], all[20]], /no longer available/],
+    ];
+    for (const [times, problem] of tries) await expect(sendTimes(db, i.candidate_token, times, NY)).rejects.toThrow(problem);
+    expect(await active(i)).toEqual(held);
+    expect((await current(3)).status).toBe("awaiting_candidate");
+    // A suggested time alone cannot be booked past the interviewer either.
+    await expect(pickTime(db, i.candidate_token, held[0].id, NY)).rejects.toThrow(/at least 3 times/);
+  });
+
+  it("accepts fewer when the calendar has no room for three", async () => {
+    const i = await offered();
+    const [slot] = (await active(i)).slice(-1);
+    await db.query("update interview_slots set status = 'released' where interview_id = $1 and id <> $2", [i.id, slot.id]);
+    google.events.clear();
+    google.meetings = [{ start: new Date(), end: slot.starts_at }, { start: slot.ends_at, end: new Date(Date.now() + 60 * 24 * HOUR) }];
+    expect(await page()).toContain("0 of 1 chosen");
+    await sendTimes(db, i.candidate_token, isos([slot]), NY);
+    expect((await current(3)).status).toBe("awaiting_interviewer");
+  });
+
+  it("sends three suggested times even when Google is down", async () => {
+    const i = await offered();
+    const times = await choice(i);
+    google.fail = () => true;
+    await sendTimes(db, i.candidate_token, times, NY);
+    expect(isos(await active(i, "awaiting_interviewer"))).toEqual(times);
+  });
+
+  it("leaves out a time that something else took on the interviewer's calendar", async () => {
+    const i = await offered();
+    await send(i);
+    await settle(i.id);
+    const asked = await active(i, "awaiting_interviewer");
+    google.meetings = [{ start: asked[0].starts_at, end: asked[0].ends_at }];
+    const one = await review(i);
+    expect(one).not.toContain(asked[0].id);
+    expect(one).toMatch(/One time is no longer free/);
+    for (const slot of asked.slice(1)) expect(one).toContain(`value="${slot.id}"`);
+    google.meetings = asked.map((s) => ({ start: s.starts_at, end: s.ends_at }));
+    expect(await review(i)).toMatch(/Choose times that suit you[\s\S]*Something else is on your calendar/);
+  });
+
+  it("lets the interviewer send their own times, and books the candidate's choice without asking again", async () => {
+    const { i, starts } = await offeredBack();
+    expect(await current(3)).toMatchObject({ status: "awaiting_candidate", attention: null });
+    expect(isos(await active(i))).toEqual(starts);
+    expect(await active(i, "awaiting_interviewer")).toEqual([]);
+    const [mail, ...more] = await mails("offered:%");
+    expect(more).toEqual([]);
+    expect(mail).toMatchObject({ recipient: "priya.nair@example.com", subject: expect.stringMatching(/Rachel Stone can make these times/) });
+    expect(mail.body.match(/^- /gm)).toHaveLength(3);
+    expect(await page()).toMatch(/Rachel Stone can make these times[\s\S]*Book this time[\s\S]*None of these work/);
+    expect(await review(i)).toMatch(/Waiting for Priya Nair/);
+    // A second click on the same button, then an old tab with the calendar.
+    await expect(offerTimes(db, i.interviewer_token, starts, await question())).resolves.toBe(i.id);
+    await expect(sendTimes(db, i.candidate_token, starts, NY)).rejects.toThrow(/sent other times/);
+    await pickTime(db, i.candidate_token, (await active(i))[1].id, NY);
+    await settle(i.id);
+    expect(await current(3)).toMatchObject({ status: "confirmed", meet_link: expect.any(String) });
+    expect([...google.events.values()].map((e) => e.start.toISOString())).toEqual([starts[1]]);
+    expect(await mails("approve:%")).toHaveLength(1);
+  });
+
+  it("gives the candidate a day to choose, and never offers the interviewer the times they turned down", async () => {
+    const i = await offered();
+    await send(i);
+    await settle(i.id);
+    const asked = await active(i, "awaiting_interviewer");
+    const times = await free("interviewer");
+    expect(times.every((at) => at.getTime() >= Date.now() + 48 * HOUR)).toBe(true);
+    for (const at of times) expect(asked.some((s) => overlaps({ start: at, end: new Date(at.getTime() + 45 * 60_000) }, { start: s.starts_at, end: s.ends_at }))).toBe(false);
+    await expect(offerTimes(db, i.interviewer_token, isos(asked), await question())).rejects.toThrow(/no longer available/);
+    await expect(offerTimes(db, i.candidate_token, times.slice(0, 3).map((t) => t.toISOString()), await question())).rejects.toThrow(/no longer open/);
+  });
+
+  it("goes to the recruiter for a call when nothing fits, and sends no more emails", async () => {
+    const { i } = await offeredBack();
+    await askForTime(db, i.candidate_token, "I can only do Sundays", NY);
+    await settle(i.id);
+    expect(await current(3)).toMatchObject({ status: "awaiting_candidate", attention: expect.stringMatching(/call them to agree a time/), flagged_at: expect.any(Date) });
+    expect(generateObject).not.toHaveBeenCalled();
+    expect(await page()).toMatch(/I can only do Sundays[\s\S]*A recruiter will read/);
+    await markHandled(i.id);
+    await db.query("update interviews set offered_at = now() - interval '5 days', requests = (select jsonb_agg(r || jsonb_build_object('at', now() - interval '5 days')) from jsonb_array_elements(requests) r) where id = $1", [i.id]);
+    const before = (await mails("%")).length;
+    await runSchedulingJobs();
+    await runSchedulingJobs();
+    expect(await mails("%")).toHaveLength(before);
+    // A recruiter can start over, and then the interviewer confirms again.
+    await sendNewTimes(i.id);
+    expect(await page()).toContain("Choose your interview times");
+    await expect(pickTime(db, i.candidate_token, (await active(i))[0].id, NY)).rejects.toThrow(/at least 3 times/);
+  });
+
+  it("goes to the recruiter once when the candidate lets the interviewer's times pass", async () => {
+    const { i } = await offeredBack();
+    await db.query("update interview_slots set starts_at = starts_at - interval '40 days', ends_at = ends_at - interval '40 days' where interview_id = $1 and status = 'held'", [i.id]);
+    await runSchedulingJobs();
+    expect((await current(3)).attention).toMatch(/did not choose one of the times/);
+    expect(await mails("offer:%")).toHaveLength(1);
+    expect(await page()).toMatch(/A recruiter will contact you/);
+    await markHandled(i.id);
+    await runSchedulingJobs();
+    expect((await current(3)).attention).toBeNull();
+  });
+
+  it("reminds the candidate about the interviewer's times, also after an earlier reminder", async () => {
+    const i = await offered();
+    await age(i, "offered_at", 49);
+    await runSchedulingJobs();
+    expect(await mails("nudge:%")).toHaveLength(1);
+    await send(i);
+    const starts = (await free("interviewer")).slice(-9).filter((_, n) => n % 4 === 0).map((at) => at.toISOString());
+    await offerTimes(db, i.interviewer_token, starts, await question());
+    await db.query("update interviews set requests = (select jsonb_agg(r || jsonb_build_object('at', now() - interval '49 hours')) from jsonb_array_elements(requests) r) where id = $1", [i.id]);
+    await runSchedulingJobs();
+    const sent = await mails("nudge:%");
+    expect(sent).toHaveLength(2);
+    expect(sent[1].body).toMatch(/Rachel Stone sent you times/);
+  });
+
+  it("drops a time that is too close to confirm, and keeps the rest", async () => {
+    const i = await offered();
+    await send(i);
+    const [first, ...rest] = await active(i, "awaiting_interviewer");
+    await db.query("update interview_slots set starts_at = now() + interval '3 hours', ends_at = now() + interval '3 hours 45 minutes' where id = $1", [first.id]);
+    await runSchedulingJobs();
+    expect((await active(i, "awaiting_interviewer")).map((s) => s.id)).toEqual(rest.map((s) => s.id));
+    expect(await current(3)).toMatchObject({ status: "awaiting_interviewer", attention: null });
+  });
+
+  it("never sends one time to an interviewer for two candidates", async () => {
+    const [a, b] = [await offered(3), await offered(4)];
+    await send(a);
+    const theirs = isos(await active(a, "awaiting_interviewer"));
+    const own = await choice(b);
+    await expect(sendTimes(db, b.candidate_token, [theirs[0], ...own.slice(0, 2)], NY)).rejects.toThrow(/no longer available/);
+    expect(await active(b)).not.toEqual([]);
+  });
+
+  it("shows each step to the recruiter", async () => {
+    const { i } = await offeredBack();
+    const now = await current(3);
+    const labels = stepsOf(now, await slotsOf(db, i.id), await sentFor(db, now), new Date()).map((s) => (s.next ? `(${s.label})` : s.label));
+    expect(labels.slice(0, 4)).toEqual(["Times sent", "Times chosen", "Asked Rachel", "Rachel sent times"]);
+    const html = (await scheduling(3)).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(html).toMatch(/chose 3 times[\s\S]*Rachel Stone sent other times/);
   });
 });

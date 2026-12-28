@@ -106,7 +106,7 @@ export function findNeeds(p: Facts, now: Date): Need[] {
       }
       const asked = i.requests.findLast((r) => r.proposed?.length)?.at ?? i.offered_at ?? i.created_at;
       if ((i.status === "awaiting_interviewer" || (i.status === "confirmed" && !over && i.move_open)) && !notices.length && waited(asked)) add({
-        kind: "confirm_time", group: "others", since: new Date(asked), section: "scheduling", text: `${i.interviewer} has not confirmed the time ${p.name} asked for.`, suggestion: `Ask ${i.interviewer} directly.`,
+        kind: "confirm_time", group: "others", since: new Date(asked), section: "scheduling", text: `${i.interviewer} has not confirmed a time for ${p.name}.`, suggestion: `Ask ${i.interviewer} directly.`,
       });
       if (i.status === "confirmed" && !over && !notices.length && i.starts_at && -hours(i.starts_at) <= limits.inviteHours && i.starts_at > now && i.candidate_rsvp !== "accepted") add({
         kind: "invite", group: "others", urgent: true, since: i.offered_at ?? i.created_at, section: "scheduling",
