@@ -37,6 +37,7 @@ interface Input {
 }
 
 const DAY = 86_400_000;
+const isBucket = (status: Status) => status === "screened" || status === "shortlisted";
 
 /**
  * Every stage the candidate has been in, newest first, with the names used on the board, plus Onboarding. The status
@@ -51,15 +52,14 @@ export function buildHiringTimeline({ history, rounds, submitted, current, onboa
       by: entry.to_status === "applied" ? null : { type: entry.actor_type, name: entry.actor_name },
       note: entry.to_status === "applied" ? null : entry.reason,
     }));
-  // A passing score is saved as Screened and Shortlisted at the same moment. Screened means waiting for a
-  // person after a score below the threshold, so it is left out when the candidate never waited there.
-  const moves = steps.filter(({ status, start }, i) => {
-    const next = steps[i + 1];
-    return !(status === "screened" && next?.status === "shortlisted" && next.by?.type === "ai"
-      && next.start?.getTime() === start?.getTime());
-  });
-  if (moves[0]?.status !== "applied") moves.unshift({ status: "applied", start: submitted, by: null, note: null });
-  if (moves.at(-1)!.status !== current.status) moves.push({ status: current.status, start: null, by: null, note: null });
+  if (steps[0]?.status !== "applied") steps.unshift({ status: "applied", start: submitted, by: null, note: null });
+  if (steps.at(-1)!.status !== current.status) steps.push({ status: current.status, start: null, by: null, note: null });
+  // Nobody is both Screened and Shortlisted. The latest score or the latest decision by a person counts, and the
+  // older one is left out. It stays in the status history.
+  const bucket = steps.findLast(({ status }) => isBucket(status))?.status;
+  const moves = steps.filter(({ status }) => !isBucket(status) || status === bucket)
+    // Leaving one out can bring two visits of the same stage together. They are shown as the later one.
+    .filter(({ status }, i, kept) => !(isBucket(status) && kept[i + 1]?.status === status));
 
   const visits: Omit<StageVisit, "days">[] = [];
   const shown = new Set<number>();

@@ -333,6 +333,17 @@ describe("board stages", () => {
     }
   });
 
+  it("puts a dotted line between roles only when all roles are shown", async () => {
+    const lines = (html: string) => html.match(/data-new-role/g)?.length ?? 0;
+    const { rows } = await listCandidates();
+    const columns = new Map<string, Set<string>>();
+    for (const row of rows) columns.set(row.stage, (columns.get(row.stage) ?? new Set()).add(row.job_id));
+    const expected = [...columns.values()].reduce((sum, roles) => sum + roles.size - 1, 0);
+    expect(expected).toBeGreaterThan(0);
+    expect(lines(await page({ view: "candidates" }))).toBe(expected);
+    expect(lines(await page({ role: rows[0].job_id }))).toBe(0);
+  });
+
   it("only offers dashboard decisions that change the visible column", async () => {
     const { rows } = await listCandidates();
     for (const row of rows) {
@@ -456,15 +467,18 @@ describe("hiring timeline", () => {
     ]);
   });
 
-  it("shows Screened only for people who waited there", () => {
-    // The score met the threshold, so the candidate went straight to Shortlisted.
+  it("shows Screened or Shortlisted, never both, and the latest one counts", () => {
     expect(names(start.slice(0, 3), [], "shortlisted", "shortlisted")).toEqual(["shortlisted 7", "applied 2"]);
     // Below the threshold at first, then shortlisted by a later recalculation or by a person.
     const [applied, screened] = start;
     for (const later of [move(5, "shortlisted", "ai", "Claude"), move(5, "shortlisted")])
-      expect(names([applied, screened, later], [], "shortlisted", "shortlisted")).toEqual(["shortlisted 7", "screened 2", "applied 2"]);
+      expect(names([applied, screened, later], [], "shortlisted", "shortlisted")).toEqual(["shortlisted 7", "applied 4"]);
     // Shortlisted at once, then moved back by a person.
-    expect(names([...start.slice(0, 3), move(5, "screened")], [], "screened", "screened")).toEqual(["screened 7", "shortlisted 2", "applied 2"]);
+    expect(names([...start.slice(0, 3), move(5, "screened")], [], "screened", "screened")).toEqual(["screened 7", "applied 4"]);
+    // Moved back and forth. Only the last visit is left, with the reason the person gave.
+    const moved = show([...start.slice(0, 3), move(5, "screened"), move(6, "shortlisted")], [], "shortlisted", "shortlisted");
+    expect(moved.map(({ stage, start }) => [stage, start])).toEqual([["shortlisted", day(6)], ["applied", day(1)]]);
+    expect(moved[0]).toMatchObject({ by: { type: "human", name: "Rachel Stone" }, note: "To shortlisted" });
   });
 
   it("shows every interview round as its own stage", () => {
@@ -706,7 +720,7 @@ describe("profile", () => {
       "priya.nair@example.com", "LinkedIn", "Website", "GitHub",
       "Cobalt Payments", "Juniper Health", "7 years", "TypeScript", "BA, Example State University",
       "Automated invoice review", "Mocked", "Shortlisted details", "Hiring stages",
-      "Applied", "Screened", "Claude", "Score 88 meets the threshold", "Undo shortlist",
+      "Applied", "Claude", "Score 88 meets the threshold", "Undo shortlist",
     ]) expect(html).toContain(text);
     expect(html).toContain(`href="/api/admin/resumes/${id(203)}" target="_blank"`);
     expect(html).toContain("View resume");

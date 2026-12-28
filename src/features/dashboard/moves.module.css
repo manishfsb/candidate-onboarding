@@ -1,4 +1,6 @@
 .tile { position: relative; }
+/* People who applied for another role start below a dotted line. */
+.tile[data-new-role] { margin-top: 18px; border-top: 2px dotted #b4c0d3; padding-top: 18px; }
 .tile[draggable=true] a { cursor: grab; user-select: none; }
 
 .tile[data-dragging=true] { opacity: .45; }

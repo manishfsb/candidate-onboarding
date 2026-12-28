@@ -40,6 +40,13 @@ function Age({ days }: { days: number }) {
     <span className="sr-only">Time in this stage: </span>{days} {days === 1 ? "day" : "days"}</small>;
 }
 
+/** Keeps people who applied for the same role together. The role with the newest application comes first. */
+function byRole(rows: Row[]) {
+  const roles = new Map<string, Row[]>();
+  for (const row of rows) roles.set(row.job_id, [...(roles.get(row.job_id) ?? []), row]);
+  return [...roles.values()].flat();
+}
+
 type BoardProps = {
   columns: { stage: Stage; rows: Row[] }[];
   size: number;
@@ -92,10 +99,11 @@ function StageBoard({ columns, size, board, onScroll, allJobs, showStage }: Boar
       {columns.map(({ stage, rows }) => <section key={stage} className={s.lane} {...dropTarget(stage)}>
         <h2><i data-stage={stage} />{stages[stage]}<span>{rows.length}</span></h2>
         {!rows.length && <p className={s.vacant}>No candidates</p>}
-        {rows.map(row => {
+        {(allJobs ? byRole(rows) : rows).map((row, index, shown) => {
+          const newRole = allJobs && index > 0 && shown[index - 1].job_id !== row.job_id;
           const movable = boardMoves(row.status, row.stage).length > 0;
           const scored = scoreStatuses.includes(row.status) && row.screening_state === "done" && row.score !== null;
-          return <div key={row.id} className={m.tile} data-scored={scored} draggable={movable} data-dragging={dragging?.id === row.id}
+          return <div key={row.id} className={m.tile} data-new-role={newRole || undefined} data-scored={scored} draggable={movable} data-dragging={dragging?.id === row.id}
             onDragStart={event => {
               if (!movable) return event.preventDefault();
               event.dataTransfer.effectAllowed = "move";
