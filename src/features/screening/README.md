@@ -30,6 +30,8 @@ Research starts by itself when a candidate is shortlisted, by AI or by a person.
 4. **Check.** Code removes any profile whose link was not found, opened or given by the candidate. A link that only the candidate gave stays "Not confirmed", and so does a GitHub account that shows neither the candidate's name nor an employer, or that GitHub could not be asked about. A name alone gives medium confidence at most. LinkedIn is judged only by its Experience and Education sections, each backed by a quote from the notes: both agree = high, one = medium, none = low. If only the school agrees and the jobs are all different, it stays low, because it may be someone else. LinkedIn posts and activity are thrown away, because other people often wrote them. A discrepancy is kept only if its source is a confirmed profile.
 5. **Brief.** A third request writes 2 to 4 sentences from the resume only. It never sees the web results. Code adds the sentence that says what was confirmed online and how many differences were found.
 
+The findings open from the search icon next to "Résumé" on the profile, or from the profile's address ending in `#research`. The icon shows if research is running, failed, found something, found differences or confirmed nothing.
+
 "No match" is a normal result. A matching name alone is never enough, and a handle that looks nothing like the name is never held against a candidate.
 
 ## Why research never decides

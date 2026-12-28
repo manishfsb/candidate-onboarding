@@ -1286,7 +1286,7 @@ describe("panel", () => {
     );
     await startScreening(id);
     const html = await panel(id);
-    for (const text of ["90", "One. Two. Three?", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "Found on LinkedIn", "Leads operations", "since 2022", `href="${url}"`, "UTC"])
+    for (const text of ["90", "One. Two. Three?", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "LinkedIn", "Open profile", "1 difference from the resume", "Leads operations", "since 2022", `href="${url}"`, "UTC"])
       expect(html).toContain(text);
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("Mocked");
@@ -1321,6 +1321,7 @@ describe("panel", () => {
     expect(html).toContain("One. Two.");
     expect(html).toContain("Nothing confirmed online.");
     expect(html).not.toMatch(/No match|Not confirmed|LinkedIn|GitHub|Nothing fits/);
+    expect(html).toContain("Nothing confirmed online</small>");
   });
 
   it("offers to screen a candidate who has no score", async () => {
@@ -1328,5 +1329,31 @@ describe("panel", () => {
     expect(html).toContain("Not screened yet.");
     expect(html).toContain("Screen now");
     expect(html).not.toContain("Online research");
+  });
+
+  it("says on the icon how far research is, and opens it for a retry", async () => {
+    const id = await shortlisted();
+    const icon = async () => {
+      const html = renderToStaticMarkup(await ResearchPanel({ applicationId: id }));
+      return { status: /Online research<small>([^<]*)/.exec(html)![1], html };
+    };
+    const save = (over: object, is_mock = false) => db.query("insert into research_profiles (application_id, result, model, is_mock) values ($1, $2, 'test', $3)",
+      [id, JSON.stringify({ profiles: [noMatch("linkedin")], discrepancies: [], brief: "One.", ...over }), is_mock]);
+    expect(await icon()).toMatchObject({ status: "Not researched yet", html: expect.stringContaining("Research now") });
+    await save({ state: "running" });
+    expect(await icon()).toMatchObject({ status: "Running", html: expect.not.stringContaining("<form") });
+    await save({ state: "failed", error: "Claude is busy." });
+    expect(await icon()).toMatchObject({ status: "Failed. Open to try again", html: expect.stringMatching(/Claude is busy\.[\s\S]*Try again<\/span>/) });
+    await save({});
+    expect((await icon()).status).toBe("Nothing confirmed online");
+    const found = { ...noMatch("github"), url: "https://github.com/sam-example", confidence: "high" };
+    await save({ profiles: [noMatch("linkedin"), found] });
+    const { status, html } = await icon();
+    expect(status).toBe("Found on GitHub");
+    expect(html).toMatch(/data-tone="good"[\s\S]*LinkedIn: <\/span>Nothing confirmed/);
+    // Mocked research is never shown with the green check of a real one.
+    await save({ profiles: [found] }, true);
+    expect((await icon()).html).toMatch(/<small>Mocked<\/small>/);
+    expect((await icon()).html).not.toContain('data-tone="good"');
   });
 });

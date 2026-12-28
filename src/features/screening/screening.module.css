@@ -46,9 +46,22 @@
 .mark[data-level=none] { background: #ffe9eb; color: #8c1c2c; }
 .proof { margin: 0 0 10px 27px; color: var(--sub); font-size: 13px; line-height: 1.5; }
 .proof p + p, .proof ul { margin-top: 6px; }
-.findings { margin-top: 18px; border-top: 1px solid #ecf0f6; padding-top: 16px; }
-.found a, .conflicts a { color: var(--blue); font-size: 13px; font-weight: 500; text-decoration: underline; }
-.differs, .found { margin-top: 16px; }
+/* Online research, which opens from an icon at the top of the page. */
+.badge { background: #7d8aa0; }
+.badge[data-tone=good] { background: #12a56c; }
+.badge[data-tone=ask] { background: #d17f1b; }
+.badge[data-tone=bad] { background: #c2384e; }
+.findings { padding: 18px 22px 20px; line-height: 1.6; }
+.findings form { margin-top: 14px; }
+.findings .problem { margin-top: 0; }
+.findings h3 { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 650; }
+.findings a { color: var(--blue); font-size: 13px; font-weight: 500; text-decoration: underline; }
+.found { margin-top: 18px; }
+.found:first-child { margin-top: 0; }
+.platform { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: #edf0f5; }
+.platform[data-platform=linkedin] { background: #0a66c2; color: white; font: bold 14px/1 Arial, sans-serif; }
+.nothing { display: flex; align-items: center; gap: 6px; margin-top: 18px; color: var(--sub); font-size: 13px; }
+.nothing .platform { opacity: .55; filter: grayscale(1); }
 .conflicts { margin-top: 8px; }
 .conflicts > li { margin-top: 8px; border-radius: 9px; padding: 10px 12px; background: #fff6e0; line-height: 1.55; }
 .conflicts > li[data-severity=major] { background: #ffeef0; }

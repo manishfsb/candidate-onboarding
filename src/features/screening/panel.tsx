@@ -1,6 +1,8 @@
 import { MockLabel } from "@/components/panel";
+import page from "@/features/dashboard/dashboard.module.css";
 import { Icon } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
+import { Overlay } from "@/features/dashboard/overlay";
 import { getDb } from "@/lib/db";
 import { OUT, type Status } from "@/lib/status";
 import { researchNow, screenNow } from "./actions";
@@ -256,7 +258,22 @@ function Rows({ items, lost, reasons }: RowsProps) {
   );
 }
 
-/** Only what was found online. The brief about the resume is in the screening section. */
+type State = "none" | "running" | "stopped" | "failed" | "done";
+
+/** What the icon shows in its corner, and says when someone points at it. */
+function summary(state: State, row: ResearchRow | undefined): { text: string; badge?: React.ReactNode; tone?: "good" | "bad" | "ask" } {
+  if (state === "none") return { text: "Not researched yet" };
+  if (state === "running") return { text: "Running", badge: <Icon name="hourglass" size={9} /> };
+  if (state !== "done") return { text: state === "failed" ? "Failed. Open to try again" : "Stopped. Open to try again", badge: "!", tone: "bad" };
+  const { profiles, discrepancies } = row!.result;
+  const differences = discrepancies.length;
+  if (differences) return { text: `${differences} ${differences === 1 ? "difference" : "differences"} from the resume`, badge: differences, tone: "ask" };
+  const found = profiles.filter(isConfirmed).map((profile) => PLATFORMS[profile.platform]);
+  if (found.length) return { text: `Found on ${new Intl.ListFormat("en").format(found)}`, badge: <Icon name="check" size={9} />, tone: "good" };
+  return { text: row!.is_mock ? "No search was run" : "Nothing confirmed online", badge: "–" };
+}
+
+/** One icon next to the résumé. It opens only what was found online. The brief about the resume is in the screening section. */
 export async function ResearchPanel({ applicationId }: { applicationId: string }) {
   const db = await getDb();
   const [application] = await db.query<{ screened: boolean; status: string }>(
@@ -272,44 +289,69 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
   );
   const allowed = application?.screened && !OUT.includes(application.status as Status);
   if (!row && !allowed) return null;
-  const state = row?.result.state;
-  const running = state === "running" && !row?.stuck;
+  const saved = row?.result.state;
+  const state: State = !row ? "none" : saved === "failed" ? "failed" : saved !== "running" ? "done" : row.stuck ? "stopped" : "running";
+  const { text, badge, tone } = summary(state, row);
   return (
-    <div className={`${s.card} ${s.findings}`}>
-      <h3>Online research {row?.is_mock && <MockLabel />}</h3>
-      {!row && (
-        <p className={s.text}>
-          Not researched yet.{application?.status !== "shortlisted" && " This starts by itself when the candidate is shortlisted."}
-        </p>
-      )}
-      {running && (
-        <p role="status" className={s.text}>
-          Checking LinkedIn, X, GitHub and portfolio pages. This can take a few minutes. <AutoRefresh />
-        </p>
-      )}
-      {state === "running" && !running && <p className={s.text}>Research stopped before it finished.</p>}
-      {state === "failed" && <Problem title="Research failed. The screening is not affected." detail={row?.result.error} />}
-      {row && !state && <Findings row={row} />}
-      {allowed && !running && (!row || state) && (
-        <form action={researchNow.bind(null, applicationId)}>
-          <RunButton label={row ? "Try again" : "Research now"} busy="Researching..." />
-        </form>
-      )}
-    </div>
+    <Overlay
+      key={applicationId}
+      name="research"
+      label="Online research"
+      describedBy="research-status"
+      title={<>Online research {row?.is_mock && <MockLabel />}</>}
+      line="Only what was confirmed online. It never changes the score."
+      button={
+        <>
+          <span className={page.mark}>
+            <Icon name="search" />
+            {badge !== undefined && <i className={`${page.check} ${s.badge}`} data-tone={row?.is_mock ? undefined : tone} aria-hidden="true">{badge}</i>}
+          </span>
+          <span className={page.tooltip} id="research-status" role="tooltip">
+            Online research<small>{text}</small>{row?.is_mock && <small>Mocked</small>}
+          </span>
+        </>
+      }
+    >
+      <div className={s.findings}>
+        {state === "none" && (
+          <p>Not researched yet.{application?.status !== "shortlisted" && " This starts by itself when the candidate is shortlisted."}</p>
+        )}
+        {state === "running" && (
+          <p role="status">Checking LinkedIn, X, GitHub and portfolio pages. This can take a few minutes. <AutoRefresh /></p>
+        )}
+        {state === "stopped" && <p>Research stopped before it finished.</p>}
+        {state === "failed" && <Problem title="Research failed. The screening is not affected." detail={row?.result.error} />}
+        {state === "done" && <Findings row={row!} />}
+        {allowed && state !== "running" && state !== "done" && (
+          <form action={researchNow.bind(null, applicationId)}>
+            <RunButton label={row ? "Try again" : "Research now"} busy="Researching..." />
+          </form>
+        )}
+      </div>
+    </Overlay>
+  );
+}
+
+function PlatformMark({ platform }: { platform: keyof typeof PLATFORMS }) {
+  return (
+    <span className={s.platform} data-platform={platform} title={PLATFORMS[platform]}>
+      {platform === "linkedin" ? <span aria-hidden="true">in</span> : <Icon name={({ x: "xLogo", github: "github", portfolio: "globe" } as const)[platform]} size={16} />}
+    </span>
   );
 }
 
 function Findings({ row }: { row: ResearchRow }) {
   const { profiles, discrepancies } = row.result;
   const confirmed = profiles.filter(isConfirmed);
+  const others = profiles.filter((profile) => !isConfirmed(profile));
   return (
     <>
       {!confirmed.length && (
-        <p className={s.text}>{row.is_mock ? "No search was run." : "Nothing confirmed online. The score is not affected."}</p>
+        <p>{row.is_mock ? "No search was run." : "Nothing confirmed online. The score is not affected."}</p>
       )}
       {discrepancies.length > 0 && (
         <>
-          <h3 className={s.differs}>Differences from the resume</h3>
+          <h3>Differences from the resume</h3>
           <ul className={s.conflicts}>
             {discrepancies.map((d, i) => (
               <li key={i} data-severity={d.severity}>
@@ -321,11 +363,18 @@ function Findings({ row }: { row: ResearchRow }) {
         </>
       )}
       {confirmed.map((profile, i) => (
-        <div key={i} className={s.found}>
-          <h3>Found on {PLATFORMS[profile.platform]} <Source url={profile.url} label="Open profile" /></h3>
+        <section key={i} className={s.found}>
+          <h3><PlatformMark platform={profile.platform} />{PLATFORMS[profile.platform]} <Source url={profile.url} label="Open profile" /></h3>
           <Bullets items={profile.findings.length ? profile.findings : [profile.match_reason]} />
-        </div>
+        </section>
       ))}
+      {confirmed.length > 0 && others.length > 0 && (
+        <p className={s.nothing}>
+          {others.map(({ platform }) => <PlatformMark key={platform} platform={platform} />)}
+          <span className="sr-only">{new Intl.ListFormat("en").format(others.map(({ platform }) => PLATFORMS[platform]))}: </span>
+          Nothing confirmed
+        </p>
+      )}
       <p className={s.note}><LocalTime at={row.created_at} /></p>
     </>
   );
