@@ -5,10 +5,12 @@ import Link from "next/link";
 import { MockLabel } from "@/components/panel";
 import type { Job } from "@/features/portal/jobs";
 import { publishJob, readJob } from "./actions";
+import { splitRequirements } from "@/lib/nice-to-have";
 import { Icon } from "./icons";
 import j from "./job-form.module.css";
-import { JOB_LABELS, JOB_LIMITS, type JobText, type JobTextField } from "./job-limits";
+import { JOB_LABELS, JOB_LIMITS, OPTIONAL_FIELDS, type JobText, type JobTextField } from "./job-limits";
 import type { ReadJob, ShortField } from "./job-text";
+import { sameJobs, type OpenJob } from "./same-job";
 import s from "./workspace.module.css";
 
 export type JobFields = Omit<Job, "id" | "slug" | "status"> & {
@@ -21,11 +23,14 @@ const ROUNDS = ["First", "Second", "Third"];
 interface Props {
   people: { id: string; name: string }[];
   defaults?: JobFields;
+  /** To notice a job that is already open. Publishing checks again. */
+  open: OpenJob[];
   requestId: string;
 }
 
-const SHORT = ["title", "team", "location", "experience_level"] as const;
-const LISTS = ["responsibilities", "requirements"] as const;
+const SHORT = ["title", "team", "location", "experience_level", "pay"] as const;
+const LISTS = ["responsibilities", "requirements", "nice_to_have"] as const;
+const FIELDS = Object.keys(JOB_LABELS) as JobTextField[];
 
 interface Draft {
   text: JobText;
@@ -35,13 +40,16 @@ interface Draft {
   previous: Draft | null;
 }
 
-const textOf = (defaults?: JobFields): JobText => ({
-  title: defaults?.title ?? "", team: defaults?.team ?? "", location: defaults?.location ?? "",
-  experience_level: defaults?.experience_level ?? "", summary: defaults?.summary ?? "",
-  responsibilities: defaults?.responsibilities.join("\n") ?? "", requirements: defaults?.requirements.join("\n") ?? "",
-});
+const textOf = (defaults?: JobFields): JobText => {
+  const { requirements, niceToHave } = splitRequirements(defaults?.requirements ?? []);
+  return {
+    title: defaults?.title ?? "", team: defaults?.team ?? "", location: defaults?.location ?? "",
+    experience_level: defaults?.experience_level ?? "", pay: defaults?.pay ?? "", summary: defaults?.summary ?? "",
+    responsibilities: defaults?.responsibilities.join("\n") ?? "", requirements: requirements.join("\n"), nice_to_have: niceToHave.join("\n"),
+  };
+};
 
-export function JobForm({ people, defaults, requestId }: Props) {
+export function JobForm({ people, defaults, open, requestId }: Props) {
   const [state, action, pending] = useActionState(publishJob, null);
   const [rounds, setRounds] = useState(Number(defaults?.interview_rounds ?? 1));
   const [interviewers, setInterviewers] = useState(ROUNDS.map((_, i) => defaults?.interviewers[i] ?? ""));
@@ -63,7 +71,7 @@ export function JobForm({ people, defaults, requestId }: Props) {
   };
 
   const field = (name: JobTextField) => ({
-    name, required: true, maxLength: JOB_LIMITS[name], value: text[name],
+    name, required: !OPTIONAL_FIELDS.includes(name), maxLength: JOB_LIMITS[name], value: text[name],
     // Claude's answer replaces the text, so nothing can be typed that would be lost.
     readOnly: reading,
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -72,7 +80,9 @@ export function JobForm({ people, defaults, requestId }: Props) {
     },
   });
   const missing = <em className={j.missing}>Missing in your text</em>;
-  const label = (name: JobTextField, hint = "") => <span>{JOB_LABELS[name]}{hint} {read && !text[name].trim() && missing}
+  const gaps = read ? FIELDS.filter((name) => !text[name].trim()) : [];
+  const already = sameJobs(text, state?.open ?? open);
+  const label = (name: JobTextField, hint = "") => <span>{JOB_LABELS[name]}{hint || (OPTIONAL_FIELDS.includes(name) && " (optional)")} {read && !text[name].trim() && missing}
     {text[name].length > JOB_LIMITS[name] && <em className={j.missing}>
       Too long: {text[name].length.toLocaleString("en-US")} of {JOB_LIMITS[name].toLocaleString("en-US")} characters</em>}
   </span>;
@@ -99,11 +109,8 @@ export function JobForm({ people, defaults, requestId }: Props) {
           {failed ? "The form still shows the earlier result." : <><Icon name="check" size={16}/>The form is filled in.</>} {read.isMock && <MockLabel/>}
           <button type="button" className={s.outline} onClick={() => previous && setDraft(previous)}>Undo</button>
         </p>}
+        {read && !reading && gaps.length > 0 && <p className={j.none}>Missing in your text: {gaps.map((name) => JOB_LABELS[name]).join(", ")}</p>}
       </div>
-      {read && (read.niceToHave.length > 0 ? <details open>
-        <summary>Nice-to-haves ({read.niceToHave.length}). The form has no field for these yet</summary>
-        <ul>{read.niceToHave.map((line, n) => <li key={n}>{line}</li>)}</ul>
-      </details> : <p className={j.none}>Nice-to-haves {missing}</p>)}
       {read && read.unused.length > 0 && <details>
         <summary>Not used in the form ({read.unused.length} {read.unused.length === 1 ? "line" : "lines"})</summary>
         <ul>{read.unused.map(({ text: line, partly }, n) => <li key={n}>{line}{partly && " (partly used)"}</li>)}</ul>
@@ -112,6 +119,15 @@ export function JobForm({ people, defaults, requestId }: Props) {
 
     <form className={s.editor} action={action} onSubmit={submit}>
       <input type="hidden" name="requestId" value={requestId} />
+      <div role="status" className={j.notice}>{already.length > 0 && <div className={j.already}>
+        <p><Icon name="flag" size={16}/><strong>This job is already open</strong></p>
+        <ul>{already.map((job) => <li key={job.id}>
+          <Link href={`/admin/candidates?role=${job.id}&tab=post`} target="_blank">{job.title}, {job.location}</Link>
+        </li>)}</ul>
+        <label className={j.second} key={already.map((job) => job.id).join()}>
+          <input type="checkbox" name="second_opening" value={already.map((job) => job.id).join()} required/>Publish a second opening anyway
+        </label>
+      </div>}</div>
       <div className={`${s.pair} ${j.fields}`}>
         {SHORT.map(name => <label key={name}>{label(name)}<input {...field(name)}/>{source(name)}</label>)}
         <label>Interview rounds<select name="interview_rounds" value={rounds}
@@ -127,8 +143,8 @@ export function JobForm({ people, defaults, requestId }: Props) {
         </label>)}
       </div>
       <label>{label("summary")}<textarea rows={3} {...field("summary")}/></label>
-      {LISTS.map(name => <label key={name}>{label(name, " (one per line)")}
-        <textarea rows={read ? 10 : 5} {...field(name)}/>
+      {LISTS.map(name => <label key={name}>{label(name, OPTIONAL_FIELDS.includes(name) ? " (optional, one per line)" : " (one per line)")}
+        <textarea rows={name === "nice_to_have" ? 4 : read ? 10 : 5} {...field(name)}/>
       </label>)}
       {state && <p role="alert">{state.error}</p>}
       <div className={s.inline}>

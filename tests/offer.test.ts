@@ -147,7 +147,11 @@ test("require admin before reading the form and reject non-decimal salary input"
 
 const alex = { full_name: "Alex Example", email: "alex@example.com", title: "Designer" };
 test("the editable letter has every field once and the same words as the saved letter", () => {
-  const post = readPost({ id: "", location: "New York City", summary: "", responsibilities: [], requirements: [] });
+  const written = { id: "", location: "New York City", summary: "", responsibilities: [], requirements: [] };
+  // A job from the form keeps its pay in its own field.
+  expect(readPost({ ...written, pay: "$80,000 to $95,000 per year" }).pay).toMatchObject({ low: 80_000, high: 95_000, kind: "year" });
+  expect(readPost({ ...written, pay: "$25 an hour" }).pay).toMatchObject({ low: 25, kind: "hour" });
+  const post = readPost(written);
   const full = { ...terms, base_salary: 1234567.5, bonus: "A bonus.", equity: "Some equity.", custom_terms: "More terms." };
   for (const region of ["us", "other"] as const) {
     const html = renderToStaticMarkup(createElement(TermsForm, { terms: { ...full, region }, candidate: alex.full_name, title: "Designer", post, action: async () => "" }));

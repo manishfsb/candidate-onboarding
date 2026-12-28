@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OPTIONAL_PREFIX } from "../nice-to-have";
 import type { Db } from "./index";
 import interviewerData from "./fixtures/interviewers.json";
 import snapshot from "./fixtures/niural-jobs.json";
@@ -25,9 +26,7 @@ const posting = z.object({
   })).min(1),
 });
 
-/** Jobs keep one list of requirements, so optional ones say so in their text. Scoring reads this wording. */
 const OPTIONAL_HEADING = /nice[ -]to[ -]have|bonus|preferred/i;
-export const OPTIONAL_PREFIX = "Nice to have: ";
 
 // Validate the bundled data before setup opens a transaction.
 const person = z.object({ id: z.int(), name: text, email: z.email() });

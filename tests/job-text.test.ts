@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readJob } from "@/features/dashboard/actions";
 import { checkReading, jobLines, MAX_JOB_TEXT, readJobText } from "@/features/dashboard/job-text";
+import { sameJobs } from "@/features/dashboard/same-job";
 import * as aiAdapter from "@/lib/adapters/ai";
 import { newSession, SESSION_COOKIE } from "@/lib/auth";
+import snapshot from "@/lib/db/fixtures/niural-jobs.json";
 
 const auth = vi.hoisted(() => new Headers());
 vi.mock("next/headers", () => ({ headers: async () => auth }));
@@ -30,7 +32,7 @@ What we offer
 - Unlimited vacation`;
 const lines = jobLines(POST).map((line) => line.text);
 const at = (start: string) => lines.findIndex((line) => line.startsWith(start)) + 1;
-const nothing = { jobs: 1, title: null, team: null, location: null, experience: null, summary: [], responsibilities: [], requirements: [], nice_to_have: [] };
+const nothing = { jobs: 1, title: null, team: null, location: null, experience: null, pay: null, summary: [], responsibilities: [], requirements: [], nice_to_have: [] };
 
 beforeEach(() => {
   vi.stubEnv("ANTHROPIC_API_KEY", "");
@@ -53,18 +55,86 @@ describe("lines of a pasted job description", () => {
   });
 });
 
+describe("pay", () => {
+  const pay = (answer: string | null, ...text: string[]) => checkReading({ ...nothing, pay: answer }, text).fields.pay;
+  it("is copied with its currency and both ends of the range", () => {
+    expect(pay("$80,000 to $95,000 per year", "Salary: $80,000 to $95,000 per year.")).toBe("$80,000 to $95,000 per year");
+    for (const part of ["$80K", "80K", "$95K", "95K"]) expect(pay(part, "We pay $80K - $95K")).toBe("$80K - $95K");
+    expect(pay("$21 an hour", "Pay is $21 an hour, paid weekly")).toBe("$21 an hour");
+    expect(pay("NPR 90,000 per month", "NPR 90,000 per month")).toBe("NPR 90,000 per month");
+    expect(pay("55.000 € im Jahr", "Gehalt: 55.000 € im Jahr")).toBe("55.000 € im Jahr");
+  });
+  it("is missing when the text gives no amount", () => {
+    expect(pay("Competitive salary", "Competitive salary and equity")).toBe("");
+    expect(pay("401(k)", "Benefits: 401(k)")).toBe("");
+    expect(pay("$52M", "Backed by a $52M Series A")).toBe("");
+    expect(pay("$90,000 per year", "Competitive salary")).toBe("");
+    expect(pay(null, "Pay: $20 an hour")).toBe("");
+  });
+});
+
+describe("a paragraph with several kinds of information", () => {
+  const text = "You will run payroll. You need strong SQL and at least four years of experience in a U.S. payroll team that serves many customers. Python would be nice, and so would some German.";
+  it("is split into sentences, but a bullet and an abbreviation are not", () => {
+    expect(jobLines(text)).toHaveLength(3);
+    expect(jobLines("- You will run payroll. You will write.")).toHaveLength(1);
+    for (const line of ["Work in St. Louis", "SAP vs. Oracle", "Know U.S. Payroll", "Sr. Engineer", "Help the Asst. Manager"]) expect(jobLines(line)).toHaveLength(1);
+  });
+  it("stays whole when the text has lists", () => {
+    expect(jobLines(`Payroll Lead\nWe pay people. You will help.\n${"- Run payroll for our customers\n".repeat(4)}`)).toHaveLength(6);
+  });
+  it("can go into different fields, and goes back together when it is one", () => {
+    const pieces = jobLines(`${text}\nStrong SQL. You use it daily.\nWe pay people. We are small.`);
+    const read = checkReading({ ...nothing, responsibilities: [1], requirements: [2, 4, 5], nice_to_have: [3], summary: [6, 7] }, pieces.map((p) => p.text), pieces.map((p) => p.source));
+    expect(read.fields).toMatchObject({
+      responsibilities: "You will run payroll.", nice_to_have: "Python would be nice, and so would some German.",
+      requirements: "You need strong SQL and at least four years of experience in a U.S. payroll team that serves many customers.\nStrong SQL. You use it daily.",
+      summary: "We pay people. We are small.",
+    });
+    expect(checkReading({ ...nothing, requirements: [1, 2, 3] }, pieces.map((p) => p.text), pieces.map((p) => p.source)).fields.requirements.split("\n")).toHaveLength(3);
+  });
+});
+
+describe("a job that is already open", () => {
+  const open = [
+    { id: "ny", title: "Account Executive", location: "New York City (On-site)" }, { id: "sf", title: "Account Executive", location: "San Francisco (On-site)" },
+    { id: "se", title: "Senior Software Engineer I - Backend", location: "Nepal (On-site)" }, { id: "ben", title: "Benefits Operation Specialist", location: "India or Nepal (On-site)" },
+    { id: "sdr", title: "Sales Development Representative (SDR)", location: "San Francisco (On-site)" }, { id: "any", title: "Data Analyst", location: "Remote" },
+  ];
+  const same = (title: string, location: string) => sameJobs({ title, location }, open).map((job) => job.id).join();
+  it("is found by its title and place, however they are written", () => {
+    expect(same("account executive", "New York, hybrid")).toBe("ny");
+    expect(same("Account  Executive", "NYC or SF")).toBe("ny,sf");
+    expect(same("Sr. Software Engineer I, Backend", "On-site in Nepal")).toBe("se");
+    expect(same("Benefits Operation Specialist", "Nepal")).toBe("ben");
+    expect(same("Sales Development Representative", "San Francisco, CA")).toBe("sdr");
+    expect(same("Data Analyst", "Remote (US)")).toBe("any");
+  });
+  it("is not confused with the same title elsewhere or another title", () => {
+    expect(same("Account Executive", "Chicago, IL")).toBe("");
+    expect(same("Account Executive", "Remote (US)")).toBe("");
+    expect(same("Account Executive, Partners", "New York City")).toBe("");
+    expect(same("Benefits Operation Specialist (Night Shift)", "Nepal")).toBe("");
+    expect(same("Data Analyst", "Austin, TX")).toBe("");
+    expect(same("", "") + same("Account Executive", "")).toBe("");
+  });
+  it("never flags two of Niural's own posts", () => {
+    const own = snapshot.jobs.map((job) => ({ id: job.id, title: job.title, location: `${job.locations.join(" or ")} (${job.workplace})` }));
+    for (const job of own) expect(sameJobs(job, own).map((found) => found.id), job.title).toEqual([job.id]);
+  });
+});
+
 describe("what gets into the form", () => {
   it("copies the lines, in the order of the text", () => {
-    const { fields, niceToHave, unused } = checkReading({
+    const { fields, unused } = checkReading({
       ...nothing, title: "Payroll Analyst (Night Shift)", team: "Finance", location: "Chicago, IL (Hybrid)", experience: "3+ years",
       summary: [at("About the role"), at("You will")], responsibilities: [at("Answer"), at("Run"), at("Run")], requirements: [at("3+")], nice_to_have: [at("Knowledge")],
     }, lines);
     expect(fields).toEqual({
       title: "Payroll Analyst (Night Shift)", team: "Finance", location: "Chicago, IL - Hybrid", experience_level: "3+ years",
       summary: "You will keep payroll correct for 2,000 people.",
-      responsibilities: "Run payroll twice a month.\nAnswer questions from managers.", requirements: "3+ years in payroll",
+      responsibilities: "Run payroll twice a month.\nAnswer questions from managers.", requirements: "3+ years in payroll", nice_to_have: "Knowledge of Python", pay: "",
     });
-    expect(niceToHave).toEqual(["Knowledge of Python"]);
     expect(unused).toContainEqual({ text: "Unlimited vacation", partly: false });
     expect(unused.map((line) => line.text)).not.toContain("Payroll Analyst (Night Shift)");
   });
@@ -141,17 +211,17 @@ describe("what gets into the form", () => {
   });
 
   it("never lists a bonus as a requirement too", () => {
-    const { fields, niceToHave } = checkReading({ ...nothing, requirements: [at("3+"), at("Knowledge")], nice_to_have: [at("Knowledge")] }, lines);
+    const { fields } = checkReading({ ...nothing, requirements: [at("3+"), at("Knowledge")], nice_to_have: [at("Knowledge")] }, lines);
     expect(fields.requirements).toBe("3+ years in payroll");
-    expect(niceToHave).toEqual(["Knowledge of Python"]);
+    expect(fields.nice_to_have).toBe("Knowledge of Python");
   });
 });
 
 describe("reading a pasted job description", () => {
   it("works without a Claude key, and says so", async () => {
     expect(await readJobText(POST)).toMatchObject({
-      isMock: true, niceToHave: ["Knowledge of Python"],
-      fields: { title: "Payroll Analyst (Night Shift)", team: "Finance", location: "", requirements: "3+ years in payroll" },
+      isMock: true,
+      fields: { nice_to_have: "Knowledge of Python", title: "Payroll Analyst (Night Shift)", team: "Finance", location: "", requirements: "3+ years in payroll" },
     });
   });
 

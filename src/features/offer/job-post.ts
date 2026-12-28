@@ -76,12 +76,13 @@ export function findEquity(texts: string[]): string {
   return about.find((sentence) => OFFERED.test(sentence) && !OTHER_EQUITY.test(sentence))?.trim() ?? "";
 }
 
-export function readPost(job: { id: string; location: string; summary: string; responsibilities: string[]; requirements: string[] }): JobPost {
+export function readPost(job: { id: string; location: string; summary: string; responsibilities: string[]; requirements: string[]; pay?: string | null }): JobPost {
   const posting = snapshot.jobs.find(({ id }) => id === job.id);
   const lines = [
     ...(posting?.sections ?? []).flatMap((s: { heading?: string; paragraphs?: string[]; bullets?: string[] }) =>
       [...(s.paragraphs ?? []), ...(s.bullets ?? [])].map((text) => ({ heading: s.heading, text }))),
     ...[job.summary, ...job.responsibilities, ...job.requirements].map((text) => ({ text })),
+    ...(job.pay ? [{ heading: "Compensation", text: job.pay }] : []),
   ];
   const several = / or /i.test(job.location);
   return {
@@ -95,7 +96,7 @@ export function readPost(job: { id: string; location: string; summary: string; r
 
 export async function loadJobPost(db: Db, applicationId: string): Promise<JobPost> {
   const [job] = await db.query<Parameters<typeof readPost>[0]>(
-    `select j.id, j.location, j.summary, j.responsibilities, j.requirements
+    `select j.id, j.location, j.summary, j.responsibilities, j.requirements, j.pay
      from applications a join jobs j on j.id=a.job_id where a.id=$1`, [applicationId]);
   return readPost(job);
 }

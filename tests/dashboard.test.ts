@@ -13,6 +13,7 @@ import { stageKeys, stages } from "@/features/dashboard/stages";
 import { GET } from "@/app/api/admin/resumes/[id]/route";
 import { changeStatus, publishJob } from "@/features/dashboard/actions";
 import { listCandidates, listRoles, type SearchParams } from "@/features/dashboard/candidates";
+import { findJob, jobSections } from "@/features/portal/jobs";
 import { AdminNavigation } from "@/features/dashboard/navigation";
 import { boardMoves } from "@/features/dashboard/overrides";
 import { ProfilePanel } from "@/features/dashboard/panel";
@@ -559,6 +560,44 @@ describe("job creation", () => {
       error: expect.stringMatching(/already used/), fields: { requirements: "SQL\nPython" },
     });
     expect(await db.query("select requirements from jobs where id = $1", [id(800)])).toEqual([{ requirements: ["SQL"] }]);
+  });
+
+  it("saves pay and nice-to-haves, and asks before it repeats an open job", async () => {
+    auth.set("cookie", admin());
+    const job = (n: number) => `${n}00000-0000-4000-8000-000000000000`;
+    const form = new FormData();
+    const fill = (values: Record<string, string>) => { for (const [key, value] of Object.entries(values)) form.set(key, value); };
+    fill({
+      requestId: job(810), title: "Payroll Tester", team: "Finance", location: "Austin, TX (Hybrid)", summary: "Test payroll", experience_level: "2 years", pay: " $60K - $70K per year ",
+      responsibilities: "Test", requirements: "SQL", nice_to_have: "Python\nNice to have: German", interviewer_1: id(3), interview_rounds: "1",
+    });
+    await expect(publishJob(null, form)).rejects.toThrow("redirect");
+    // A double click is not a second opening.
+    await expect(publishJob(null, form)).rejects.toThrow("redirect");
+    const saved = (n: number) => db.query<{ pay: string | null; requirements: string[]; slug: string }>("select pay, requirements, slug from jobs where id = $1", [job(n)]);
+    const [first] = await saved(810);
+    expect(first).toMatchObject({ pay: "$60K - $70K per year", requirements: ["SQL", "Nice to have: Python", "Nice to have: German"] });
+    expect(jobSections((await findJob(first.slug))!)).toEqual([
+      { heading: "Responsibilities", bullets: ["Test"] }, { heading: "Requirements", bullets: ["SQL"] },
+      { heading: "Nice to have", bullets: ["Python", "German"] }, { heading: "Compensation", paragraphs: ["$60K - $70K per year"] },
+    ]);
+
+    fill({ requestId: job(811), title: "payroll tester", location: "Austin", pay: "", nice_to_have: "" });
+    const refused = await publishJob(null, form);
+    expect(refused).toMatchObject({ error: expect.stringContaining("already open"), open: expect.arrayContaining([expect.objectContaining({ id: job(810) })]) });
+    form.set("second_opening", id(1)); // Confirmed for another job.
+    expect(await publishJob(null, form)).toHaveProperty("open");
+    expect(await saved(811)).toEqual([]);
+    form.set("second_opening", job(810));
+    await expect(publishJob(null, form)).rejects.toThrow("redirect");
+    expect(await saved(811)).toMatchObject([{ pay: null, requirements: ["SQL"] }]);
+
+    // Only open jobs count.
+    await db.query("update jobs set status = 'closed' where id = any($1::uuid[])", [[job(810), job(811)]]);
+    fill({ requestId: job(812), second_opening: "" });
+    await expect(publishJob(null, form)).rejects.toThrow("redirect");
+    await db.query("delete from job_interviewers where job_id = any($1::uuid[])", [[job(810), job(811), job(812)]]);
+    await db.query("delete from jobs where id = any($1::uuid[])", [[job(810), job(811), job(812)]]);
   });
 });
 

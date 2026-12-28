@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import interviewers from "@/lib/db/fixtures/interviewers.json";
 import postings from "@/lib/db/fixtures/niural-jobs.json";
-import { OPTIONAL_PREFIX, seed } from "@/lib/db/seed";
+import { seed } from "@/lib/db/seed";
+import { OPTIONAL_PREFIX } from "@/lib/nice-to-have";
 import { seedDemo } from "./helpers/demo";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
