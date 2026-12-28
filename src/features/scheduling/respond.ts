@@ -23,6 +23,11 @@ const MAX_MESSAGES = 6;
 const CLOSED = "This interview is no longer open. Please contact the recruiting team.";
 const GONE = "That time is no longer available. Please choose another one.";
 const ANSWER_INVITE = "Please answer the calendar invite for this time.";
+/** One question at a time: a second choice would withdraw what the interviewer is answering right now. */
+function requireNothingAsked(i: Interview, slots: Slot[]) {
+  if (slots.some((s) => s.status === "awaiting_interviewer"))
+    throw new ScheduleError(`We are waiting for ${i.interviewer_name} to answer about the time you asked for. You can choose again if they cannot make it.`);
+}
 const inPipeline = (i: Interview) => ["shortlisted", "in_interview"].includes(i.application_status);
 
 export async function pickTime(db: Db, token: string, slotId: string, timezone: string | null, note = ""): Promise<string> {
@@ -40,7 +45,8 @@ export async function confirmFromInvite(db: Db, interviewId: string, slotId: str
 
 /**
  * Picks a free time that was not held. In the first two weeks it is booked at once. A later one
- * waits for the interviewer's Yes, and the suggested times stay held until then.
+ * waits for the interviewer's Yes. Until then the candidate cannot choose another one, and the
+ * suggested times stay held in case the answer is No.
  *
  * `move` = they already have a booking and asked to change it. Without it, an old tab could move
  * an interview by accident. The booked time is kept until the new one is certain.
@@ -55,6 +61,7 @@ export async function pickOpenTime(db: Db, token: string, start: string, timezon
   if (slots.some((s) => s.starts_at.getTime() === at.getTime() && (s.status === "confirmed" || (s.status === "awaiting_interviewer" && isInvited(found, s.id)))))
     return found.id;
   requireChange(found, slots, move);
+  requireNothingAsked(found, slots);
 
   const { soon, later } = await openTimes(db, found).catch((error) => {
     console.error(`Could not check the calendar for interview ${found.id}:`, error instanceof Error ? error.message : error);
@@ -66,7 +73,9 @@ export async function pickOpenTime(db: Db, token: string, start: string, timezon
 
   return db.tx(async (t) => {
     const i = await lockInterview(t, found.id);
-    const booked = requireChange(i, await slotsOf(t, i.id), move);
+    const current = await slotsOf(t, i.id);
+    const booked = requireChange(i, current, move);
+    requireNothingAsked(i, current);
     const reserve = async () => {
       if (!(await holdTimes(t, i, [time], 1, "awaiting_interviewer")).length) throw new ScheduleError(GONE);
       const [slot] = await t.query<{ id: string }>(
@@ -84,7 +93,6 @@ export async function pickOpenTime(db: Db, token: string, start: string, timezon
 
     if (i.requests.some((r) => !r.done && !r.with_booking)) throw new ScheduleError("We are still working on your last message.");
     limitMessages(i, "candidate");
-    await releaseSlots(t, i.id, ["awaiting_interviewer"]);
     const slotId = await reserve();
     const zone = timezone && isTimezone(timezone) ? timezone : (i.candidate_timezone ?? i.interviewer_timezone);
     await saveRequests(t, i.id, [...i.requests, ...noteFor(i, note), {
@@ -198,6 +206,7 @@ async function confirmSlot(
     const booked = key === "id" && i.status === "confirmed" && inPipeline(i) ? (await slotsOf(t, i.id)).find((s) => s.status === "confirmed") : undefined;
     if (!booked) requireOpen(i);
     else if (booked.starts_at <= new Date()) throw new ScheduleError("The interview has already started.");
+    if (key === "candidate_token") requireNothingAsked(i, await slotsOf(t, i.id));
     if (!slot || slot.status !== from || !slot.upcoming) throw new ScheduleError(GONE);
     if (key === "interviewer_token" && isInvited(i, slotId)) throw new ScheduleError(ANSWER_INVITE);
     if (booked) await leaveBooked(t, i, booked);

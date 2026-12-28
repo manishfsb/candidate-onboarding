@@ -80,7 +80,9 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
     const problem = moveProblem(i, booked);
     const others = [...(free?.soon ?? []), ...(free?.later ?? [])].flatMap((block) => startsIn(block, config.scheduling.slotMinutes))
       .some((start) => start.getTime() !== booked.starts_at.getTime());
-    if (changing && !problem && others)
+    // While the interviewer is asked about a new time, there is nothing to choose.
+    const asked = slots.some((slot) => slot.status === "awaiting_interviewer");
+    if (changing && !problem && others && !asked)
       return (
         <ChooseForm {...form} suggested={[]} booked={{ start: booked.starts_at.toISOString(), week: week(booked.starts_at) }}
           status={<p role="status" className={s.notice}>Your interview is booked for {time}. It stays booked until you have a new time. <a href="?">Keep this time</a></p>}
@@ -88,7 +90,6 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
           {forRecruiter && <Sent text={forRecruiter.text} byRecruiter />}
         </ChooseForm>
       );
-    const asked = slots.some((slot) => slot.status === "awaiting_interviewer");
     // Only while it is news: after a later message or move it is out of date.
     const answer = last?.invite && (asked || last.refused_at) ? last.outcome : null;
     return (
@@ -97,7 +98,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
         <h1>Your interview is booked</h1>
         <p className={s.intro}>{intro}</p>
         {answer && <p role="status" className={s.notice}>{answer}</p>}
-        {changing && !problem && (
+        {changing && !problem && !asked && (
           <p role="alert" className={s.notice}>
             {free ? "There are no other free times right now. Please write to us below." : "We could not check the calendar just now. Please try again in a minute."}
           </p>
@@ -117,8 +118,9 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
           ? <p className={s.section}>{problem}</p>
           : (
             <div className={s.bookedActions}>
-              <a href="?change=1" className={s.secondary}>{asked ? "Choose a different time" : "Change the time"}</a>
-              {asked && <ActionButton action={keepTime.bind(null, i.candidate_token)} label="Keep my current time" />}
+              {asked
+                ? <ActionButton action={keepTime.bind(null, i.candidate_token)} label="Keep my current time" />
+                : <a href="?change=1" className={s.secondary}>Change the time</a>}
             </div>
           ))}
         {isLive.notetaker() && <div className={s.section}><RecordingNotice interview={i} /></div>}
@@ -140,7 +142,19 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
 
   const held = slots.filter((slot) => slot.status === "held" && slot.starts_at > new Date());
   const waiting = i.status === "awaiting_interviewer" && !working;
-  const canWrite = !working && !waiting && (i.offered_at || held.length > 0);
+  if (waiting)
+    return (
+      <div className={s.page}>
+        <h1>Waiting for {i.interviewer_name}</h1>
+        <p className={s.intro}>{intro}</p>
+        <p role="status" className={s.notice}>
+          {last?.invite ? last.outcome : `We asked ${i.interviewer_name} about the time you requested. You will get a calendar invite when they approve it.`}
+        </p>
+        <p className={s.intro}>You can close this tab. If they cannot make it, we will get back to you about another time. If the time no longer suits you, reply to our email.</p>
+        {messages.length > 0 && <Sent text={(forRecruiter ?? messages.at(-1)!).text} byRecruiter={Boolean(forRecruiter)} />}
+      </div>
+    );
+  const canWrite = !working && (i.offered_at || held.length > 0);
   // The page with a calendar has its own box, because a note there is sent together with the time.
   const writeForm = canWrite && (
     <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Send" title={BOX.title}
@@ -150,11 +164,6 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
   const choices = held.length + soon.length + later.length > 0;
   const status = working ? (
     <p role="status" className={s.notice}>We are looking for a time that matches your message. This takes a few seconds.</p>
-  ) : waiting ? (
-    <p role="status" className={s.notice}>
-      {last?.invite ? last.outcome : `We asked ${i.interviewer_name} about the time you requested. You will get a calendar invite when they approve it.`}
-      {choices && " You can still choose a different time instead."}
-    </p>
   ) : (
     last?.outcome && <p role="status" className={s.notice}>{last.outcome}</p>
   );
@@ -166,7 +175,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
         <h1>Your interview</h1>
         <p className={s.intro}>{intro}</p>
         {status}
-        {!waiting && !working && <p className={s.section}>We are finding times for you. We will email you when they are ready.</p>}
+        {!working && <p className={s.section}>We are finding times for you. We will email you when they are ready.</p>}
         {writeForm && <div className={s.divided}>{writeForm}</div>}
       </div>
     );

@@ -510,7 +510,7 @@ describe("asking for another time", () => {
     expect(mail).toMatchObject({ recipient: "rachel.stone@example.com", body: expect.stringContaining(text) });
     expect(mail.body).toContain(`/interview/review/${i.interviewer_token}`);
     // The candidate cannot approve their own request.
-    await expect(pickTime(db, i.candidate_token, proposals[0].id, null)).rejects.toThrow(/no longer available/);
+    await expect(pickTime(db, i.candidate_token, proposals[0].id, null)).rejects.toThrow(/waiting for Rachel/);
 
     await approveTime(db, i.interviewer_token, proposals[0].id);
     await settle(i.id);
@@ -621,14 +621,16 @@ describe("asking for another time", () => {
     await expect(askForTime(db, i.candidate_token, text, null)).rejects.toThrow(/waiting for Rachel/);
   });
 
-  it("lets the candidate choose a first option while the interviewer is being asked", async () => {
+  it("does not let the candidate choose a first option while the interviewer is being asked", async () => {
     const i = await offered();
     claudeSays({ quote: "10 to 12", ok: [morning(8)] });
     await asks(i, text);
     const [proposal] = await active(i, "awaiting_interviewer");
-    await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+    await expect(pickTime(db, i.candidate_token, (await active(i))[0].id, null)).rejects.toThrow(/waiting for Rachel/);
+    // The interviewer's answer still counts.
+    await approveTime(db, i.interviewer_token, proposal.id);
     await settle(i.id);
-    await expect(approveTime(db, i.interviewer_token, proposal.id)).rejects.toThrow(/already confirmed/);
+    expect((await active(i, "confirmed")).map((s) => s.id)).toEqual([proposal.id]);
     expect(google.events.size).toBe(1);
   });
 
@@ -1533,19 +1535,39 @@ describe("free times beyond the suggested ones", () => {
     expect(event()).toBeUndefined();
   });
 
-  it.each(["suggested", "soon", "later"])("withdraws the invite when the candidate changes to another time: %s", async (kind) => {
-    const { i } = await later();
+  it.each(["suggested", "soon", "later"])("refuses another time while the interviewer is asked, also from an old tab: %s", async (kind) => {
+    const { i, time } = await later();
     const free = await list(i);
-    if (kind === "suggested") {
-      await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
-      await settle(i.id);
-    } else await pick(i, (kind === "soon" ? free.soon : free.later)[10].start);
-    const after = await current(3);
-    expect(after.status).toBe(kind === "later" ? "awaiting_interviewer" : "confirmed");
-    // The old invite is gone and she was told.
-    expect(google.notified).toHaveLength(1);
+    const second = kind === "suggested"
+      ? pickTime(db, i.candidate_token, (await active(i))[0].id, null)
+      : pickOpenTime(db, i.candidate_token, (kind === "soon" ? free.soon : free.later)[10].start.toISOString(), null);
+    await expect(second).rejects.toThrow(/waiting for Rachel/);
+    await settle(i.id);
+    // The interviewer still has the same invite, and heard nothing new.
+    expect((await active(i, "awaiting_interviewer")).map((s) => s.starts_at)).toEqual([time.start]);
+    expect(google.notified).toEqual([]);
     expect([...google.events.values()].filter((e) => e.attendees.length)).toHaveLength(1);
-    expect(await active(i, "awaiting_interviewer")).toHaveLength(kind === "later" ? 1 : 0);
+  });
+
+  it("asks about one time when two are chosen at the same moment", async () => {
+    const i = await offered();
+    const times = (await list(i)).later;
+    const results = await Promise.allSettled([times[3], times[12]].map((t) => pickOpenTime(db, i.candidate_token, t.start.toISOString(), null)));
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(await active(i, "awaiting_interviewer")).toHaveLength(1);
+  });
+
+  it("shows no way to choose while waiting, and the calendar again after a No", async () => {
+    const { i } = await later();
+    const view = async () => {
+      const now = await current(3);
+      return renderToStaticMarkup(createElement(CandidateView, { interview: now, slots: await slotsOf(db, i.id), open: await blocks(i) }));
+    };
+    expect(await view()).toMatch(/Waiting for Rachel Stone[\s\S]*We asked Rachel Stone to confirm/);
+    expect(await view()).not.toMatch(/<button|<form|different time/);
+    google.interviewer = "declined";
+    await runSchedulingJobs();
+    expect(await view()).toMatch(/cannot make that time[\s\S]*<button/);
   });
 
   it("removes the invite when the candidate is rejected while waiting", async () => {
@@ -1591,7 +1613,16 @@ describe("free times beyond the suggested ones", () => {
   it("limits how many invites one link can cause", async () => {
     const { i } = await later();
     const times = (await list(i)).later;
-    for (let n = 0; n < 5; n++) await pick(i, times[n * 6].start);
+    const no = async () => {
+      google.interviewer = "declined";
+      await runSchedulingJobs();
+      google.interviewer = "needs_action";
+    };
+    for (let n = 0; n < 5; n++) {
+      await no();
+      await pick(i, times[n * 6].start);
+    }
+    await no();
     await expect(pickOpenTime(db, i.candidate_token, times[40].start.toISOString(), null)).rejects.toThrow(/contact the recruiting team/);
   });
 
@@ -1926,7 +1957,7 @@ describe("moving a booked interview", () => {
     expect(has((await blocks(i)).later, at)).toBe(false);
   });
 
-  it("lets the candidate keep the current time, or pick a nearer one, while the interviewer is asked", async () => {
+  it("lets the candidate keep the current time, but not pick a third one, while the interviewer is asked", async () => {
     const { i, slot, event } = await askLater();
     await keepBooked(db, i.candidate_token);
     await settle(i.id);
@@ -1937,6 +1968,12 @@ describe("moving a booked interview", () => {
     google.interviewer = "needs_action";
     await move(i, await elsewhere(i, rangeOfSlot(slot), "later"));
     const near = await elsewhere(i, rangeOfSlot(slot));
+    await expect(move(i, near)).rejects.toThrow(/waiting for Rachel/);
+    for (const changing of [false, true]) {
+      expect(await page(changing)).toContain("Keep my current time");
+      expect(await page(changing)).not.toMatch(/change=1|different time/);
+    }
+    await keepBooked(db, i.candidate_token);
     await move(i, near);
     expect([...google.events.values()].map((e) => e.start)).toEqual([near]);
     expect(await active(i, "awaiting_interviewer")).toEqual([]);
