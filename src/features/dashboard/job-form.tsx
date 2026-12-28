@@ -8,7 +8,7 @@ import { publishJob, readJob } from "./actions";
 import { Icon } from "./icons";
 import j from "./job-form.module.css";
 import { JOB_LABELS, JOB_LIMITS, type JobText, type JobTextField } from "./job-limits";
-import type { ReadJob } from "./job-text";
+import type { ReadJob, ShortField } from "./job-text";
 import s from "./workspace.module.css";
 
 export type JobFields = Omit<Job, "id" | "slug" | "status"> & {
@@ -77,6 +77,13 @@ export function JobForm({ people, defaults, requestId }: Props) {
       Too long: {text[name].length.toLocaleString("en-US")} of {JOB_LIMITS[name].toLocaleString("en-US")} characters</em>}
   </span>;
 
+  /** Where a short field comes from, until the recruiter changes it. */
+  const source = (name: ShortField) => {
+    const found = read?.fields[name] === text[name] ? read.sources[name] : undefined;
+    if (!found || (!found.check && found.line === text[name])) return null;
+    return <small className={j.source}>{found.check && <em className={j.missing}>Check this</em>} From: “{found.line}”</small>;
+  };
+
   return <>
     <form className={`${s.editor} ${j.paste}`} action={fill}>
       <label>Paste a job description
@@ -89,7 +96,7 @@ export function JobForm({ people, defaults, requestId }: Props) {
       {failed && !reading && <p role="alert">{failed}</p>}
       <div role="status">
         {read && !reading && <p className={j.row}>
-          <Icon name="check" size={16}/>The form is filled in. {read.isMock && <MockLabel/>}
+          {failed ? "The form still shows the earlier result." : <><Icon name="check" size={16}/>The form is filled in.</>} {read.isMock && <MockLabel/>}
           <button type="button" className={s.outline} onClick={() => previous && setDraft(previous)}>Undo</button>
         </p>}
       </div>
@@ -99,14 +106,14 @@ export function JobForm({ people, defaults, requestId }: Props) {
       </details> : <p className={j.none}>Nice-to-haves {missing}</p>)}
       {read && read.unused.length > 0 && <details>
         <summary>Not used in the form ({read.unused.length} {read.unused.length === 1 ? "line" : "lines"})</summary>
-        <ul>{read.unused.map((line, n) => <li key={n}>{line}</li>)}</ul>
+        <ul>{read.unused.map(({ text: line, partly }, n) => <li key={n}>{line}{partly && " (partly used)"}</li>)}</ul>
       </details>}
     </form>
 
     <form className={s.editor} action={action} onSubmit={submit}>
       <input type="hidden" name="requestId" value={requestId} />
-      <div className={s.pair}>
-        {SHORT.map(name => <label key={name}>{label(name)}<input {...field(name)}/></label>)}
+      <div className={`${s.pair} ${j.fields}`}>
+        {SHORT.map(name => <label key={name}>{label(name)}<input {...field(name)}/>{source(name)}</label>)}
         <label>Interview rounds<select name="interview_rounds" value={rounds}
           onChange={e => setRounds(Number(e.target.value))}>
           {ROUNDS.map((_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}

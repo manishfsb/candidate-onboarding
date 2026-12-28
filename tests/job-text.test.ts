@@ -65,8 +65,8 @@ describe("what gets into the form", () => {
       responsibilities: "Run payroll twice a month.\nAnswer questions from managers.", requirements: "3+ years in payroll",
     });
     expect(niceToHave).toEqual(["Knowledge of Python"]);
-    expect(unused).toContain("Unlimited vacation");
-    expect(unused).not.toContain("Payroll Analyst (Night Shift)");
+    expect(unused).toContainEqual({ text: "Unlimited vacation", partly: false });
+    expect(unused.map((line) => line.text)).not.toContain("Payroll Analyst (Night Shift)");
   });
 
   it("leaves out anything the text does not say", () => {
@@ -89,12 +89,33 @@ describe("what gets into the form", () => {
     const text = ["Payroll Lead", "About the role", "You will lead payroll operations"];
     const { fields, unused } = checkReading({ ...nothing, title: "Payroll Lead", summary: [2, 3] }, text);
     expect(fields.summary).toBe("You will lead payroll operations");
-    expect(unused).toEqual(["About the role"]);
+    expect(unused).toEqual([{ text: "About the role", partly: false }]);
+  });
+
+  it("keeps symbols at the start, exact matches and whole numbers", () => {
+    const title = (answer: string, ...text: string[]) => checkReading({ ...nothing, title: answer }, text).fields.title;
+    expect(title(".NET Developer", ".NET Developer")).toBe(".NET Developer");
+    expect(title(".NET Developer (C#)", "Hiring: .NET Developer (C#)")).toBe(".NET Developer (C#)");
+    expect(title("C# Developer", "Our C++ developer is leaving", "C# Developer")).toBe("C# Developer");
+    const experience = (answer: string, ...text: string[]) => checkReading({ ...nothing, experience: answer }, text).fields.experience_level;
+    expect(experience("5 years", "1.5 years in sales")).toBe("");
+    expect(experience("1 year", "1.5 years in sales")).toBe("");
+    expect(experience("5 years", "3-5 years in sales")).toBe("3-5 years");
+    expect(experience("5+ years", "5+ years in sales")).toBe("5+ years");
+  });
+
+  it("marks a location without words as missing", () => {
+    expect(checkReading({ ...nothing, location: "—" }, ["Analyst", "—"]).fields.location).toBe("");
   });
 
   it("does not list a line as unused when a short field already has all of it", () => {
-    const text = ["Analyst", "Team: Finance", "Location: Chicago", "Finance has a dog"];
-    expect(checkReading({ ...nothing, title: "Analyst", team: "Finance", location: "Chicago" }, text).unused).toEqual(["Finance has a dog"]);
+    const text = ["Analyst", "Team: Finance", "Location: Chicago", "Experience in Finance", "Hybrid, two days a week"];
+    const { unused, sources } = checkReading({ ...nothing, title: "Analyst", team: "Finance", location: "Chicago (Hybrid)" }, text);
+    expect(unused).toEqual([{ text: "Experience in Finance", partly: false }, { text: "Hybrid, two days a week", partly: true }]);
+    expect(sources).toEqual({
+      title: { line: "Analyst", check: false }, team: { line: "Team: Finance", check: false },
+      location: { line: "Location: Chicago … Hybrid, two days a week", check: true },
+    });
   });
 
   it("keeps a text that is too long, so that the recruiter can shorten it", () => {
@@ -122,7 +143,8 @@ describe("reading a pasted job description", () => {
   });
 
   it("does not mix two jobs without a Claude key", async () => {
-    expect(await readJob("Analyst\nRequirements\nSQL\nDesigner\nRequirements\nFigma")).toEqual({ error: expect.stringContaining("more than one job") });
+    for (const second of ["Requirements", "Requirements:", "Qualifications"])
+      expect(await readJob(`Analyst\nRequirements\nSQL\nDesigner\n${second}\nFigma`)).toEqual({ error: expect.stringContaining("more than one job") });
   });
 
   it("keeps the text inside its tag", async () => {

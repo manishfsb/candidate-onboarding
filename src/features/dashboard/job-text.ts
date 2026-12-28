@@ -10,12 +10,16 @@ const LONG_LINE = 300;
 /** A longer line is a sentence that mentions the job, not its title. */
 const TITLE_LINE = 150;
 
+export type ShortField = "title" | "team" | "location" | "experience_level";
+
 export interface ReadJob {
   /** Empty means that the text does not say it. */
   fields: JobText;
   niceToHave: string[];
-  /** Lines that are in no field, so that nothing disappears without being seen. */
-  unused: string[];
+  /** Where the short fields come from. `check` means that the field is not an exact copy of Claude's answer. */
+  sources: Partial<Record<ShortField, { line: string; check: boolean }>>;
+  /** Lines that are in no field, so that nothing disappears without being seen. `partly`: a short field has some of it. */
+  unused: { text: string; partly: boolean }[];
   isMock: boolean;
 }
 /** Something is wrong with the text itself. The message is for the recruiter. */
@@ -71,34 +75,39 @@ const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]
 const isHeading = (line: string) =>
   /^(about (the|this|your) \p{L}+|(the |your |our )?(job|role|position|opportunity|mission)|(job |role |position )?(overview|summary|description|purpose)|introduction)\s*[:?]?$/iu.test(line);
 
-/** The same words as they are in the text. Claude's own spelling is never used, because "C++" and "C#" have the same words. */
-function inSource(value: string | null, lines: string[]): string {
-  const wanted = words(value ?? "");
-  if (!wanted.length) return "";
-  // The symbols after the last word belong to it: "C#", "5+", "(Night Shift)".
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${wanted.join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])[+#%]*`, "iu");
-  for (const line of lines) {
-    const found = pattern.exec(line);
-    if (!found) continue;
-    const closes = found[0].split("(").length > found[0].split(")").length && line[found.index + found[0].length] === ")";
-    return found[0] + (closes ? ")" : "");
-  }
-  return "";
+interface Found { text: string; lines: number[]; exact: boolean }
+
+/**
+ * The same words as they are in the text. Claude's own spelling is never used, because "C++" and "C#" have the same
+ * words. A part of a number is no match: "5 years" is not in "1.5 years", and in "3-5 years" the whole range is meant.
+ */
+function inSource(value: string | null, lines: string[]): Found | null {
+  const answer = value?.replace(/\s+/g, " ").trim() ?? "";
+  const wanted = words(answer);
+  if (!wanted.length) return null;
+  const range = /^\d/.test(wanted[0]) ? "(?:\\d+(?:[.,]\\d+)?\\s*(?:[-–—]|to)\\s*)?" : "";
+  // Symbols next to the words belong to them: ".NET", "C#", "5+".
+  const pattern = new RegExp(
+    `(?<![\\p{L}\\p{N}]|\\d[.,])${range}(?:(?<![^\\s(])[.#@]+)?${wanted.join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}]|[.,]\\d)[+#%]*`, "giu");
+  const found = lines.flatMap((line, i) => Array.from(line.matchAll(pattern), (match) => {
+    const closes = match[0].split("(").length > match[0].split(")").length && line[match.index + match[0].length] === ")";
+    const text = match[0] + (closes ? ")" : "");
+    return { text, lines: [i], exact: text.toLowerCase() === answer.toLowerCase() };
+  }));
+  return found.find((match) => match.exact) ?? found[0] ?? null;
 }
 
-/** Words that only name a field, as in "Department: Finance". */
-const LABELS = new Set(["title", "job", "position", "role", "team", "department", "location", "locations", "based", "in", "or", "and", "experience", "level"]);
+/** Words that only name a field, as in "Department: Finance" or "Finance team". */
+const LABELS = new Set(["title", "job", "position", "role", "team", "department", "location", "locations", "level"]);
 
 /** Only what the text really says gets into the form. */
 export function checkReading(reading: Reading, lines: string[]): Omit<ReadJob, "isMock"> {
-  const all = new Set(words(lines.join("\n")));
-  // A location can combine two places in the text, such as "Berlin" and "Hybrid". Every word still has to be there.
-  const place = reading.location?.trim() ?? "";
-  const location = inSource(place, lines) || (words(place).every((word) => all.has(word)) ? place : "");
-  // Claude sometimes leaves out the middle of a long title. The line it comes from is then the title.
-  const named = words(reading.title ?? "");
-  const titleLine = (named.length && lines.find((line) => line.length <= TITLE_LINE && named.every((word) => words(line).includes(word)))) || "";
-
+  const short: Record<ShortField, Found | null> = {
+    title: inSource(reading.title, lines) ?? titleLine(reading.title, lines),
+    team: inSource(reading.team, lines),
+    location: inSource(reading.location, lines) ?? combinedPlace(reading.location, lines),
+    experience_level: inSource(reading.experience, lines),
+  };
   const used = new Set<number>();
   /** In the order of the text. A line can be in one field only. */
   const take = (numbers: number[]) => [...new Set(numbers)].sort((a, b) => a - b)
@@ -109,20 +118,39 @@ export function checkReading(reading: Reading, lines: string[]): Omit<ReadJob, "
   const requirements = take(reading.requirements).join("\n");
   const responsibilities = take(reading.responsibilities).join("\n");
   const summary = take(reading.summary.filter((n) => !isHeading(lines[n - 1] ?? ""))).join("\n");
-  const short = {
-    title: inSource(reading.title, lines) || titleLine,
-    team: inSource(reading.team, lines),
-    location,
-    experience_level: inSource(reading.experience, lines),
+
+  const names = Object.keys(short) as ShortField[];
+  const from = (i: number) => names.flatMap((name) => (short[name]?.lines.includes(i) ? [short[name]] : []));
+  /** Nothing is left of the line but the name of a field, as in "Finance team | Chicago". */
+  const usedUp = (line: string, i: number) => {
+    const taken = new Set(from(i).flatMap((found) => words(found.text)));
+    return taken.size > 0 && words(line.replace(/^\s*experience\s*:/i, "")).every((word) => taken.has(word) || LABELS.has(word));
   };
-  // A line such as "Finance team | Chicago" is used up when nothing is left of it but the name of a field.
-  const inShort = new Set(Object.values(short).flatMap(words));
-  const usedUp = (line: string) => words(line).every((word) => inShort.has(word) || LABELS.has(word));
+  const text = (name: ShortField) => short[name]?.text ?? "";
   return {
-    fields: { ...short, summary, responsibilities, requirements },
+    fields: { title: text("title"), team: text("team"), location: text("location"), experience_level: text("experience_level"), summary, responsibilities, requirements },
     niceToHave,
-    unused: lines.filter((line, i) => !used.has(i + 1) && !usedUp(line)),
+    sources: Object.fromEntries(names.flatMap((name) => {
+      const found = short[name];
+      return found ? [[name, { line: found.lines.map((i) => lines[i]).join(" … "), check: !found.exact }]] : [];
+    })),
+    unused: lines.flatMap((line, i) => (used.has(i + 1) || usedUp(line, i) ? [] : [{ text: line, partly: from(i).length > 0 }])),
   };
+}
+
+/** Claude sometimes leaves out the middle of a long title. The line it comes from is then the title. */
+function titleLine(title: string | null, lines: string[]): Found | null {
+  const wanted = words(title ?? "");
+  const i = wanted.length ? lines.findIndex((line) => line.length <= TITLE_LINE && wanted.every((word) => words(line).includes(word))) : -1;
+  return i < 0 ? null : { text: lines[i], lines: [i], exact: false };
+}
+
+/** A location can combine two places in the text, such as "Berlin" and "Hybrid". Every word still has to be there. */
+function combinedPlace(location: string | null, lines: string[]): Found | null {
+  const wanted = [...new Set(words(location ?? ""))];
+  const places = wanted.map((word) => lines.findIndex((line) => words(line).includes(word)));
+  return wanted.length && !places.includes(-1)
+    ? { text: location!.trim(), lines: [...new Set(places)].sort((a, b) => a - b), exact: false } : null;
 }
 
 export async function readJobText(text: string): Promise<ReadJob> {
@@ -153,6 +181,7 @@ function mockReading(lines: string[]): Reading {
     [/about|why|offer|benefit|compensation/i, null],
   ] as const;
   const reading: Reading = { jobs: 0, title: lines[0] ?? null, team: null, location: null, experience: null, summary: [], responsibilities: [], requirements: [], nice_to_have: [] };
+  const MAIN = ["responsibilities", "requirements"];
   const seen = new Set<string>();
   let into: "summary" | "responsibilities" | "requirements" | "nice_to_have" | null = null;
   for (const [i, line] of lines.entries()) {
@@ -161,9 +190,9 @@ function mockReading(lines: string[]): Reading {
     if (label) reading[label[1].toLowerCase() === "location" ? "location" : label[1].toLowerCase() === "experience" ? "experience" : "team"] = label[2];
     else if (heading) {
       into = heading[1];
-      // The same heading twice is probably a second job.
-      if (seen.has(line.toLowerCase())) return { ...reading, jobs: 2 };
-      seen.add(line.toLowerCase());
+      // A second list of tasks or requirements is probably a second job. Without Claude, a person has to decide.
+      if (into && MAIN.includes(into) && seen.has(into)) return { ...reading, jobs: 2 };
+      if (into) seen.add(into);
     }
     else if (i && into) reading[into].push(i + 1);
   }

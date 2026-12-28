@@ -8,3 +8,6 @@
 .paste ul { max-height: 260px; overflow-y: auto; margin-top: 8px; padding-left: 20px; list-style: disc; color: var(--sub); }
 .paste li { margin-bottom: 4px; }
 .missing { margin-left: 4px; border-radius: 6px; padding: 2px 7px; background: #fff0d2; color: #7a4f00; font-size: 12px; font-style: normal; font-weight: 550; }
+.source { color: var(--sub); font-size: 12px; font-weight: 400; }
+.source .missing { margin: 0 4px 0 0; }
+.fields { align-items: start; }
