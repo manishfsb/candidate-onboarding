@@ -15,7 +15,7 @@ import { personalQuestion } from "./quotes";
 
 const text = (most: number) => z.string().transform((value) => value.replaceAll("\0", "").trim().slice(0, most));
 const Plan = z.array(z.object({
-  title: text(80), question: text(500), about: text(600), listen_for: text(500), topic: z.enum(TOPICS),
+  title: text(80), question: text(500), about: text(600), listen_for: text(500), topic: z.enum(TOPICS), from_earlier: z.literal(true).optional(),
 })).max(limits.maxTopics);
 
 const Answer = z.object({
@@ -89,8 +89,8 @@ export async function savePlan(db: Db, token: string, input: { plan: string; for
     const guide: Guide = { questions, model: "interviewer", is_mock: false, edited_at: new Date().toISOString(), ...(words_only && { words_only }) };
     await t.query("update interviews set guide = $2 where id = $1", [i.id, dbJson(guide)]);
     if (input.forEveryone) {
-      // Gaps and differences belong to this candidate. They must never reach the plan for someone else.
-      const shared = questions.filter((q) => ["requirement", "role", "focus", "own"].includes(q.topic));
+      // Gaps, differences and anything drafted from earlier interviews belong to this candidate. They must never reach the plan for someone else.
+      const shared = questions.filter((q) => ["requirement", "role", "focus", "own"].includes(q.topic) && !q.from_earlier);
       if (!shared.length) throw new FeedbackError("These topics are only about this candidate. Add a general one before using them for everyone.");
       await t.query(
         `insert into interview_templates (job_id, round, questions, updated_by)

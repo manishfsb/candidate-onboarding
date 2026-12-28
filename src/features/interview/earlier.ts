@@ -1,5 +1,5 @@
 import { interviewType } from "@/features/scheduling/store";
-import { contains } from "./quotes";
+import { contains, passage } from "./quotes";
 import { realAnalysis, type Round } from "./store";
 
 /** What the rounds before this one asked, heard and thought. The next plan builds on it, and the next interviewer can read it. */
@@ -32,8 +32,10 @@ export function fairNotes(round: Pick<Round, "feedback">): string {
   // Longest first: a short quote inside a longer one would otherwise leave the rest of it behind.
   return (feedback.bias_check?.flags ?? []).filter((flag) => flag.kind === "personal").sort((a, b) => b.quote.length - a.quote.length)
     .reduce((notes, { quote }) => {
-      // A quote that differs in spacing or quotation marks cannot be cut out, so its whole sentence goes.
-      if (notes.includes(quote)) return notes.replace(quote, "[left out]");
+      // Every time it was written, not only the first.
+      const cut = notes.replace(passage(quote), "[left out]");
+      if (cut !== notes) return cut;
+      // A quote that cannot be found as whole words takes its sentence with it.
       return notes.split(/(?<=[.!?])\s+|\n+/).map((sentence) => (contains(sentence, quote) ? "[left out]" : sentence)).join(" ");
     }, feedback.notes);
 }

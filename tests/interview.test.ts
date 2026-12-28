@@ -10,7 +10,8 @@ import { byWords, keepProven } from "@/features/interview/check";
 import { finishWithoutFeedback, reportNotHeld, settleFeedback, submitFeedback } from "@/features/interview/feedback";
 import { advance, runInterviewJobs } from "@/features/interview/flow";
 import { earlierThan, fairNotes, leftOpen } from "@/features/interview/earlier";
-import { checkGuide, type Fact } from "@/features/interview/guide";
+import { checkGuide, factsFor, withFocus, writeGuide, type Fact, type Question } from "@/features/interview/guide";
+import { purposeOf } from "@/features/interview/config";
 import { contextOf, InterviewerPage } from "@/features/interview/interviewer-page";
 import { saveNotes, setRecording } from "@/features/interview/notes";
 import { savePlan } from "@/features/interview/plan";
@@ -18,7 +19,7 @@ import { InterviewPanel, roundCards } from "@/features/interview/panel";
 import { assumedSpeaker, contains, personalQuestion, personalTopics, turnsOf, whoSaid } from "@/features/interview/quotes";
 import { RecordingNotice } from "@/features/interview/recording-notice";
 import { dropSummary, givenUp, runStep, type Steps } from "@/features/interview/steps";
-import { isLate, loadRound, roundsOf, type Round } from "@/features/interview/store";
+import { isLate, jobOf, loadRound, roundsOf, type Round } from "@/features/interview/store";
 import { actionLabel, checkSummary, plainDisagreements, sourcesFor, whyPaused, withoutIds } from "@/features/interview/summary";
 import { hmacSha256 } from "@/lib/crypto";
 import { migrate, openLocal, type Db } from "@/lib/db";
@@ -174,6 +175,36 @@ describe("what Claude returns is checked", () => {
       [["strong", false], ["none", true], ["none", true], ["none", false], ["not_asked", false], ["not_asked", false]]);
   });
 
+  it("never shows the candidate's own question as the interviewer's", () => {
+    const check = (transcript: string, evidence: "strong" | "none") => checkAnalysis({ summary: "", open_questions: [], addressed_to_ai: false,
+      topics: [{ id: "T1", evidence, asked: "Do you use SQL?", quote: evidence === "strong" ? "I write joins every day" : null, note: "" }] }, ["SQL"], transcript, people).topics[0];
+    expect(check("Rachel Stone: Hello.\nSam: Do you use SQL? I write joins every day.", "strong")).toMatchObject({ evidence: "strong", asked: null });
+    expect(check("Rachel Stone: Do you use SQL?\nSam: Do you use SQL? I write joins every day.", "strong")).toMatchObject({ asked: "Do you use SQL?" });
+    expect(check("Rachel Stone: Hello.\nSam: Do you use SQL?", "none")).toMatchObject({ evidence: "not_asked" });
+    // Nobody can be told apart, so a person has to read it.
+    expect(check("Speaker 1: Do you use SQL?\nSpeaker 2: No.", "none")).toMatchObject({ evidence: "none", unproven: true });
+  });
+
+  it("cuts a personal remark out everywhere it was written", () => {
+    const fair = (notes: string, ...quotes: string[]) => fairNotes({ feedback: { notes, bias_check: { flags: quotes.map((quote) => ({ kind: "personal", quote })) } } } as never);
+    expect(fair("She is too young. Strong SQL work. She is too young.", "She is too young.")).toBe("[left out] Strong SQL work. [left out]");
+    expect(fair("She’s  too young! Strong SQL.\n\nSQL: she's too\nyoung", "She's too young")).toBe("[left out]! Strong SQL.\n\nSQL: [left out]");
+    // Whole words only: the rest of the review stays readable.
+    expect(fair("Her age came up. She can manage people.", "age")).toBe("Her [left out] came up. She can manage people.");
+  });
+
+  it("asks exactly one question about the focus of the round", () => {
+    const { ask } = purposeOf(3, 3);
+    const q = (title: string, about: string): Question => ({ title, about, question: "?", listen_for: "", topic: "requirement" });
+    const others = ["A", "B", "C", "D", "E", "F"].map((title) => q(title, title));
+    const count = (questions: Question[]) => questions.filter(({ about }) => about === ask.text).length;
+    const added = withFocus(others, [], ask, 6);
+    expect(added).toHaveLength(6);
+    expect(added[0]).toMatchObject({ about: ask.text, title: "Reliable in production" });
+    expect(withFocus([q("One", ask.text), ...others.slice(0, 3), q("Two", ask.text)], [], ask, 6).map(({ title }) => title)).toEqual(["One", "A", "B", "C"]);
+    expect(count(withFocus([q("One", ask.text), ...others], [q("Mine", ask.text)], ask, 6))).toBe(0);
+  });
+
   it("keeps only flags that quote the feedback, and contradictions that quote the transcript", () => {
     const flag = (kind: "contradicted" | "unsupported" | "vague", quote: string, transcript_quote: string | null = null) => ({ kind, quote, transcript_quote, concern: "c", suggestion: "s" });
     const data = { summary: "", flags: [flag("contradicted", "no SQL", "I write joins"), flag("contradicted", "never on time", "invented"), flag("vague", "not in the notes")] };
@@ -196,6 +227,9 @@ describe("what Claude returns is checked", () => {
       ["As S1 says, no SQL.", "As Resume gap says, no SQL."],
       ["Uses AWS S3, S4HANA and iOS11.", "Uses AWS S3, S4HANA and iOS11."],
     ]) expect(withoutIds(text, sources)).toBe(shown);
+    expect(withoutIds("S3 leaves the employment dates unclear.", sources)).toBe("Research leaves the employment dates unclear.");
+    // One of the sources is about Amazon's storage, so nobody can tell.
+    expect(withoutIds("Moved the files to S3.", [...sources, { id: "S4", label: "Resume strength", text: "Built uploads on S3" }])).toBe("Moved the files to S3.");
     // Older summaries do not say what the ids stood for.
     expect(withoutIds("S10 leaves payroll open.")).toBe("An earlier note leaves payroll open.");
     expect(withoutIds("Is the sample note in S10, S11 and S12 real?")).toBe("Is the sample note in earlier notes real?");
@@ -866,6 +900,55 @@ describe("each round builds on the ones before it", () => {
     await dropSummary(db, first.i.id);
     await advance(two);
     expect(calls("guide")).toHaveLength(2);
+  });
+
+  it("waits with the email until an outdated plan is replaced, and says so when that fails", async () => {
+    const { i, two } = await twoRounds();
+    await advance(two);
+    const emailed = () => db.query("select 1 from messages where dedupe_key = $1", [`interview-guide:${two}`]);
+    await db.query("update interview_slots set starts_at = now() + interval '20 hours', ends_at = now() + interval '21 hours' where interview_id = $1", [two]);
+    await dropSummary(db, i.id);
+    expect(await page()).toContain("Claude is updating this plan");
+    claude.guide = new Error("overloaded");
+    for (let n = 0; n < 2; n++) {
+      await advance(two);
+      expect(await emailed()).toHaveLength(0);
+      await db.query("update interview_steps set tried_at = now() - interval '1 hour' where step = 'guide'");
+    }
+    // The last try failed too. The interviewer still needs a plan, and sees what it lacks.
+    await advance(two);
+    expect(await emailed()).toHaveLength(1);
+    expect(await page()).toContain("could not update this plan");
+  });
+
+  it("never carries one candidate's project into the plan for the next", async () => {
+    const { i, two, finish } = await twoRounds();
+    await finish();
+    const job = await jobOf(db, app(5));
+    claude.guide = { questions: [
+      { about: "M1", title: "Invoice assistant", question: "How would you extend the invoice assistant for Acme?", listen_for: "x" },
+      ...job.requirements.slice(0, 3).map((_, n) => ({ about: `R${n + 1}`, title: `Acme ${n}`, question: "How did you test the Acme assistant?", listen_for: "x" })),
+    ] };
+    await advance(two);
+    const drafted = (await loadRound(db, two))!.guide!.questions;
+    expect(drafted.length).toBeGreaterThanOrEqual(4);
+    await expect(savePlan(db, "i2", { plan: JSON.stringify(drafted), forEveryone: true })).rejects.toThrow("only about this candidate");
+    // Changing a word does not make it general. A topic that the interviewer adds is.
+    await savePlan(db, "i2", { plan: JSON.stringify([{ ...drafted[0], title: "Changed" }, { ...topic("Testing", "How do you test?"), topic: "own" }]), forEveryone: true });
+    const [{ questions }] = await db.query<{ questions: Question[] }>("select questions from interview_templates where round = 2");
+    expect(questions.map(({ title }) => title)).toEqual(["Testing"]);
+    expect(i.round).toBe(1);
+  });
+
+  it("keeps ratings and names out of the sample questions", async () => {
+    const past = { round: 1, name: "Recruiter Screen", interviewer: "Dana Ellis", topics: [{ topic: "SQL", question: "", shown: null, answer: null, note: "", stars: 2 }], open_questions: [], feedback: "Weak on joins." };
+    const job = await jobOf(db, app(5));
+    const facts = factsFor(job, { screening: null, research: null }, [past], 2);
+    expect(facts.map(({ text }) => text)).toContain("Rated 2 of 5 in the recruiter screen: SQL");
+    const { questions } = await writeGuide(job, facts, { round: 2, earlier: [past] });
+    const asked = questions.map(({ title, question }) => `${title} ${question}`).join("\n");
+    expect(asked).toContain("SQL");
+    expect(asked).not.toMatch(/Rated|of 5|Dana|feedback|recruiter screen/i);
   });
 
   it("keeps feedback back while its wording is checked, and personal remarks for good", async () => {

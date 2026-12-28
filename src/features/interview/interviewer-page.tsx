@@ -12,7 +12,8 @@ import { FlagForm, ForgetDraft, NotHeldForm, PlanForm, ReviewForm } from "./form
 import { factsFor, type Fact } from "./guide";
 import { canRecord } from "./notes";
 import { AnswerPill, CameUp, countEvidence, EarlierRound, Evidence, Face, Flags, GuideList, Overview, ReviewView, Transcript } from "./parts";
-import { ANSWERS, backgroundOf, jobOf, realAnalysis, realTranscript, roundsOf, topicsOf, type Job, type Round } from "./store";
+import { ANSWERS, backgroundOf, isOutdated, jobOf, realAnalysis, realTranscript, roundsOf, topicsOf, type Job, type Round } from "./store";
+import { givenUp } from "./steps";
 import { Glyph } from "./symbols";
 import s from "./interview.module.css";
 
@@ -48,7 +49,9 @@ export function InterviewerPage({ round, job, facts, earlier }: { round: Round; 
             source={<><p className={s.aim}><Glyph name="target" size={16} /><span><b>This round:</b> {purposeOf(i.round, job.rounds).aim}</span></p><p className={s.sub}>
               {guide.edited_at ? "Changed by you." : guide.model === "template" ? "These are the topics you use for everyone in this job." : <>Drafted by Claude from {firstName(i.candidate_name)}&apos;s resume, the research, the job{earlier.length > 0 && " and the earlier interviews"}. {guide.is_mock && <MockLabel />}</>}{" "}
               Change anything until the interview starts.
-            </p></>}
+            </p>{isOutdated(round) && <p role="status" className={s.warning}>
+              {givenUp(round.steps, "guide") ? "Claude could not update this plan. It misses the latest from the earlier interviews, which you can read on this page." : "Something changed in an earlier interview. Claude is updating this plan."}
+            </p>}</>}
           ><EarlierRounds earlier={earlier} /><Next name={firstName(i.candidate_name)} /></PlanForm>
         ) : (
           <div className={s.grid}><section className={s.card}>

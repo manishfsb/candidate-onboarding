@@ -14,7 +14,7 @@ type Action = (state: FormState, form: FormData) => Promise<FormState>;
 // The plan, before the interview --------------------------------------------
 
 type Row = Question & { key: number };
-const strip = (rows: Row[]) => JSON.stringify(rows.map(({ title, question, topic, about, listen_for }) => ({ title, question, topic, about, listen_for })));
+const strip = (rows: Row[]) => JSON.stringify(rows.map(({ title, question, topic, about, listen_for, from_earlier }) => ({ title, question, topic, about, listen_for, from_earlier })));
 
 /** The topics on the left, and what they do not cover yet on the right. */
 export function PlanForm({ action, questions, suggestions, max, source, children }: {

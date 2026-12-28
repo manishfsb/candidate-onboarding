@@ -13,7 +13,7 @@ import { earlierThan } from "./earlier";
 import { factsFor, templateFor, writeGuide } from "./guide";
 import { canRecord, collectNotes, loadSample, sendNotetaker } from "./notes";
 import { dropSummary, givenUp, runStep, type Save } from "./steps";
-import { backgroundOf, jobOf, loadRound, realTranscript, roundsOf, topicsOf, type Round } from "./store";
+import { backgroundOf, isOutdated, jobOf, loadRound, realTranscript, roundsOf, topicsOf, type Round } from "./store";
 import { isUncompared, plainDisagreements, sourcesFor, whyPaused, writeSummary } from "./summary";
 
 const HOUR = 3_600_000;
@@ -66,8 +66,9 @@ async function before(db: Db, round: Round) {
     // The interviewer may have written their own plan in the meantime.
     return async (t) => void (await t.query("update interviews set guide = $2 where id = $1 and guide->>'edited_at' is null", [i.id, dbJson(guide)]));
   }));
-  const [{ ready }] = await db.query<{ ready: boolean }>("select guide is not null as ready from interviews where id = $1", [i.id]);
-  if (ready && -hoursSince(slot.starts_at) <= limits.guideHoursBefore)
+  // An outdated plan waits for its replacement. After the last failed try it goes out as it is, and the page says so.
+  const now = (await loadRound(db, i.id))!;
+  if (now.guide && (!isOutdated(now) || givenUp(now.steps, "guide")) && -hoursSince(slot.starts_at) <= limits.guideHoursBefore)
     await runStep(db, i.id, "guide_email", () => email(db, round, guideEmail(i), "guide"));
 }
 

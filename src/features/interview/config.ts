@@ -21,11 +21,14 @@ export interface Purpose {
   aim: string;
   /** Told to Claude. */
   focus: string;
-  /** The one thing that every plan for this round asks about. */
-  ask: { topic: "role" | "focus"; text: string };
+  /** The one thing that every plan for this round asks about. `standard` is used when Claude left it out. */
+  ask: { topic: "role" | "focus"; text: string; standard: { title: string; question: string; listen_for: string } };
 }
 
-const MOTIVATION: Purpose["ask"] = { topic: "role", text: "Why this role interests them, and what they want to do next" };
+const MOTIVATION: Purpose["ask"] = {
+  topic: "role", text: "Why this role interests them, and what they want to do next",
+  standard: { title: "Interest in this role", question: "What interests you about this role, and what do you want to do next?", listen_for: "A specific reason that fits this role and their own plans." },
+};
 
 /**
  * What each round is for. Claude drafts the interviewer's topics from this, and the interviewer changes them.
@@ -45,12 +48,18 @@ export const PURPOSES = {
   skills: {
     aim: "How they turn a need into something that works: scope, design, trade-offs and required skills.",
     focus: "This is a product design and skills interview. See how they get from a vague need to something people use: who it is for, what they build first, how they design it and why, what can go wrong, and how they know that it works. Go deep on the most important required skills through their own projects. Leave motivation and general background out, because the recruiter screen covered them.",
-    ask: { topic: "focus", text: "How they would solve a realistic problem from this job, from the need to a first working version" },
+    ask: {
+      topic: "focus", text: "How they would solve a realistic problem from this job, from the need to a first working version",
+      standard: { title: "From a need to a first version", question: "Tell me about something you built from a vague request. How did you decide what to build first?", listen_for: "Who it was for, what they left out and why, and how they knew that it worked." },
+    },
   },
   final: {
     aim: "Engineering rigor: architecture, code quality, testing, failures and running systems in production.",
     focus: "This is the last interview, and it is mostly technical. Judge engineering rigor: how they structure a system and why, how they write and review code, test it, handle errors and edge cases, protect data, find the cause of a failure, and run and monitor it in production. Go deeper than the earlier rounds into what they built themselves, down to concrete technical decisions and their limits. Most questions must be about engineering. Leave motivation and product scoping out, and settle an open point from an earlier round only if it matters for the decision.",
-    ask: { topic: "focus", text: "How they would engineer a realistic system from this job so that it stays correct and reliable in production" },
+    ask: {
+      topic: "focus", text: "How they would engineer a realistic system from this job so that it stays correct and reliable in production",
+      standard: { title: "Reliable in production", question: "Tell me about a system you ran in production. How did you keep it correct, and how did you notice when it was not?", listen_for: "Concrete tests, checks and monitoring, and a real failure they found and fixed." },
+    },
   },
 } satisfies Record<string, Purpose>;
 

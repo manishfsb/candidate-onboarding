@@ -4,7 +4,7 @@ From a booked interview to a page that helps a hiring manager decide.
 
 | Step | Done by | A person decides |
 |---|---|---|
-| Interview plan: 4 to 6 topics with questions about resume gaps, differences found online and points left open earlier. Each round has its own purpose: the recruiter screen covers motivation and experience, the second interview product design and skills, the last one engineering rigor. Later rounds build on what was asked, answered and written before | Claude. Code drops personal questions and anything not tied to a listed point | Interviewer changes, removes and adds topics until the interview starts, and can reuse their own for everyone in the job |
+| Interview plan: 4 to 6 topics with questions about resume gaps, differences found online and points left open earlier. Each round has its own purpose: the recruiter screen covers motivation and experience, the second interview product design and skills, the last one engineering rigor. Later rounds build on what was asked, answered and written before | Claude. Code drops personal questions and anything not tied to a listed point | Interviewer changes, removes and adds topics until the interview starts, and can reuse their own for everyone in the job. Questions drafted from earlier interviews stay with that candidate |
 | Plan emailed 24 hours ahead, feedback requested after the interview, one reminder after 24 hours | Rule | - |
 | Fireflies joins the Google Meet call and records it | Rule, on a timer | Candidate can refuse with one click |
 | Transcript and summary saved with the interview | Fireflies webhook, or a search for the meeting when the webhook is lost | - |
@@ -19,7 +19,7 @@ From a booked interview to a page that helps a hiring manager decide.
 - **Fireflies** was chosen because one API call sends it into a live meeting and a signed webhook reports the transcript. Its bot can only join a call that has started, and three requests are allowed per 20 minutes.
 - **The interviewer writes first.** Next to the form they see a neutral overview and which topics came up. How well the answers support each topic appears only after their own opinion is saved.
 - **The next interviewer sees the earlier rounds**: questions, answers, evidence and written feedback. The earlier yes or no is left out on their page, personal remarks are cut, and feedback waits until its wording check is settled. Claude may use a doubt to choose a question but must not reveal it in the question.
-- **A plan is drafted again** when an earlier round changes, unless the interviewer edited it or was already emailed.
+- **A plan is drafted again** when an earlier round changes, unless the interviewer edited it or was already emailed. The email waits for the new plan. After three failed tries the old one goes out, and its page says what it lacks.
 - **"Not asked" never counts against a candidate.** An interview is short, so the transcript is held against the interviewer's plan and not against the whole job post.
 - **A difference found online never counts against a candidate by itself.** It becomes a neutral interview question or an open question in the summary. The reasons are in `src/features/screening/README.md`.
 - **Personal questions cannot be saved.** A word list refuses the obvious ones and Claude the reworded ones. There is no way around it.
