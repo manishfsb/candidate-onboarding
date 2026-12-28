@@ -35,6 +35,10 @@ export interface Guide {
   edited_at?: string;
   /** Claude was not available to read the interviewer's own questions, so only a word list was used. */
   words_only?: boolean;
+  /** `from_earlier` is known for every question. Plans from before that mark existed do not have this. */
+  origins?: true;
+  /** An earlier interview changed after this was written, and Claude has not replaced it yet. */
+  outdated?: true;
 }
 
 const Answer = z.object({
@@ -102,7 +106,7 @@ export interface GuideFor { round: number; template: Question[]; earlier: Earlie
 export async function writeGuide(job: Job, facts: Fact[], { round = 1, template = [], earlier = [] }: Partial<GuideFor> = {}): Promise<Guide> {
   // The interviewer's own topics come first and stay word for word. Claude adds what is specific to this candidate.
   const most = template.length ? Math.max(MAX_QUESTIONS + 1 - template.length, 0) : MAX_QUESTIONS;
-  if (!most) return { questions: template, model: "template", is_mock: false };
+  if (!most) return { questions: template, model: "template", is_mock: false, origins: true };
   const { data, model, isMock } = await generateObject({
     schema: Answer,
     system: earlier.length ? SYSTEM + EARLIER_RULE : SYSTEM,
@@ -125,7 +129,7 @@ export async function writeGuide(job: Job, facts: Fact[], { round = 1, template 
   const drafted = checkGuide(data.questions, facts, { least: template.length ? 0 : MIN_QUESTIONS, most })
     .filter((q) => !template.some((t) => sameTitle(t.title, q.title)))
     .map((q) => (earlier.length ? { ...q, from_earlier: true } : q));
-  return { questions: [...template, ...withFocus(drafted, template, purposeOf(round, job.rounds).ask, most)], model, is_mock: isMock };
+  return { questions: [...template, ...withFocus(drafted, template, purposeOf(round, job.rounds).ask, most)], model, is_mock: isMock, origins: true };
 }
 
 /** Every plan asks exactly one question about the focus of its round. Without one from Claude, a general one is added. */
@@ -143,11 +147,15 @@ export const sameTitle = (a: string, b: string) => a.trim().toLowerCase() === b.
 /** Drops questions about nothing on the list, repeats and personal topics. */
 export function checkGuide(questions: z.infer<typeof Answer>["questions"], facts: Fact[], { least = MIN_QUESTIONS, most = MAX_QUESTIONS } = {}): Question[] {
   const seen = new Set<string>();
+  let focused = false;
   const kept = questions.flatMap(({ about, title, question, listen_for }): Question[] => {
     const fact = facts.find((f) => f.id === about.trim());
     const name = shorten(title.trim() || (fact?.text ?? ""));
+    // One question about the focus of the round is enough. A second one must not count towards the minimum.
+    if (fact && ["role", "focus"].includes(fact.topic) && focused) return [];
     if (!fact || !question.trim() || seen.has(name.toLowerCase()) || personalQuestion(`${name}. ${question} ${listen_for}`)) return [];
     seen.add(name.toLowerCase());
+    focused ||= ["role", "focus"].includes(fact.topic);
     return [{ title: name, question: question.trim(), topic: fact.topic, about: fact.text, listen_for: listen_for.trim() }];
   }).slice(0, most);
   if (kept.length < Math.min(least, facts.length)) throw new Error("Claude did not return enough usable questions");

@@ -8,6 +8,8 @@ export interface EarlierTopic {
   topic: string;
   /** The interviewer's own words when the transcript has them, otherwise the planned question. */
   question: string;
+  /** Nobody knows whether it was asked in these words. */
+  planned: boolean;
   /** Null when there is no real transcript. */
   shown: "strong" | "some" | "none" | "not_asked" | "unclear" | null;
   /** The candidate's exact words. */
@@ -53,7 +55,7 @@ export function earlierThan(rounds: Round[], round: number): Earlier[] {
       if (!found && !stars) return [];
       return [{
         topic, stars, note: found?.note ?? "", answer: found && !found.unproven ? found.quote : null,
-        question: found?.asked || planned.find((q) => q.title === topic)?.question || "",
+        question: found?.asked || planned.find((q) => q.title === topic)?.question || "", planned: !found?.asked,
         shown: !found ? null : found.unproven ? "unclear" : found.evidence,
       }];
     });

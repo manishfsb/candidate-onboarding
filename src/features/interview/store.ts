@@ -117,9 +117,6 @@ export function isLate({ steps, feedback }: Round): boolean {
   return Boolean(reminded) && !feedback?.settled_at && Date.now() - reminded!.getTime() > limits.lateAfterReminderHours * 3_600_000;
 }
 
-/** Something changed in an earlier interview, and Claude has not finished the new plan yet. An interviewer's own plan is never outdated. */
-export const isOutdated = ({ guide, steps }: Pick<Round, "guide" | "steps">) => Boolean(guide && !guide.edited_at && !steps.guide?.done_at);
-
 /** Booked and finished interviews of one application, first round first. */
 export async function roundsOf(db: Db, applicationId: string): Promise<Round[]> {
   const rows = await db.query<{ id: string }>(

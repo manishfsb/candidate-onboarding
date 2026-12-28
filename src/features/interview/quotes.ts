@@ -72,14 +72,15 @@ export function whoSaid(turns: Turn[], quote: string, people: People): "candidat
   return said.some((speaker) => !/^interviewer\b/i.test(speaker) && (!isNamed(speaker, people.interviewer) || isNamed(speaker, people.candidate))) ? "unclear" : "someone_else";
 }
 
-/** Who asked a question. Someone who is certainly not the candidate counts as an interviewer. */
+/** Who asked a question. Someone else with a name counts as an interviewer. "Speaker 2" can be anyone. */
 export function whoAsked(turns: Turn[], question: string, people: People): "interviewer" | "candidate" | "unclear" | "nobody" {
   const said = turns.filter((turn) => contains(turn.text, question)).map((turn) => turn.speaker);
   if (!said.length) return "nobody";
   const candidates = candidateSpeakers(turns, people);
   if (said.some((s) => /^interviewer\b/i.test(s) || (isNamed(s, people.interviewer) && !isNamed(s, people.candidate)))) return "interviewer";
-  if (!candidates.length) return "unclear";
-  return said.every((s) => candidates.includes(s)) ? "candidate" : "interviewer";
+  const others = said.filter((s) => !candidates.includes(s));
+  if (!others.length) return "candidate";
+  return candidates.length && others.some((s) => !/^(unknown|speaker\b)/i.test(s)) ? "interviewer" : "unclear";
 }
 
 const PERSONAL: [RegExp, string][] = [

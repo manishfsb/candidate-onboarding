@@ -12,7 +12,7 @@ import { FlagForm, ForgetDraft, NotHeldForm, PlanForm, ReviewForm } from "./form
 import { factsFor, type Fact } from "./guide";
 import { canRecord } from "./notes";
 import { AnswerPill, CameUp, countEvidence, EarlierRound, Evidence, Face, Flags, GuideList, Overview, ReviewView, Transcript } from "./parts";
-import { ANSWERS, backgroundOf, isOutdated, jobOf, realAnalysis, realTranscript, roundsOf, topicsOf, type Job, type Round } from "./store";
+import { ANSWERS, backgroundOf, jobOf, realAnalysis, realTranscript, roundsOf, topicsOf, type Job, type Round } from "./store";
 import { givenUp } from "./steps";
 import { Glyph } from "./symbols";
 import s from "./interview.module.css";
@@ -49,9 +49,7 @@ export function InterviewerPage({ round, job, facts, earlier }: { round: Round; 
             source={<><p className={s.aim}><Glyph name="target" size={16} /><span><b>This round:</b> {purposeOf(i.round, job.rounds).aim}</span></p><p className={s.sub}>
               {guide.edited_at ? "Changed by you." : guide.model === "template" ? "These are the topics you use for everyone in this job." : <>Drafted by Claude from {firstName(i.candidate_name)}&apos;s resume, the research, the job{earlier.length > 0 && " and the earlier interviews"}. {guide.is_mock && <MockLabel />}</>}{" "}
               Change anything until the interview starts.
-            </p>{isOutdated(round) && <p role="status" className={s.warning}>
-              {givenUp(round.steps, "guide") ? "Claude could not update this plan. It misses the latest from the earlier interviews, which you can read on this page." : "Something changed in an earlier interview. Claude is updating this plan."}
-            </p>}</>}
+            </p><Outdated round={round} /></>}
           ><EarlierRounds earlier={earlier} /><Next name={firstName(i.candidate_name)} /></PlanForm>
         ) : (
           <div className={s.grid}><section className={s.card}>
@@ -60,6 +58,17 @@ export function InterviewerPage({ round, job, facts, earlier }: { round: Round; 
           </section></div>
         )}
     </div>
+  );
+}
+
+/** Shown wherever the questions of an outdated plan are. */
+function Outdated({ round: { guide, slot, steps } }: { round: Round }) {
+  if (!guide?.outdated) return null;
+  const waiting = slot && slot.starts_at > new Date() && !givenUp(steps, "guide");
+  return (
+    <p role="status" className={s.warning}>
+      {waiting ? "Something changed in an earlier interview. Claude is updating this plan." : "Claude could not update this plan. It misses the latest from the earlier interviews."}
+    </p>
   );
 }
 
@@ -118,6 +127,7 @@ function Review({ round, job, earlier }: { round: Round; job: Job; earlier: Earl
     <div className={s.grid}>
       <div className={s.main}>
         {not_held_at && <p role="status" className={s.warning}>You told us that the interview did not take place. A recruiter will follow up. If it did, write your review here.</p>}
+        <Outdated round={round} />
         <ReviewForm action={sendFeedback.bind(null, i.interviewer_token)} id={i.id} name={firstName(i.candidate_name)} topics={topicsOf({ guide }, job)}
           answers={Object.entries(ANSWERS).map(([value, { label }]) => [value, label])} max={{ takeaways: limits.maxTakeaways, note: limits.maxTopicNote }} />
         {i.status === "confirmed" && !not_held_at && <NotHeldForm action={notHeld.bind(null, i.interviewer_token)} />}
@@ -208,6 +218,7 @@ function Reviewed({ round, job }: { round: Round; job: Job }) {
         {round.guide && (
           <details className={s.fold}>
             <summary><Glyph name="target" size={16} />Your plan<Icon name="down" size={15} /></summary>
+            <Outdated round={round} />
             <GuideList guide={round.guide} />
           </details>
         )}

@@ -114,7 +114,7 @@ export function EarlierRound({ past }: { past: Earlier }) {
             {past.topics.map((t) => (
               <li key={t.topic}>
                 <div className={s.name}>{t.topic}</div>
-                {t.question && <p>{t.question}</p>}
+                {t.question && <p>{t.planned && <b>Planned: </b>}{t.question}</p>}
                 {t.answer && <blockquote>“{t.answer}”</blockquote>}
                 {t.shown && <span className={s.level} data-level={t.shown}>{EVIDENCE[t.shown === "unclear" ? "unproven" : t.shown]}</span>}
                 {t.stars && <span className={s.level}>{t.stars} of 5</span>}

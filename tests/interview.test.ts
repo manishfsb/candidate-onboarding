@@ -181,6 +181,9 @@ describe("what Claude returns is checked", () => {
     expect(check("Rachel Stone: Hello.\nSam: Do you use SQL? I write joins every day.", "strong")).toMatchObject({ evidence: "strong", asked: null });
     expect(check("Rachel Stone: Do you use SQL?\nSam: Do you use SQL? I write joins every day.", "strong")).toMatchObject({ asked: "Do you use SQL?" });
     expect(check("Rachel Stone: Hello.\nSam: Do you use SQL?", "none")).toMatchObject({ evidence: "not_asked" });
+    // The candidate can appear under a second name, so an unnamed speaker proves nothing.
+    expect(check("Rachel Stone: Hello.\nSam: I write joins every day.\nSpeaker 2: Do you use SQL?", "strong")).toMatchObject({ evidence: "strong", asked: null });
+    expect(check("Rachel Stone: Hello.\nSam: I write joins every day.\nMarcus Lee: Do you use SQL?", "strong")).toMatchObject({ asked: "Do you use SQL?" });
     // Nobody can be told apart, so a person has to read it.
     expect(check("Speaker 1: Do you use SQL?\nSpeaker 2: No.", "none")).toMatchObject({ evidence: "none", unproven: true });
   });
@@ -203,6 +206,13 @@ describe("what Claude returns is checked", () => {
     expect(added[0]).toMatchObject({ about: ask.text, title: "Reliable in production" });
     expect(withFocus([q("One", ask.text), ...others.slice(0, 3), q("Two", ask.text)], [], ask, 6).map(({ title }) => title)).toEqual(["One", "A", "B", "C"]);
     expect(count(withFocus([q("One", ask.text), ...others], [q("Mine", ask.text)], ask, 6))).toBe(0);
+  });
+
+  it("does not count a second question about the focus towards the minimum", () => {
+    const facts: Fact[] = [{ id: "M1", topic: "focus", text: "Focus" }, ...[1, 2, 3].map((n): Fact => ({ id: `R${n}`, topic: "requirement", text: `Need ${n}` }))];
+    const ask = (...ids: string[]) => ids.map((about, n) => ({ about, title: `Topic ${n}`, question: "Tell me more?", listen_for: "x" }));
+    expect(() => checkGuide(ask("M1", "M1", "R1", "R2"), facts)).toThrow(/enough/);
+    expect(checkGuide(ask("M1", "M1", "R1", "R2", "R3"), facts).map(({ about }) => about)).toEqual(["Focus", "Need 1", "Need 2", "Need 3"]);
   });
 
   it("keeps only flags that quote the feedback, and contradictions that quote the transcript", () => {
@@ -919,6 +929,9 @@ describe("each round builds on the ones before it", () => {
     await advance(two);
     expect(await emailed()).toHaveLength(1);
     expect(await page()).toContain("could not update this plan");
+    // The review form uses the same questions.
+    await db.query("update interview_slots set starts_at = now() - interval '3 minutes', ends_at = now() + interval '40 minutes' where interview_id = $1", [two]);
+    expect(await page()).toContain("could not update this plan");
   });
 
   it("never carries one candidate's project into the plan for the next", async () => {
@@ -933,15 +946,21 @@ describe("each round builds on the ones before it", () => {
     const drafted = (await loadRound(db, two))!.guide!.questions;
     expect(drafted.length).toBeGreaterThanOrEqual(4);
     await expect(savePlan(db, "i2", { plan: JSON.stringify(drafted), forEveryone: true })).rejects.toThrow("only about this candidate");
+    // A page that was opened before the mark existed does not send it.
+    const unmarked = drafted.map((q) => ({ ...q, from_earlier: undefined }));
+    await expect(savePlan(db, "i2", { plan: JSON.stringify(unmarked), forEveryone: true })).rejects.toThrow("only about this candidate");
     // Changing a word does not make it general. A topic that the interviewer adds is.
     await savePlan(db, "i2", { plan: JSON.stringify([{ ...drafted[0], title: "Changed" }, { ...topic("Testing", "How do you test?"), topic: "own" }]), forEveryone: true });
     const [{ questions }] = await db.query<{ questions: Question[] }>("select questions from interview_templates where round = 2");
     expect(questions.map(({ title }) => title)).toEqual(["Testing"]);
     expect(i.round).toBe(1);
+    // A plan from before the mark: nobody knows where its questions came from.
+    await db.query("update interviews set guide = $2 where id = $1", [two, JSON.stringify({ questions: unmarked, model: "m", is_mock: false })]);
+    await expect(savePlan(db, "i2", { plan: JSON.stringify(unmarked), forEveryone: true })).rejects.toThrow("only about this candidate");
   });
 
   it("keeps ratings and names out of the sample questions", async () => {
-    const past = { round: 1, name: "Recruiter Screen", interviewer: "Dana Ellis", topics: [{ topic: "SQL", question: "", shown: null, answer: null, note: "", stars: 2 }], open_questions: [], feedback: "Weak on joins." };
+    const past = { round: 1, name: "Recruiter Screen", interviewer: "Dana Ellis", topics: [{ topic: "SQL", question: "", shown: null, answer: null, note: "", stars: 2, planned: true }], open_questions: [], feedback: "Weak on joins." };
     const job = await jobOf(db, app(5));
     const facts = factsFor(job, { screening: null, research: null }, [past], 2);
     expect(facts.map(({ text }) => text)).toContain("Rated 2 of 5 in the recruiter screen: SQL");
