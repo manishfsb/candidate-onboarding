@@ -53,7 +53,7 @@ export async function changeStatus(form: FormData) {
     after(() => beginScheduling(applicationId));
   }
   // Frees the interviewer's held times when someone leaves the interview stage.
-  if ("message" in result && (to === "rejected" || to === "screened")) after(() => cancelInterviews(applicationId));
+  if ("message" in result && (to === "rejected" || to === "withdrawn" || to === "screened")) after(() => cancelInterviews(applicationId));
 
   revalidatePath(`/admin/candidates/${applicationId}`);
   revalidatePath("/admin", "layout");

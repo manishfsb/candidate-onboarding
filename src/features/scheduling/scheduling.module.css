@@ -7,6 +7,9 @@
 .intro { margin-top: 8px; color: #55536b; }
 .section { margin-top: 28px; }
 .divided { margin-top: 32px; padding-top: 26px; border-top: 1px solid #e6e4f0; }
+.leave { margin-top: 28px; color: #64627a; font-size: 13px; text-align: center; }
+.page .leave { text-align: left; }
+.leave a { color: #4b3bd1; text-decoration: underline; }
 .booked { margin-top: 22px; border: 1px solid #cfe9dd; border-radius: 12px; padding: 18px 20px; background: #f1fbf6; }
 .booked strong { display: block; font-size: 17px; }
 .booked p { margin-top: 8px; }
@@ -65,9 +68,7 @@ select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .day button { position: absolute; cursor: pointer; border-radius: 6px; font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums; }
 .day b { font-weight: inherit; white-space: nowrap; }
 .day small { font-size: inherit; }
-.block { inset-inline: 2px; display: flex; align-items: flex-start; padding: 5px 7px; text-align: left; background: white; }
-.soon { border: 1px solid #9fd3ba; color: #17654a; }
-.block.later { border: 1px solid #e2c27a; color: #7a4f00; }
+.block { inset-inline: 2px; border: 1px solid #9fd3ba; color: #17654a; display: flex; align-items: flex-start; padding: 5px 7px; text-align: left; background: white; }
 .block:hover { box-shadow: 0 0 0 2px #a79ff0; }
 .block[aria-pressed="true"] { border-color: #4b3bd1; background: #f4f2ff; color: #2f2399; box-shadow: 0 0 0 1px #4b3bd1; }
 .day .suggested { inset-inline: 2px; display: flex; align-items: flex-start; padding: 5px 7px; text-align: left; background: #dcd7fb; color: #2f2399; font-weight: 600; }
@@ -85,7 +86,6 @@ select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .key .keySuggested::before { background: #dcd7fb; }
 .key .keyFree::before { border-color: #1c7a58; }
 .key .keyCurrent::before { border: 2px solid #4b3bd1; background: white; }
-.key .keyLater::before { border-color: #b07a10; }
 .calendar > .later { border-top: 1px solid #e9e7f1; padding: 16px 18px; }
 .calendar > .later label { display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; }
 .calendar > .later input { width: 17px; height: 17px; accent-color: #4b3bd1; }
@@ -106,15 +106,24 @@ select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .starts label:has(input:focus-visible) { outline: 2px solid #4b3bd1; outline-offset: 1px; }
 .starts input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .foot p { flex: 1; min-width: 200px; color: #55536b; }
-.summary { display: inline-flex; align-items: center; gap: 12px; border-left: 4px solid #4b3bd1; border-radius: 9px; padding: 7px 18px 7px 14px; background: #f0eeff; color: #2f2399; font-size: 13px; line-height: 1.35; }
-.summary strong { display: block; font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .foot button { margin-top: 0; }
+.picks { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+.picks li { display: inline-flex; align-items: center; gap: 6px; border-radius: 9px; padding: 4px 4px 4px 12px; background: #f0eeff; color: #2f2399; font-size: 13px; }
+.picks strong { font-weight: 650; font-variant-numeric: tabular-nums; }
+.picks button { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; }
+.picks button:hover { background: #dcd7fb; }
+.picks button:focus-visible { outline: 2px solid #4b3bd1; }
+.asked { display: grid; gap: 6px; margin-top: 14px; }
+.asked li { border: 1px solid #e1deec; border-radius: 9px; padding: 9px 14px; }
 .footError { color: #8c1c2c; }
 @media (max-width: 820px) {
   .scheduler { grid-template-columns: minmax(0, 1fr); }
   .calendar { --gutter: 44px; grid-row: 2; border-left: 0; border-bottom: 1px solid #e9e7f1; }
   .starts > div { max-height: 98px; }
   .foot p { flex-basis: 100%; }
+  /* One line that scrolls, so the calendar above stays visible. */
+  .picks { flex-wrap: nowrap; overflow-x: auto; }
+  .picks li { flex: none; }
   .foot .primary { flex: 1; }
   .foot, .details, .schedulerHead { padding-inline: 16px; }
 }
@@ -158,3 +167,8 @@ select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .stop textarea::placeholder { color: #65738a; }
 .stop button { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 38px; margin-top: 8px; border: 1px solid #f0c5cc; border-radius: 9px; background: white; color: #ab2437; font-size: 13px; font-weight: 600; }
 .stop button:hover { background: #fdeaed; }
+.phone { margin-top: 16px; font-size: 13px; }
+.phone div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.phone input { border: 1px solid #d5dbe7; border-radius: 9px; padding: 7px 10px; background: white; }
+.phone button { border: 1px solid #d5dbe7; border-radius: 9px; padding: 8px 13px; background: white; font-weight: 600; }
+.phone button:hover { border-color: #abbeee; background: #edf3ff; }

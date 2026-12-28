@@ -61,6 +61,8 @@ export function findNeeds(p: Facts, now: Date): Need[] {
     suggestion: "Read the evidence, then shortlist or reject.",
   });
   if (p.status === "shortlisted" || p.status === "in_interview") interviews();
+  // Closing the interview cleared its old notices, so this one is about the withdrawal itself.
+  if (p.status === "withdrawn") for (const i of p.interviews) if (i.attention) notice(i, i.attention, i.attention_at ?? i.created_at);
   if (p.offer && ["in_interview", "offer"].includes(p.status)) offer(p.offer);
   if (p.status === "offer_signed" || p.onboarding?.problem) onboarding();
   messages();
@@ -77,23 +79,23 @@ export function findNeeds(p: Facts, now: Date): Need[] {
     });
   }
 
+  function notice(i: InterviewFacts, text: string, at: Date) {
+    if (text.startsWith(RETRYING) && !overdue(at)) return;
+    if (i.nudge_sent_at && text.includes(NO_ANSWER)) return add({
+      kind: "notice", group: "you", since: at, section: "scheduling", reminded: i.nudge_sent_at, ...CALL,
+      text: `${p.name} has not chosen a time for the ${interviewType(i.round).toLowerCase()}. Their times are still held.` });
+    const [what, todo] = text.split(/\s*Suggested:\s*/);
+    add({ kind: i.not_held_at ? "not_held" : "notice", urgent: Boolean(i.not_held_at), group: "you", since: at, section: "scheduling",
+      text: sentence(what), suggestion: sentence(todo ?? "It is tried again by itself. If this stays, contact them directly") });
+  }
+
   function interviews() {
     for (const i of p.interviews) {
       const type = interviewType(i.round).toLowerCase();
       const open = i.status !== "completed";
       const over = i.status === "confirmed" && i.ends_at !== null && i.ends_at <= now;
       const notices = open ? noticesOf(i) : [];
-      for (const { text, at } of notices) {
-        if (text.startsWith(RETRYING) && !overdue(at)) continue;
-        if (i.nudge_sent_at && text.includes(NO_ANSWER)) {
-          add({ kind: "notice", group: "you", since: at, section: "scheduling", reminded: i.nudge_sent_at, ...CALL,
-            text: `${p.name} has not chosen a time for the ${type}. Their times are still held.` });
-          continue;
-        }
-        const [what, todo] = text.split(/\s*Suggested:\s*/);
-        add({ kind: i.not_held_at ? "not_held" : "notice", urgent: Boolean(i.not_held_at), group: "you", since: at, section: "scheduling",
-          text: sentence(what), suggestion: sentence(todo ?? "It is tried again by itself. If this stays, contact them directly") });
-      }
+      for (const { text, at } of notices) notice(i, text, at);
 
       if (i.status === "awaiting_candidate" && !notices.length) {
         const since = last([i.offered_at ?? i.created_at, ...i.requests.flatMap((r) => [r.at, r.refused_at])]);
@@ -106,7 +108,7 @@ export function findNeeds(p: Facts, now: Date): Need[] {
       }
       const asked = i.requests.findLast((r) => r.proposed?.length)?.at ?? i.offered_at ?? i.created_at;
       if ((i.status === "awaiting_interviewer" || (i.status === "confirmed" && !over && i.move_open)) && !notices.length && waited(asked)) add({
-        kind: "confirm_time", group: "others", since: new Date(asked), section: "scheduling", text: `${i.interviewer} has not confirmed the time ${p.name} asked for.`, suggestion: `Ask ${i.interviewer} directly.`,
+        kind: "confirm_time", group: "others", since: new Date(asked), section: "scheduling", text: `${i.interviewer} has not confirmed a time for ${p.name}.`, suggestion: `Ask ${i.interviewer} directly.`,
       });
       if (i.status === "confirmed" && !over && !notices.length && i.starts_at && -hours(i.starts_at) <= limits.inviteHours && i.starts_at > now && i.candidate_rsvp !== "accepted") add({
         kind: "invite", group: "others", urgent: true, since: i.offered_at ?? i.created_at, section: "scheduling",
@@ -223,7 +225,7 @@ export function findNeeds(p: Facts, now: Date): Need[] {
 
   /** The last safety net: nobody can sit in a stage unseen, whatever the rules above missed. */
   function quiet() {
-    if (["onboarded", "rejected"].includes(p.status)) return;
+    if (["onboarded", "rejected", "withdrawn"].includes(p.status)) return;
     // The candidate has time to think. `offer` speaks up when it is over.
     if (p.status === "offer" && p.offer?.status === "sent") return;
     if (p.interviews.some((i) => i.status === "confirmed" && i.ends_at && i.ends_at > now && !i.not_held_at)) return;

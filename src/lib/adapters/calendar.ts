@@ -18,6 +18,8 @@ export interface Guest {
 
 export interface Calendar {
   busy(calendarId: string | null, range: TimeRange): Promise<TimeRange[]>;
+  /** True when anything other than the events in `ignore` takes this time, such as a meeting on top of our own hold. */
+  clashes(calendarId: string | null, range: TimeRange, ignore: string[]): Promise<boolean>;
   /** Blocks a time. The same `key` always gives the same event, so retries are safe. */
   createHold(calendarId: string | null, input: TimeRange & { key: string; title: string }): Promise<string>;
   /** Creates the interview with a Meet link and emails the invite to the attendees. */
@@ -41,7 +43,9 @@ interface GoogleEvent {
   id: string;
   status: string;
   hangoutLink?: string;
-  attendees?: { email: string; responseStatus: string }[];
+  attendees?: { email: string; responseStatus: string; self?: boolean }[];
+  /** "transparent" = shown as free. */
+  transparency?: string;
 }
 
 const API = "https://www.googleapis.com/calendar/v3";
@@ -88,6 +92,17 @@ const google: Calendar = {
     if (!calendar || calendar.errors?.length)
       throw new Error(`Could not read the calendar: ${calendar?.errors?.[0]?.reason ?? "no data"}`);
     return (calendar.busy ?? []).map((b) => ({ start: new Date(b.start), end: new Date(b.end) }));
+  },
+
+  async clashes(calendarId, range, ignore) {
+    const query = new URLSearchParams({
+      timeMin: range.start.toISOString(), timeMax: range.end.toISOString(), singleEvents: "true", maxResults: "250",
+    });
+    const { items = [] } = await requestJson<{ items?: GoogleEvent[] }>(
+      "Google Calendar", `${eventsUrl(calendarId)}?${query}`, { headers: await googleHeaders() });
+    return items.some((event) =>
+      !ignore.includes(event.id) && event.status !== "cancelled" && event.transparency !== "transparent" &&
+      !event.attendees?.some((guest) => guest.self && guest.responseStatus === "declined"));
   },
 
   async createHold(calendarId, { key, title, start, end }) {
@@ -185,6 +200,7 @@ const mock: Calendar = {
     }
     return result;
   },
+  clashes: async () => false,
   createHold: async (_calendarId, { key }) => `mock_${eventId(key)}`,
   createInterview: async (_calendarId, { key }) => ({
     eventId: `mock_${eventId(key)}`,

@@ -66,10 +66,10 @@ function describe(i: Found): Pick<BoardInterview, "state" | "candidate" | "inter
   const plainly = (note: string): Attendee => ({ mark: null, note });
   if (i.status === "awaiting_candidate") return {
     state: "unbooked", interviewer: plainly("interviewer"),
-    candidate: i.offered_at ? { mark: "waiting", note: "has to choose a time" } : plainly("not invited yet"),
+    candidate: i.offered_at ? { mark: "waiting", note: "has to choose" } : plainly("not invited yet"),
   };
   if (i.status === "awaiting_interviewer") return {
-    state: "unbooked", candidate: plainly("asked for another time"), interviewer: { mark: "waiting", note: "has to confirm a time" },
+    state: "unbooked", candidate: plainly("sent times"), interviewer: { mark: "waiting", note: "has to confirm a time" },
   };
   // Nobody records who was missing, so neither picture gets a cross.
   if (i.status === "confirmed" && i.not_held) return {

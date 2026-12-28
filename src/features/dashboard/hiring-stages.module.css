@@ -35,6 +35,7 @@
 .stages [data-stage=third] { --tone: #d9509f; }
 .stages :is([data-stage=offer], [data-stage=offer_signed], [data-stage=onboarding], [data-stage=onboarded]) { --tone: #12a56c; }
 .stages [data-stage=rejected] { --tone: #cc6375; }
+.stages [data-stage=withdrawn] { --tone: #7d8596; }
 .what { min-width: 0; }
 .what strong { display: block; font-weight: 600; }
 .note { display: block; margin-top: 1px; overflow: hidden; color: var(--sub); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }

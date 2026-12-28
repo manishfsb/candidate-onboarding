@@ -28,6 +28,17 @@ export const config = {
     minOptions: 3,
     maxOptions: 5,
     businessDaysAhead: 5,
+    /** How many times a candidate sends, and how many an interviewer offers when none of those work. */
+    minChoices: 3,
+    maxChoices: 5,
+    /** From the candidate's choice to the interview, at least. */
+    noticeHours: 24,
+    /** An interviewer can still confirm a time until this long before it. */
+    confirmHours: 4,
+    /** Times an interviewer offers are further away, so the candidate has a day to choose. */
+    offerNoticeHours: 48,
+    interviewerReminderHours: 24,
+    flagAfterInterviewerReminderHours: 24,
     nudgeAfterHours: numberFromEnv("NUDGE_AFTER_HOURS", 48),
     flagAfterNudgeHours: numberFromEnv("FLAG_AFTER_NUDGE_HOURS", 48),
   },

@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import type { Icon } from "@/features/dashboard/icons";
 import { config } from "@/lib/config";
 import type { Db } from "@/lib/db";
-import type { Interview, Slot, TimeRequest } from "./store";
+import { offerOf, questionOf, type Interview, type Slot, type TimeRequest } from "./store";
 
 /** What happened while arranging one interview, and what the app does next. */
 
@@ -23,7 +23,7 @@ export interface Sent {
 }
 
 export async function sentFor(db: Db, i: Interview): Promise<Sent> {
-  const requests = i.requests.flatMap((r) => [`approve:${r.id}`, `fits:${r.id}`]);
+  const requests = i.requests.flatMap((r) => [`approve:${r.id}`, `remind:${r.id}`, `offered:${r.id}`, `fits:${r.id}`]);
   const [emails, [booked]] = await Promise.all([
     db.query<Sent["emails"][number]>(
       `select dedupe_key as key, sent_at from messages
@@ -60,9 +60,10 @@ function pastSteps(i: Interview, slots: Slot[], { emails, booked_at }: Sent, now
       .map((at, n): Step => ({ icon: "mail", label: n ? "New times sent" : "Times sent", at })),
     ...or(mailed("nudge"), i.nudge_sent_at).map((at): Step => ({ icon: "bell", label: "Reminder sent", at })),
     ...mailed("approve").map((at): Step => ({ icon: "calendarAsk", label: `Asked ${interviewer}`, at })),
+    ...mailed("remind").map((at): Step => ({ icon: "bell", label: `Reminded ${interviewer}`, at })),
     ...mailed("fits").map((at): Step => ({ icon: "mail", label: "Matching time sent", at })),
     // Without a reminder, `flagged_at` means that an email may not have arrived. The notice says so.
-    ...(i.nudge_sent_at && i.flagged_at ? [{ icon: "hourglass", label: "No answer", at: i.flagged_at } satisfies Step] : []),
+    ...(i.nudge_sent_at && i.flagged_at && !i.requests.some((r) => r.from === "candidate" && new Date(r.at) > i.nudge_sent_at!) ? [{ icon: "hourglass", label: "No answer", at: i.flagged_at } satisfies Step] : []),
     ...i.requests.flatMap((r) => requestSteps(r, interviewer)),
   ].toSorted((a, b) => Number(a.at) - Number(b.at));
 
@@ -79,9 +80,10 @@ function requestSteps(r: TimeRequest, interviewer: string): Step[] {
   // A note that came with a chosen time is part of the booking. What a recruiter did is listed below the timeline.
   if (r.from === "recruiter" || r.with_booking) return [];
   if (r.moved_from) return [{ icon: "refresh", label: "Moved", at }];
+  if (r.from === "interviewer" && r.proposed.length) return [{ icon: "calendar", label: `${interviewer} sent times`, at }];
   if (r.from === "interviewer") return [{ icon: "x", label: `${interviewer} declined`, at }];
   return [
-    r.invite ? { icon: "calendarAsk", label: "Later time picked", at } : { icon: "chat", label: "Replied", at },
+    r.picked ? { icon: "calendar", label: "Times chosen", at } : r.invite ? { icon: "calendarAsk", label: "New time picked", at } : { icon: "chat", label: "Replied", at },
     ...(r.refused_at ? [{ icon: "x", label: "Not confirmed", at: new Date(r.refused_at) } satisfies Step] : []),
   ];
 }
@@ -91,33 +93,46 @@ const needsYou = (at: Date | null = null): Step => ({ icon: "flag", label: "Need
 
 /** The same rules as the timed job in jobs.ts. */
 function nextStep(i: Interview, slots: Slot[], sent: Sent, now: Date): Step | null {
-  const { nudgeAfterHours, flagAfterNudgeHours } = config.scheduling;
+  const {
+    nudgeAfterHours, flagAfterNudgeHours, noticeHours, confirmHours, interviewerReminderHours, flagAfterInterviewerReminderHours,
+  } = config.scheduling;
   const startsOf = (status: Slot["status"]) => slots.filter((s) => s.status === status).map((s) => s.starts_at);
   const lastAsked = latest(startsOf("awaiting_interviewer"));
-  const question = i.requests.findLast((r) => r.proposed.length);
-  const questionDue = question && !question.flagged ? plus(new Date(question.at), nudgeAfterHours) : null;
+  const { question } = questionOf(i);
+  const inviteDue = question?.invite && !question.flagged ? plus(new Date(question.at), nudgeAfterHours) : null;
 
   if (i.status === "confirmed") {
     const booked = slots.find((s) => s.status === "confirmed");
     if (!booked || booked.ends_at <= now) return null;
-    if (lastAsked && questionDue && !i.attention && questionDue < lastAsked && questionDue < booked.starts_at) return needsYou(questionDue);
+    if (lastAsked && inviteDue && !i.attention && inviteDue < lastAsked && inviteDue < booked.starts_at) return needsYou(inviteDue);
     return { icon: "video", label: sent.booked_at ? "Interview" : "Interview booked", at: booked.starts_at, end: booked.ends_at };
   }
   if (i.attention) return needsYou();
   if (i.requests.some((r) => !r.done)) return { icon: "spark", label: "Reading the reply", at: null };
   if (i.status === "awaiting_interviewer") {
-    if (!lastAsked) return null;
-    return needsYou(questionDue && questionDue < lastAsked ? questionDue : lastAsked);
+    if (!lastAsked || !question) return null;
+    const tooLate = plus(lastAsked, -confirmHours);
+    const asked = sent.emails.find(({ key }) => key === `approve:${question.id}`)?.sent_at;
+    if (!question.invite && !asked) return { icon: "mail", label: `Asking ${i.interviewer_name.split(" ")[0]}`, at: null };
+    const due = question.flagged ? null : question.invite ? needsYou(inviteDue)
+      : question.reminded_at ? needsYou(plus(new Date(question.reminded_at), flagAfterInterviewerReminderHours))
+      : { icon: "bell", label: "Reminder", at: plus(asked!, interviewerReminderHours) } satisfies Step;
+    return due && due.at! < tooLate ? due : needsYou(tooLate);
   }
   if (i.status !== "awaiting_candidate") return null;
   if (!i.offered_at) return i.flagged_at ? null : { icon: "mail", label: "Times", at: null };
 
-  // When every held time has passed, new ones are sent, unless a recruiter already took over.
-  const lastHeld = latest(startsOf("held"));
+  // When it is too late for every held time, new ones are sent, unless a recruiter already took over.
+  const held = latest(startsOf("held"));
+  const lastHeld = held && plus(held, -noticeHours);
   if (i.flagged_at) return lastHeld && needsYou(lastHeld);
   const last = i.requests.at(-1);
-  const quietSince = latest([i.offered_at, ...[last?.at, last?.refused_at].filter((at) => at !== undefined).map((at) => new Date(at))])!;
+  const offer = offerOf(i);
+  const offeredAt = offer && sent.emails.find(({ key }) => key === `offered:${offer.id}`)?.sent_at;
+  // `told` without a sent email: it may never have arrived, so no reminder goes out either.
+  if (offer && !offeredAt) return offer.told ? lastHeld && needsYou(lastHeld) : { icon: "mail", label: "Times", at: null };
+  const quietSince = latest([i.offered_at, ...(offeredAt ? [offeredAt] : []), ...[last?.at, last?.refused_at].filter((at) => at !== undefined).map((at) => new Date(at))])!;
   const step = i.nudge_sent_at ? needsYou(plus(i.nudge_sent_at, flagAfterNudgeHours))
     : { icon: "bell", label: "Reminder", at: plus(quietSince, nudgeAfterHours) } satisfies Step;
-  return lastHeld && step.at! < lastHeld ? step : { icon: "mail", label: "New times", at: lastHeld };
+  return lastHeld && step.at! < lastHeld ? step : offer ? lastHeld && needsYou(lastHeld) : { icon: "mail", label: "New times", at: lastHeld };
 }
