@@ -48,8 +48,8 @@ export async function chooseTime(token: string, _state: FormState, form: FormDat
   return result;
 }
 
-export async function keepTime(token: string) {
-  await respond(new FormData(), (db) => keepBooked(db, String(token)));
+export async function keepTime(token: string, slotId: string) {
+  await respond(new FormData(), (db) => keepBooked(db, String(token), String(slotId)));
 }
 
 export async function requestTime(token: string, _state: FormState, form: FormData): Promise<FormState> {

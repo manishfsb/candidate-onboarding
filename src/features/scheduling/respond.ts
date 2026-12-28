@@ -118,14 +118,17 @@ function requireChange(i: Interview, slots: Slot[], move: boolean): Slot | undef
   return booked;
 }
 
-/** They asked for a later time and changed their mind before the interviewer answered. */
-export async function keepBooked(db: Db, token: string): Promise<string> {
+/**
+ * They asked for a later time and changed their mind before the interviewer answered.
+ * `slotId` = the time that was asked for on their page. An old tab must not withdraw a newer one.
+ */
+export async function keepBooked(db: Db, token: string, slotId: string): Promise<string> {
   const found = await findInterview(db, "candidate_token", token);
   if (!found) throw new ScheduleError(CLOSED);
   return db.tx(async (t) => {
     const i = await lockInterview(t, found.id);
     const asked = (await slotsOf(t, i.id)).find((s) => s.status === "awaiting_interviewer");
-    if (i.status !== "confirmed" || !asked) return i.id;
+    if (i.status !== "confirmed" || asked?.id !== slotId) return i.id;
     await releaseSlots(t, i.id, ["awaiting_interviewer"]);
     await saveRequests(t, i.id, i.requests.map((r) => (r.invite === asked.id ? { ...r, outcome: "You kept your interview at the time below." } : r)));
     return i.id;

@@ -74,7 +74,8 @@ export async function notHeld(token: string, _state: FormState, form: FormData):
 export async function chooseRecording(candidateToken: string, allowed: boolean) {
   const db = await getDb();
   const interview = await findInterview(db, "candidate_token", String(candidateToken));
-  if (interview && ["confirmed", "completed"].includes(interview.status)) await setRecording(db, interview.id, allowed === true);
+  // The page also offers this while the interviewer is asked to confirm the time.
+  if (interview && ["awaiting_interviewer", "confirmed", "completed"].includes(interview.status)) await setRecording(db, interview.id, allowed === true);
   refresh();
 }
 

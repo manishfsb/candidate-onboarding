@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as aiAdapter from "@/lib/adapters/ai";
 import type { Calendar, Rsvp, TimeRange } from "@/lib/adapters/calendar";
 import { POST } from "@/app/api/cron/scheduling/route";
+import { chooseRecording } from "@/features/interview/actions";
 import { cancelInterview, markHandled, sendNewTimes, startNow } from "@/features/scheduling/actions";
 import {
   allowed, atClock, businessDays, clock, freeBlocks, freeTimes, isHoliday, overlaps, spread, startsIn, type Window,
@@ -45,7 +46,7 @@ const google = vi.hoisted(() => ({
   events: new Map<string, { start: Date; end: Date; title: string; attendees: string[]; accepted?: string[]; calendarId: string | null }>(),
   /** Every event Google was asked to make, including repeats. */
   created: [] as string[],
-  /** The text of every interview invite. */
+  /** The text of every invite, also when someone is added to an existing one. */
   invites: [] as string[],
   meetings: [] as { start: Date; end: Date }[],
   notified: [] as string[],
@@ -89,8 +90,9 @@ vi.mock("@/lib/adapters/calendar", async () => {
         attendees: attendees.map((g) => g.email), accepted: attendees.filter((g) => g.accepted).map((g) => g.email),
       }), meetLink: "https://meet.example.com/x" };
     },
-    async addGuest(calendarId, eventId, { email, title }) {
+    async addGuest(calendarId, eventId, { email, title, description }) {
       step("guest");
+      google.invites.push(description);
       const event = google.events.get(eventId);
       if (!event || event.calendarId !== calendarId) throw new Error("No such event on this calendar");
       google.events.set(eventId, { ...event, title, attendees: [...new Set([...event.attendees, email])] });
@@ -136,7 +138,7 @@ beforeEach(async () => {
   auth.set("cookie", `${SESSION_COOKIE}=${newSession().value}`);
   vi.spyOn(console, "error").mockImplementation(() => {});
   google.events.clear();
-  Object.assign(google, { meetings: [], notified: [], created: [], answer: "needs_action", interviewer: "needs_action", fail: null, loseAnswer: null, onHold: null });
+  Object.assign(google, { meetings: [], notified: [], created: [], invites: [], answer: "needs_action", interviewer: "needs_action", fail: null, loseAnswer: null, onHold: null });
   vi.stubEnv("GOOGLE_CALENDAR_ID", "");
   generateObject.mockReset();
   await db.query("truncate interviewers, candidates cascade");
@@ -425,7 +427,7 @@ describe("choosing a time", () => {
       expect((await mails("offer:%"))[0].body).toMatch(/AI notetaker, Fireflies.*unless you say no.*after you choose a time/);
       await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
       await settle(i.id);
-      expect(google.invites.at(-1)).toMatch(/AI notetaker, Fireflies.*with the same link/);
+      expect(google.invites).toEqual([expect.stringMatching(/AI notetaker, Fireflies.*with the same link/)]);
     } finally {
       vi.stubEnv("FIREFLIES_API_KEY", "");
     }
@@ -440,8 +442,8 @@ describe("choosing a time", () => {
       await db.query("insert into interview_steps (interview_id, step, done_at) values ($1, 'no_recording', now())", [i.id]);
       await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
       await settle(i.id);
-      expect(google.invites.at(-1)).toMatch(/answer Yes/);
-      expect(google.invites.at(-1)).not.toMatch(/notetaker/i);
+      expect(google.invites).toEqual([expect.stringMatching(/answer Yes/)]);
+      expect(google.invites[0]).not.toMatch(/notetaker/i);
     } finally {
       vi.stubEnv("FIREFLIES_API_KEY", "");
     }
@@ -1549,6 +1551,22 @@ describe("free times beyond the suggested ones", () => {
     expect([...google.events.values()].filter((e) => e.attendees.length)).toHaveLength(1);
   });
 
+  it.each([true, false])("lets them refuse the notetaker while waiting, and the invite follows it: allowed %s", async (allowed) => {
+    vi.stubEnv("FIREFLIES_API_KEY", "key");
+    try {
+      const { i } = await later();
+      await chooseRecording(i.candidate_token, allowed);
+      google.interviewer = "accepted";
+      await runSchedulingJobs();
+      expect((await current(3)).status).toBe("confirmed");
+      // The question to the interviewer, then the text for both.
+      expect(google.invites).toHaveLength(2);
+      expect(/AI notetaker, Fireflies/.test(google.invites[1])).toBe(allowed);
+    } finally {
+      vi.stubEnv("FIREFLIES_API_KEY", "");
+    }
+  });
+
   it("asks about one time when two are chosen at the same moment", async () => {
     const i = await offered();
     const times = (await list(i)).later;
@@ -1959,7 +1977,7 @@ describe("moving a booked interview", () => {
 
   it("lets the candidate keep the current time, but not pick a third one, while the interviewer is asked", async () => {
     const { i, slot, event } = await askLater();
-    await keepBooked(db, i.candidate_token);
+    await keepBooked(db, i.candidate_token, (await active(i, "awaiting_interviewer"))[0].id);
     await settle(i.id);
     google.interviewer = "accepted"; // Too late.
     await runSchedulingJobs();
@@ -1973,7 +1991,7 @@ describe("moving a booked interview", () => {
       expect(await page(changing)).toContain("Keep my current time");
       expect(await page(changing)).not.toMatch(/change=1|different time/);
     }
-    await keepBooked(db, i.candidate_token);
+    await keepBooked(db, i.candidate_token, (await active(i, "awaiting_interviewer"))[0].id);
     await move(i, near);
     expect([...google.events.values()].map((e) => e.start)).toEqual([near]);
     expect(await active(i, "awaiting_interviewer")).toEqual([]);
@@ -1997,6 +2015,45 @@ describe("moving a booked interview", () => {
     await runSchedulingJobs();
     expect(google.events.size).toBe(0);
     expect((await current(3)).status).toBe("cancelled");
+  });
+
+  it("ignores 'Keep my current time' from an old tab that shows an earlier request", async () => {
+    const { i, slot } = await askLater();
+    const [first] = await active(i, "awaiting_interviewer");
+    await keepBooked(db, i.candidate_token, first.id);
+    await settle(i.id);
+    await move(i, (await elsewhere(i, { start: first.starts_at, end: first.ends_at }, "later")));
+    const [second] = await active(i, "awaiting_interviewer");
+    expect(second.id).not.toBe(first.id);
+    for (const stale of [first.id, slot.id, "undefined"]) await keepBooked(db, i.candidate_token, stale);
+    expect((await active(i, "awaiting_interviewer")).map((s) => s.id)).toEqual([second.id]);
+    await keepBooked(db, i.candidate_token, second.id);
+    expect(await active(i, "awaiting_interviewer")).toEqual([]);
+  });
+
+  it("offers 'Keep my current time' until the interview starts, also in the last 24 hours", async () => {
+    const { slot } = await askLater();
+    const startsIn = (time: string) => db.query("update interview_slots set starts_at = now() + $2::interval, ends_at = now() + $2::interval + interval '45 minutes' where id = $1", [slot.id, time]);
+    await startsIn("22 hours");
+    expect(await page(false)).toContain("Keep my current time");
+    expect(await page(false)).not.toContain("Change the time");
+    await startsIn("-5 minutes");
+    expect(await page(false)).not.toContain("Keep my current time");
+  });
+
+  it("leaves the notetaker out of the new invite when they refused before moving", async () => {
+    vi.stubEnv("FIREFLIES_API_KEY", "key");
+    try {
+      const { i, slot } = await booked();
+      expect(google.invites.at(-1)).toMatch(/AI notetaker/);
+      await chooseRecording(i.candidate_token, false);
+      await move(i, await elsewhere(i, rangeOfSlot(slot)));
+      expect(google.invites).toHaveLength(2);
+      expect(google.invites[1]).toMatch(/This is a new time/);
+      expect(google.invites[1]).not.toMatch(/notetaker/i);
+    } finally {
+      vi.stubEnv("FIREFLIES_API_KEY", "");
+    }
   });
 
   it("refuses an old tab, a move that is too close, and too many moves", async () => {

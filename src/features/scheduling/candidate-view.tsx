@@ -81,7 +81,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
     const others = [...(free?.soon ?? []), ...(free?.later ?? [])].flatMap((block) => startsIn(block, config.scheduling.slotMinutes))
       .some((start) => start.getTime() !== booked.starts_at.getTime());
     // While the interviewer is asked about a new time, there is nothing to choose.
-    const asked = slots.some((slot) => slot.status === "awaiting_interviewer");
+    const asked = slots.find((slot) => slot.status === "awaiting_interviewer");
     if (changing && !problem && others && !asked)
       return (
         <ChooseForm {...form} suggested={[]} booked={{ start: booked.starts_at.toISOString(), week: week(booked.starts_at) }}
@@ -114,15 +114,14 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
                 : "Your calendar invite is on its way."}
           </p>
         </div>
-        {isPlaced(i.calendar_event_id) && (problem
+        {/* The interviewer can still say Yes until the interview starts, so they can still take it back. */}
+        {asked && booked.starts_at > new Date() ? (
+          <div className={s.bookedActions}>
+            <ActionButton action={keepTime.bind(null, i.candidate_token, asked.id)} label="Keep my current time" />
+          </div>
+        ) : isPlaced(i.calendar_event_id) && (problem
           ? <p className={s.section}>{problem}</p>
-          : (
-            <div className={s.bookedActions}>
-              {asked
-                ? <ActionButton action={keepTime.bind(null, i.candidate_token)} label="Keep my current time" />
-                : <a href="?change=1" className={s.secondary}>Change the time</a>}
-            </div>
-          ))}
+          : <div className={s.bookedActions}><a href="?change=1" className={s.secondary}>Change the time</a></div>)}
         {isLive.notetaker() && <div className={s.section}><RecordingNotice interview={i} /></div>}
         <div className={s.divided}>
           {forRecruiter ? (
@@ -151,6 +150,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
           {last?.invite ? last.outcome : `We asked ${i.interviewer_name} about the time you requested. You will get a calendar invite when they approve it.`}
         </p>
         <p className={s.intro}>You can close this tab. If they cannot make it, we will get back to you about another time. If the time no longer suits you, reply to our email.</p>
+        {isLive.notetaker() && <div className={s.section}><RecordingNotice interview={i} /></div>}
         {messages.length > 0 && <Sent text={(forRecruiter ?? messages.at(-1)!).text} byRecruiter={Boolean(forRecruiter)} />}
       </div>
     );
