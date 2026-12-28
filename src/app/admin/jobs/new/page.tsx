@@ -4,6 +4,9 @@ import { listRoles, type SearchParams } from "@/features/dashboard/candidates";
 import { JobForm, type JobFields } from "@/features/dashboard/job-form";
 import s from "@/features/dashboard/workspace.module.css";
 
+/** Reading a pasted job description takes a few seconds. */
+export const maxDuration = 60;
+
 export default async function NewJob({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const { template } = await searchParams;
   const roles = await listRoles();

@@ -9,6 +9,7 @@ import { beginResearch } from "@/features/screening";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { STATUS_LABELS, STATUSES, transition, type Status } from "@/lib/status";
+import { JobTextError, readJobText, type ReadJob } from "./job-text";
 import { dashboardChoices, MAX_NOTE } from "./overrides";
 
 const change = z.object({
@@ -58,6 +59,19 @@ export async function changeStatus(form: FormData) {
   revalidatePath(`/admin/candidates/${applicationId}`);
   revalidatePath("/admin", "layout");
   return result;
+}
+
+/** Sorts a pasted job description into the form's fields. Nothing is saved. */
+export async function readJob(text: string): Promise<ReadJob | { error: string }> {
+  await requireAdmin();
+  try {
+    return await readJobText(String(text));
+  } catch (error) {
+    if (error instanceof JobTextError) return { error: error.message };
+    // The text itself stays out of the logs.
+    console.error("[jobs] Reading a job description failed:", error instanceof Error ? error.name : "unknown error");
+    return { error: "Claude could not read this right now. Try again, or fill in the form yourself." };
+  }
 }
 
 const posting = z.object({
