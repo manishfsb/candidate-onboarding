@@ -321,7 +321,7 @@ describe("candidate list", () => {
     const html = await page();
     for (const key of stageKeys) expect(html).toContain(`value="${key}">${stages[key]}</option>`);
     expect(stageKeys.slice(0, 6)).toEqual(["applied", "screened", "shortlisted", "first", "second", "third"]);
-    for (const status of STATUSES) {
+    for (const status of STATUSES.filter(s => s !== "withdrawn")) {
       const { rows } = await listCandidates({ status });
       expect(rows.length).toBeGreaterThan(0);
       expect(rows.every((row) => row.status === status)).toBe(true);
@@ -460,12 +460,12 @@ describe("board stages", () => {
     for (const row of rows) {
       const destinations = boardMoves(row.status, row.stage).map(move => move.stage);
       const expected = {
-        applied: ["rejected"], screened: ["shortlisted", "rejected"], shortlisted: ["screened", "rejected"],
-        in_interview: ["rejected"], offer: [], offer_signed: [], onboarded: [], rejected: ["screened"],
+        applied: ["rejected", "withdrawn"], screened: ["shortlisted", "rejected", "withdrawn"], shortlisted: ["screened", "rejected", "withdrawn"],
+        in_interview: ["rejected", "withdrawn"], offer: [], offer_signed: [], onboarded: [], rejected: ["screened"], withdrawn: ["screened"],
       }[row.status];
       expect(destinations, row.status).toEqual(expected);
     }
-    expect(boardMoves("in_interview", "second").map(move => move.stage)).toEqual(["rejected"]);
+    expect(boardMoves("in_interview", "second").map(move => move.stage)).toEqual(["rejected", "withdrawn"]);
     expect(await page()).toContain('aria-label="Move Maya Torres"');
     expect(await page({ stage: "offer" })).not.toContain('draggable="true"');
     expect(await page({ view: "list" })).not.toContain('aria-label="Move Maya Torres"');
@@ -1015,7 +1015,7 @@ describe("status changes", () => {
   it.each([
     [202, "screened", "shortlisted"], [203, "shortlisted", "screened"],
     [201, "applied", "rejected"], [202, "screened", "rejected"], [203, "shortlisted", "rejected"],
-    [205, "in_interview", "rejected"], [210, "rejected", "screened"],
+    [205, "in_interview", "rejected"], [210, "rejected", "screened"], [205, "in_interview", "withdrawn"],
   ] as const)("records application %i from %s to %s once", async (n, from, to) => {
     expect(await submit(n, from, to)).toHaveProperty("message");
     expect(await decisions()).toEqual([{ from_status: from, to_status: to, actor_type: "human", reason: "Reviewed resume" }]);

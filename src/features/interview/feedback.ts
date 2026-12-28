@@ -1,6 +1,7 @@
 import { beginScheduling } from "@/features/scheduling";
 import { lockInterview, needPerson, recordAction, releaseSlots, slotsOf, type Interview } from "@/features/scheduling/store";
 import type { Db } from "@/lib/db";
+import { OUT } from "@/lib/status";
 import { limits } from "./config";
 import { contains } from "./quotes";
 import { dropSummary, resetSteps } from "./steps";
@@ -20,7 +21,7 @@ export async function lockByToken(t: Db, token: string) {
   const [row] = await t.query<{ id: string }>("select id from interviews where interviewer_token = $1", [token]);
   if (!row) throw new FeedbackError("This link is not valid.");
   const i = await lockInterview(t, row.id);
-  if (!["confirmed", "completed"].includes(i.status) || i.application_status === "rejected")
+  if (!["confirmed", "completed"].includes(i.status) || OUT.includes(i.application_status))
     throw new FeedbackError("This interview is closed, so feedback is not needed anymore.");
   return i;
 }

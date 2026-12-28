@@ -97,8 +97,8 @@ export async function loadFacts(db: Db, now: Date): Promise<Facts[]> {
      from applications a join candidates c on c.id = a.candidate_id join jobs j on j.id = a.job_id
      left join lateral (select score, threshold from screenings where application_id = a.id order by id desc limit 1) s on true
      ${stageJoins}
-     -- Someone who is onboarded or rejected is done, unless a last step for them has failed.
-     where a.status not in ('onboarded', 'rejected')
+     -- Someone who is onboarded, rejected or withdrew is done, unless a last step for them has failed.
+     where a.status not in ('onboarded', 'rejected', 'withdrawn')
         or exists (select 1 from onboarding o where o.application_id = a.id and o.problem is not null)
      order by a.submitted_at`);
   const ids = [people.map((p) => p.id)];

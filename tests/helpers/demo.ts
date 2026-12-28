@@ -78,6 +78,7 @@ function historyActor(to: Status, c: Candidate): [type: string, name: string, re
     case "shortlisted": return ["ai", "Claude", `Score ${score} meets the threshold of ${jobOf(c).shortlist_threshold}`];
     case "in_interview": return ["system", "Scheduler", "Interview time confirmed"];
     case "offer":
+    case "withdrawn": return ["candidate", c.full_name, "Withdrew"];
     case "rejected": return ["human", interviewerOf(c.decision!.interviewer_id).name, c.decision!.reason];
     case "offer_signed": return ["candidate", c.full_name, "Offer signed"];
     case "onboarded": return ["system", "Slack", "Joined the workspace"];

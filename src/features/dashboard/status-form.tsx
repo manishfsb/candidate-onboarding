@@ -51,8 +51,8 @@ export function StatusForm({ applicationId, status }: { applicationId: string; s
                 if (event.currentTarget.form?.reportValidity()) setConfirming(true);
               }}><Icon name="x" size={16}/>{label}</button>
           ) : (
-            <button key={to} name="to" value={to} className={status === "shortlisted" ? styles.clear : styles.primary} disabled={pending}>
-              <Icon name={to === "shortlisted" ? "check" : "left"} size={16}/>{label}
+            <button key={to} name="to" value={to} className={status === "shortlisted" || to === "withdrawn" ? styles.clear : styles.primary} disabled={pending}>
+              <Icon name={to === "shortlisted" ? "check" : to === "withdrawn" ? "x" : "left"} size={16}/>{label}
             </button>
           ))}
         </div>

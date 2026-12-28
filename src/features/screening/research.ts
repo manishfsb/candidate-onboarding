@@ -4,7 +4,7 @@ import { isLive } from "@/lib/config";
 import { ResearchResult, SectionCheck } from "@/lib/contracts";
 import { getDb, type Db } from "@/lib/db";
 import { findProfile } from "@/lib/profile-links";
-import type { Status } from "@/lib/status";
+import { OUT, type Status } from "@/lib/status";
 import { explainAiError, ScreeningError } from "./errors";
 import { experienceWarning } from "./experience";
 import { isMissingOnX, lookUpGithub, type GithubAccount } from "./github";
@@ -34,7 +34,7 @@ interface Subject {
 }
 
 /**
- * Researches a screened candidate who is not rejected, and waits for the result, which can take minutes. It never throws:
+ * Researches a screened candidate who is still a candidate, and waits for the result, which can take minutes. It never throws:
  * a failure is saved and shown on the profile, and calling it again retries. Finished or running work
  * is skipped.
  */
@@ -108,7 +108,7 @@ async function claim(db: Db, applicationId: string, onlyIfShortlisted: boolean):
       "select status from applications where id = $1 for update",
       [applicationId],
     );
-    if (!application || application.status === "rejected") return null;
+    if (!application || OUT.includes(application.status)) return null;
     if (onlyIfShortlisted && application.status !== "shortlisted") return null;
     const [latest] = await t.query<{ state: string | null; is_mock: boolean; stuck: boolean }>(
       `select result->>'state' as state, is_mock,

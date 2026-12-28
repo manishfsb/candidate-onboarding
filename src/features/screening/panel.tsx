@@ -2,6 +2,7 @@ import { MockLabel } from "@/components/panel";
 import { Icon } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
 import { getDb } from "@/lib/db";
+import { OUT, type Status } from "@/lib/status";
 import { researchNow, screenNow } from "./actions";
 import { AutoRefresh } from "./auto-refresh";
 import { experienceWarning } from "./experience";
@@ -269,7 +270,7 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
      from research_profiles where application_id = $1 order by id desc limit 1`,
     [applicationId, STUCK_AFTER_MINUTES],
   );
-  const allowed = application?.screened && application.status !== "rejected";
+  const allowed = application?.screened && !OUT.includes(application.status as Status);
   if (!row && !allowed) return null;
   const state = row?.result.state;
   const running = state === "running" && !row?.stuck;

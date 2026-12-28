@@ -223,7 +223,7 @@ export function findNeeds(p: Facts, now: Date): Need[] {
 
   /** The last safety net: nobody can sit in a stage unseen, whatever the rules above missed. */
   function quiet() {
-    if (["onboarded", "rejected"].includes(p.status)) return;
+    if (["onboarded", "rejected", "withdrawn"].includes(p.status)) return;
     // The candidate has time to think. `offer` speaks up when it is over.
     if (p.status === "offer" && p.offer?.status === "sent") return;
     if (p.interviews.some((i) => i.status === "confirmed" && i.ends_at && i.ends_at > now && !i.not_held_at)) return;
