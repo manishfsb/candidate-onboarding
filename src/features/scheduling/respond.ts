@@ -6,7 +6,7 @@ import { config } from "@/lib/config";
 import { formatTime, hoursFromNow, isTimezone, overlaps, roomFor, timeAt } from "./availability";
 import { isInvited } from "./events";
 import { holdTimes } from "./holds";
-import { canStart, openTimes, type OpenTimes } from "./open-times";
+import { canStart, clashingSlots, openTimes, type OpenTimes } from "./open-times";
 import { leaveBooked, moveProblem } from "./move";
 import { makeOffer } from "./offered";
 import { MAX_MESSAGE } from "./reading";
@@ -22,6 +22,8 @@ export class ScheduleError extends Error {}
 
 /** Limits what one link can cost us in Claude calls. */
 const MAX_MESSAGES = 6;
+/** Limits how many calendar invites one link can send to the interviewer. */
+const MAX_INVITES = 6;
 const CLOSED = "This interview is no longer open. Please contact the recruiting team.";
 const GONE = "That time is no longer available. Please choose another one.";
 const NOTHING_ASKED = "There is nothing waiting for your answer.";
@@ -36,10 +38,16 @@ const inPipeline = (i: Interview) => ["shortlisted", "in_interview"].includes(i.
 
 /** Books one of the times that the interviewer offered. */
 export async function pickTime(db: Db, token: string, slotId: string, timezone: string | null, note = ""): Promise<string> {
+  if (await isTaken(db, "candidate_token", token, slotId, "held")) {
+    await dropOffered(db, token, slotId);
+    throw new ScheduleError(GONE);
+  }
   return confirmSlot(db, "candidate_token", token, slotId, "held", timezone, clean(note));
 }
 
 export async function approveTime(db: Db, token: string, slotId: string): Promise<string> {
+  if (await isTaken(db, "interviewer_token", token, slotId, "awaiting_interviewer"))
+    throw new ScheduleError("Something else is on your calendar at that time now. Please choose another one.");
   return confirmSlot(db, "interviewer_token", token, slotId, "awaiting_interviewer", null);
 }
 
@@ -48,12 +56,36 @@ export async function confirmFromInvite(db: Db, interviewId: string, slotId: str
   return confirmSlot(db, "id", interviewId, slotId, "awaiting_interviewer", null);
 }
 
-/** The calendar as it is now. Nothing can be checked while Google does not answer. */
-const readOpenTimes = (db: Db, i: Interview, by?: "interviewer") =>
-  openTimes(db, i, by).catch((error) => {
-    console.error(`Could not check the calendar for interview ${i.id}:`, error instanceof Error ? error.message : error);
-    throw new ScheduleError("We could not check the calendar just now. Please try again in a minute.");
+/** Nothing is booked while Google cannot say whether the time is free. */
+const unread = (i: Interview) => (error: unknown) => {
+  console.error(`Could not check the calendar for interview ${i.id}:`, error instanceof Error ? error.message : error);
+  throw new ScheduleError("We could not check the calendar just now. Please try again in a minute.");
+};
+const readOpenTimes = (db: Db, i: Interview, by?: "interviewer"): Promise<OpenTimes> => openTimes(db, i, by).catch(unread(i));
+
+/** True when a meeting was put on top of this held time. Postgres cannot see those, so this runs right before booking. */
+async function isTaken(db: Db, key: "candidate_token" | "interviewer_token", token: string, slotId: string, status: Slot["status"]) {
+  const i = await findInterview(db, key, token);
+  const slots = i ? await slotsOf(db, i.id) : [];
+  const slot = slots.find((s) => s.id === slotId && s.status === status);
+  // Anything else is refused by `confirmSlot`, with its own reason.
+  if (!i || !slot || isInvited(i, slotId) || (key === "candidate_token" && !offerOf(i))) return false;
+  return (await clashingSlots(i, [slot], slots).catch(unread(i))).size > 0;
+}
+
+/** The interviewer's calendar filled up after they offered this time. A recruiter is told when it was the last one. */
+async function dropOffered(db: Db, token: string, slotId: string) {
+  const found = await findInterview(db, "candidate_token", token);
+  if (!found) return;
+  await db.tx(async (t) => {
+    const i = await lockInterview(t, found.id);
+    if (i.status !== "awaiting_candidate") return;
+    const gone = await t.query("update interview_slots set status = 'released' where id = $1 and interview_id = $2 and status = 'held' returning id", [slotId, i.id]);
+    if (!gone.length || (await slotsOf(t, i.id)).some((s) => s.status === "held")) return;
+    await t.query("update interviews set flagged_at = coalesce(flagged_at, now()) where id = $1", [i.id]);
+    await needPerson(t, i.id, `The times ${i.interviewer_name} offered are no longer free on their calendar. Suggested: call ${i.candidate_name} to agree a time.`);
   });
+}
 
 /** The chosen starts in order, each once. Two that overlap could not both be held. */
 function readChoice(starts: string[]): TimeRange[] {
@@ -117,7 +149,6 @@ export async function sendTimes(db: Db, token: string, starts: string[], timezon
     const now = await slotsOf(t, i.id);
     requireChoosing(i, now);
     if (i.requests.some((r) => !r.done && !r.with_booking)) throw new ScheduleError("We are still working on your last message.");
-    limitMessages(i, "candidate");
     await t.query("update interview_slots set status = 'awaiting_interviewer' where id = any($1::uuid[])", [held(now).map((s) => s.id)]);
     // First, because a time they chose can overlap a suggestion they did not choose.
     await releaseSlots(t, i.id, ["held"]);
@@ -187,7 +218,7 @@ export async function moveTime(db: Db, token: string, start: string, timezone: s
     const current = await slotsOf(t, i.id);
     requireMove(i, current);
     requireNothingAsked(i, current);
-    limitMessages(i, "candidate");
+    if (i.requests.filter((r) => r.invite).length >= MAX_INVITES) throw new ScheduleError("Please contact the recruiting team by email to arrange a time.");
     if (!(await holdTimes(t, i, [time], 1, "awaiting_interviewer")).length) throw new ScheduleError(GONE);
     const [{ id: slotId }] = await t.query<{ id: string }>(
       "select id from interview_slots where interview_id = $1 and starts_at = $2 and status = 'awaiting_interviewer'", [i.id, time.start]);
@@ -239,8 +270,9 @@ function requireOpen(i: Interview) {
   if (!["awaiting_candidate", "awaiting_interviewer"].includes(i.status) || !inPipeline(i)) throw new ScheduleError(CLOSED);
 }
 
+/** Written messages only. A choice of times needs an answer or a recruiter before the next one, so it limits itself. */
 function limitMessages(i: Interview, from: "candidate" | "interviewer") {
-  if (i.requests.filter((r) => r.from === from && !r.with_booking && !r.moved_from).length >= MAX_MESSAGES)
+  if (i.requests.filter((r) => r.from === from && r.text && !r.with_booking).length >= MAX_MESSAGES)
     throw new ScheduleError("Please contact the recruiting team by email to arrange a time.");
 }
 

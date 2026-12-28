@@ -8,8 +8,8 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
 2. Code finds free 45-minute times on the interviewer's Google Calendar in the next 5 business days and holds 3 to 5 of them.
 3. The candidate gets an email with a "Choose times" button. The page is a week calendar of the interviewer's free blocks in the two weeks after the email, with the held times marked as suggestions. The candidate chooses **3 to 5 times**, each at least 24 hours away: a suggested one, or any quarter-hour start that leaves 45 free minutes. A checkbox opens two more weeks. Fewer than 3 are accepted only when the calendar has no room for more. The page never shows what the interviewer is doing. Closing it with the × sends and cancels nothing.
 4. All chosen times are held and the suggestions that were not chosen are freed. The interviewer gets **one email** with all of them, earliest first. Until they answer, the candidate cannot choose again.
-5. The interviewer opens their page and confirms one. The page reads the calendar again and leaves out a time where something else came up. The confirmed time becomes a Google Calendar event with a Meet link, Google emails the candidate an invite, and the other times are freed. When a notetaker is connected, the first email and the invite both say so and how to refuse it.
-6. If none work, the interviewer chooses 3 to 5 of their own on the same page, or writes when they can ("any morning next week"). Those are at least 48 hours away, so the candidate has a day to choose. The candidate gets one email with them. Their choice is **booked at once**, because the interviewer already said yes to it.
+5. The interviewer opens their page and confirms one. The page reads the calendar again and leaves out a time where something else came up, and it is read once more right before the booking. The confirmed time becomes a Google Calendar event with a Meet link, Google emails the candidate an invite, and the other times are freed. When a notetaker is connected, the first email and the invite both say so and how to refuse it.
+6. If none work, the interviewer chooses 3 to 5 of their own on the same page, or writes when they can ("any morning next week"). A message that only says when they cannot ("away on Thursday") is no yes to other days, so they are asked to choose on the calendar and a recruiter is told. Those are at least 48 hours away, so the candidate has a day to choose. The candidate gets one email with them. Their choice is **booked at once**, because the interviewer already said yes to it.
 7. If none of those fit either, the candidate says so on the page. A recruiter is told to call them, and automatic emails stop.
 8. For anything else there is a text box.
    - **With chosen times**, the text is sent together with them. A recruiter always sees it, and it never changes the booking. The interviewer does not see it, because it can be about someone's health.
@@ -20,7 +20,7 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
    - The old time is given up in the same database transaction that books the new one, so a clash leaves the old booking as it was. It is then free for other candidates.
    - The new invite goes out first. Then the old event is cancelled and Google tells both guests.
 10. A timed job sends the reminders, reads the answers from Google Calendar, and finishes anything that failed.
-    - An interviewer who does not answer gets one reminder after 24 hours. 24 hours later a recruiter is told.
+    - An interviewer who does not answer gets one reminder 24 hours after the first email went out. 24 hours later a recruiter is told.
     - A chosen time is dropped when it is less than 4 hours away. If all are dropped, the interviewer's page asks for other times and a recruiter is told.
 
 ## What the recruiter sees
@@ -64,7 +64,8 @@ If Claude fails, the message goes to a recruiter, and the calendar on the page s
 
 - The invite answer is read on a timer. Google can also notify an app at once, but that needs a public web address.
 - Holidays are US federal holidays for every interviewer.
-- A meeting added on top of a held time is noticed when the interviewer opens their page. It is not noticed when the candidate chooses that time, or when they book one of the interviewer's own times.
+- A meeting added on top of a held time is noticed when the interviewer opens their page and right before anything is booked. It is not noticed when the candidate chooses the time.
+- If Google cannot be reached, nobody can confirm or book a time until it answers again.
 - A booked interview cannot be moved to a time that overlaps it, such as half an hour later, because the booking stays until the interviewer confirms. The candidate can write to the recruiter instead.
 - Only the interviewer's calendar is checked. The app cannot see the candidate's.
 - After booking, a change request written as a message goes to the recruiter. So does any change in the last 24 hours.

@@ -5,12 +5,12 @@ import { approve, decline, offerOthers } from "./actions";
 import { outsideHours } from "./availability";
 import { ChooseForm } from "./choose-form";
 import { addDays, clock, roomFor, weekAfter } from "./clock";
-import { isInvited } from "./events";
+import { isInvited, isPlaced } from "./events";
 import { MessageForm, PickForm } from "./forms";
 import { When } from "./local-times";
 import type { OpenTimes } from "./open-times";
 import { MAX_MESSAGE } from "./reading";
-import { askedWith, interviewType, offerOf, questionOf, type Interview, type Slot } from "./store";
+import { askedWith, interviewType, offerOf, questionOf, RETRYING, type Interview, type Slot } from "./store";
 import s from "./scheduling.module.css";
 
 const WORDS = {
@@ -46,24 +46,30 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
       </div>
     );
 
+  // Google and email run after the page has answered, so they can still be on their way, or failing.
+  const retrying = i.attention?.startsWith(RETRYING);
+  const delayed = "This is taking longer than usual. We keep trying, and you do not have to do anything.";
   if (inPipeline && i.status === "confirmed" && booked)
     return (
       <div className={s.page}>
+        {!isPlaced(i.calendar_event_id) && !retrying && <AutoRefresh />}
         <h1>Interview booked</h1>
         <p className={s.intro}>{i.candidate_name}, {i.job_title}</p>
         <div className={s.booked}>
           <strong>{range(booked)}</strong>
-          <p>The invite is on your calendar and was sent to {i.candidate_name}.</p>
+          <p>{isPlaced(i.calendar_event_id) ? `The invite is on your calendar and was sent to ${i.candidate_name}.` : retrying ? delayed : "The calendar invite is on its way."}</p>
         </div>
       </div>
     );
 
   const sent = slots.filter((slot) => slot.status === "held");
-  if (inPipeline && i.status === "awaiting_candidate" && offerOf(i) && sent.length)
+  const offer = offerOf(i);
+  if (inPipeline && i.status === "awaiting_candidate" && offer && sent.length)
     return (
       <div className={s.page}>
+        {!offer.told && !retrying && <AutoRefresh />}
         <h1>Waiting for {i.candidate_name}</h1>
-        <p role="status" className={s.notice}>We sent {i.candidate_name} these times. They choose one, and you then get the invite.</p>
+        <p role="status" className={s.notice}>{offer.told ? `We sent ${i.candidate_name} these times.` : retrying ? delayed : `We are sending ${i.candidate_name} these times.`} They choose one, and you then get the invite.</p>
         <ul className={s.asked}>{sent.map((slot) => <li key={slot.id}>{range(slot)}</li>)}</ul>
       </div>
     );
@@ -109,7 +115,7 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
   const unclear = answer && i.requests.indexOf(answer) > i.requests.indexOf(question);
   const status = (
     <p role="status" className={s.notice}>
-      {unclear ? "We could not match your message to free times. Please choose them on the calendar. A recruiter knows about it too."
+      {unclear ? "We could not tell from your message which free times you can make. Please choose them on the calendar. A recruiter knows about it too."
         : options.length ? `${i.candidate_name} gets your times by email and chooses one.`
         : `${taken ? `Something else is on your calendar at the times ${i.candidate_name} chose.` : `It is too late for the times ${i.candidate_name} chose.`} Please choose others.`}
     </p>

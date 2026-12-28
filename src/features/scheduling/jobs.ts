@@ -2,7 +2,7 @@ import { calendar } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
 import { getDb, type Db } from "@/lib/db";
 import { closeInterview, resetOptions } from "./cancel";
-import { deliver, unsure } from "./deliver";
+import { deliver, sentAt, unsure } from "./deliver";
 import { hoursFromNow } from "./availability";
 import { approvalEmail, nudgeEmail } from "./emails";
 import { homeOf, isInvited, isPlaced } from "./events";
@@ -161,11 +161,13 @@ async function remind(db: Db, id: string) {
     const last = i.requests.at(-1);
     const quiet = [i.offered_at, last?.at ?? null, last?.refused_at ?? null].every((at) => at === null || olderThan(at, nudgeAfterHours));
     if (i.flagged_at || !i.offered_at || !quiet) return;
+    const offer = offerOf(i);
+    if (offer && !olderThan(await sentAt(db, `offered:${offer.id}`), nudgeAfterHours)) return;
     const held = (await slotsOf(db, id)).filter((s) => s.status === "held");
     if (!held.length) return;
     const result = await deliver(db, {
       ...nudgeEmail(i),
-      to: i.candidate_email, dedupeKey: `nudge:${id}:${offerOf(i)?.id ?? i.offered_at.toISOString()}`, applicationId: i.application_id,
+      to: i.candidate_email, dedupeKey: `nudge:${id}:${offer?.id ?? i.offered_at.toISOString()}`, applicationId: i.application_id,
     });
     if (result === "stuck") {
       // Not recorded as sent. The recruiter takes over, as with an ignored reminder.
@@ -199,7 +201,8 @@ async function remindInterviewer(db: Db, i: Interview) {
       await flagQuestion(db, i.id, question.id, `${i.interviewer_name} has not answered the time request or the reminder. Suggested: ask them directly.`);
     return;
   }
-  if (question.flagged || !olderThan(question.at, interviewerReminderHours)) return;
+  // Counted from the first email. It can be late when Google was down, and the two must not arrive together.
+  if (question.flagged || !olderThan(await sentAt(db, `approve:${question.id}`), interviewerReminderHours)) return;
   const result = await deliver(db, {
     ...approvalEmail(i, asked.map((s) => s.starts_at), askedWith(i), true),
     to: i.interviewer_email, dedupeKey: `remind:${question.id}`, applicationId: i.application_id,

@@ -6,6 +6,12 @@ const STUCK_AFTER = "10 minutes";
 export const unsure = (name: string) =>
   `An email to ${name} may not have arrived, because the app stopped while sending it. Suggested: check the outbox and contact them, or send new times.`;
 
+/** When this email really went out. Null when it has not. */
+export async function sentAt(db: Db, dedupeKey: string): Promise<Date | null> {
+  const [row] = await db.query<{ sent_at: Date | null }>("select sent_at from messages where dedupe_key = $1 and status = 'sent'", [dedupeKey]);
+  return row?.sent_at ?? null;
+}
+
 /**
  * Sends an email once and says whether it really went out. `sendEmail` answers "duplicate" both
  * for a finished email and for one that another process is still sending, so this looks it up.

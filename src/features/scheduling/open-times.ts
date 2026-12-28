@@ -3,8 +3,8 @@ import { config } from "@/lib/config";
 import type { Db } from "@/lib/db";
 import { addDays, businessDays, clock, freeBlocks, HOURS, hoursFromNow, rangeOf, startsIn, subtract, timeAt } from "./availability";
 import { takenTimes } from "./holds";
-import { googleId } from "./events";
-import { refusedTimes, type Interview, type Slot } from "./store";
+import { googleId, idOf } from "./events";
+import { refusedTimes, slotsOf, type Interview, type Slot } from "./store";
 
 /** Stretches of free time. The candidate can start anywhere in one, if the whole interview fits. */
 export interface OpenTimes {
@@ -14,11 +14,27 @@ export interface OpenTimes {
   later: TimeRange[];
 }
 
-/** Whether something else came up at these times since they were held. Our own holds do not count. */
-export async function clashingSlots(i: Interview, slots: Slot[]): Promise<Set<string>> {
-  const clashes = await Promise.all(slots.map((s) =>
-    calendar().clashes(i.calendar_id, { start: s.starts_at, end: s.ends_at }, s.hold_event_id ? [googleId(s.hold_event_id)] : [])));
-  return new Set(slots.filter((_, n) => clashes[n]).map((s) => s.id));
+/** Which of `asked` something else took since they were held. `all` = every slot of this interview: our own holds do not count, even one that is still being removed. */
+export async function clashingSlots(i: Interview, asked: Slot[], all: Slot[]): Promise<Set<string>> {
+  const ours = all.flatMap((s) => [idOf(`hold:${s.id}`), ...(s.hold_event_id ? [googleId(s.hold_event_id)] : [])]);
+  const clashes = await Promise.all(asked.map((s) => calendar().clashes(i.calendar_id, { start: s.starts_at, end: s.ends_at }, ours)));
+  return new Set(asked.filter((_, n) => clashes[n]).map((s) => s.id));
+}
+
+/** What the interviewer's page shows. `other` = they want to choose times of their own. */
+export async function reviewOf(db: Db, i: Interview, other: boolean) {
+  const slots = await slotsOf(db, i.id);
+  const asking = i.status === "awaiting_interviewer";
+  const asked = slots.filter((s) => asking && s.status === "awaiting_interviewer" && s.starts_at > hoursFromNow(config.scheduling.confirmHours));
+  // Without Google the page still opens. The calendar is read again before anything is booked.
+  const failed = (error: unknown) => {
+    console.error(`Could not check the calendar for interview ${i.id}:`, error instanceof Error ? error.message : error);
+    return null;
+  };
+  const taken = (asked.length && (await clashingSlots(i, asked, slots).catch(failed))) || new Set<string>();
+  const options = asked.filter((s) => !taken.has(s.id));
+  const choosing = asking && (other || !options.length);
+  return { interview: i, slots, options, taken: taken.size, choosing, open: choosing ? await openTimes(db, i, "interviewer").catch(failed) : null };
 }
 
 /** True when an interview that starts now fits one of these blocks. */

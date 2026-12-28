@@ -6,7 +6,7 @@ import { findTimes, holdTimes } from "./holds";
 import { makeOffer } from "./offered";
 import { readMessage, type Kind, type Reading } from "./reading";
 import {
-  findInterview, lockInterview, needPerson, offerOf, questionOf, refusedTimes, releaseSlots, saveRequests, slotsOf, type Interview, type TimeRequest,
+  findInterview, lockInterview, needPerson, offerOf, questionOf, refusedTimes, releaseSlots, saveRequests, slotsOf, SUPERSEDED, type Interview, type TimeRequest,
 } from "./store";
 import { zonePlace } from "./zones";
 
@@ -85,6 +85,8 @@ async function answer(db: Db, i: Interview, request: TimeRequest): Promise<void>
   const theirs = request.from === "candidate" ? own : questionOf(i).question?.reading?.limits;
   const limits = [...(own ? [own] : []), ...(theirs && theirs !== own ? [theirs] : []), ...(theirs ? [awake(theirs)] : [])];
   const refused = refusedTimes(i.requests).map(timeAt);
+  // "I'm away on Thursday" is no yes to the other days, and these times are booked without asking them again.
+  if (request.from === "interviewer" && !own?.ok.length) return toPerson(UNSURE_LIMIT, found);
   const { noticeHours, offerNoticeHours } = config.scheduling;
   const search = async (hours?: typeof HOURS.wide) =>
     (await findTimes(i, HOURS.requestDays, limits, HOURS.requestStep, hours, request.from === "candidate" ? noticeHours : offerNoticeHours))
@@ -92,7 +94,7 @@ async function answer(db: Db, i: Interview, request: TimeRequest): Promise<void>
   let times = await search();
   if (request.from === "interviewer") {
     // Only when they named such hours themselves: "after 6 PM" is outside working hours.
-    if (!times.length && own?.ok.length) times = await search(HOURS.wide);
+    if (!times.length) times = await search(HOURS.wide);
     return offerMatching(db, i, current, times);
   }
   // Suggested times that fit are asked about first. They are held, so the search above left them out.
@@ -155,7 +157,9 @@ const NOTHING_FREE = (i: Interview) =>
 async function offerMatching(db: Db, i: Interview, request: TimeRequest, times: TimeRange[]) {
   await db.tx(async (t) => {
     const now = await lockInterview(t, i.id);
-    if (now.status !== "awaiting_interviewer" || now.requests.find((r) => r.id === request.id)?.done) return;
+    if (now.requests.find((r) => r.id === request.id)?.done) return;
+    // A recruiter started over meanwhile. It has to end here, or it would be read again and again.
+    if (now.status !== "awaiting_interviewer") return record(t, now, request.id, { ...request, done: true, outcome: SUPERSEDED });
     await releaseSlots(t, i.id, ["held", "awaiting_interviewer"]);
     const held = await holdTimes(t, now, times, config.scheduling.maxChoices, "held");
     if (held.length) return makeOffer(t, now, held, request);

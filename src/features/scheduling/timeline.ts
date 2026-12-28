@@ -23,7 +23,7 @@ export interface Sent {
 }
 
 export async function sentFor(db: Db, i: Interview): Promise<Sent> {
-  const requests = i.requests.flatMap((r) => [`approve:${r.id}`, `remind:${r.id}`, `fits:${r.id}`]);
+  const requests = i.requests.flatMap((r) => [`approve:${r.id}`, `remind:${r.id}`, `offered:${r.id}`, `fits:${r.id}`]);
   const [emails, [booked]] = await Promise.all([
     db.query<Sent["emails"][number]>(
       `select dedupe_key as key, sent_at from messages
@@ -112,9 +112,11 @@ function nextStep(i: Interview, slots: Slot[], sent: Sent, now: Date): Step | nu
   if (i.status === "awaiting_interviewer") {
     if (!lastAsked || !question) return null;
     const tooLate = plus(lastAsked, -confirmHours);
+    const asked = sent.emails.find(({ key }) => key === `approve:${question.id}`)?.sent_at;
+    if (!question.invite && !asked) return { icon: "mail", label: `Asking ${i.interviewer_name.split(" ")[0]}`, at: null };
     const due = question.flagged ? null : question.invite ? needsYou(inviteDue)
       : question.reminded_at ? needsYou(plus(new Date(question.reminded_at), flagAfterInterviewerReminderHours))
-      : { icon: "bell", label: "Reminder", at: plus(new Date(question.at), interviewerReminderHours) } satisfies Step;
+      : { icon: "bell", label: "Reminder", at: plus(asked!, interviewerReminderHours) } satisfies Step;
     return due && due.at! < tooLate ? due : needsYou(tooLate);
   }
   if (i.status !== "awaiting_candidate") return null;
@@ -125,8 +127,10 @@ function nextStep(i: Interview, slots: Slot[], sent: Sent, now: Date): Step | nu
   const lastHeld = held && plus(held, -noticeHours);
   if (i.flagged_at) return lastHeld && needsYou(lastHeld);
   const last = i.requests.at(-1);
-  const quietSince = latest([i.offered_at, ...[last?.at, last?.refused_at].filter((at) => at !== undefined).map((at) => new Date(at))])!;
+  const offer = offerOf(i);
+  const offeredAt = offer && sent.emails.find(({ key }) => key === `offered:${offer.id}`)?.sent_at;
+  const quietSince = latest([i.offered_at, ...(offeredAt ? [offeredAt] : []), ...[last?.at, last?.refused_at].filter((at) => at !== undefined).map((at) => new Date(at))])!;
   const step = i.nudge_sent_at ? needsYou(plus(i.nudge_sent_at, flagAfterNudgeHours))
     : { icon: "bell", label: "Reminder", at: plus(quietSince, nudgeAfterHours) } satisfies Step;
-  return lastHeld && step.at! < lastHeld ? step : offerOf(i) ? lastHeld && needsYou(lastHeld) : { icon: "mail", label: "New times", at: lastHeld };
+  return lastHeld && step.at! < lastHeld ? step : offer ? lastHeld && needsYou(lastHeld) : { icon: "mail", label: "New times", at: lastHeld };
 }

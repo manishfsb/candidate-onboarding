@@ -177,6 +177,9 @@ export async function needPerson(db: Db, interviewId: string, attention: string 
   );
 }
 
+/** The outcome of an interviewer's message that nobody needs any more. */
+export const SUPERSEDED = "Not used, because new times were sent to the candidate.";
+
 /** The times the interviewer offered, while the candidate can choose one. New times from a recruiter end it. */
 export const offerOf = (i: Pick<Interview, "requests">) => i.requests.findLast((r) => r.offered);
 

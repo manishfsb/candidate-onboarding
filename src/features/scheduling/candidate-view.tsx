@@ -163,7 +163,10 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
       </div>
     );
   }
-  if (offerOf(i))
+  const offer = offerOf(i);
+  if (offer) {
+    // Only an answer to these times takes the form away. An earlier note is shown next to it.
+    const answer = i.requests.slice(i.requests.indexOf(offer) + 1).findLast((r) => r.from === "candidate" && r.text);
     return (
       <div className={s.page}>
         {working && <AutoRefresh />}
@@ -176,14 +179,16 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
           </div>
         ) : <p className={s.notice}>The times {i.interviewer_name} sent are no longer available. A recruiter will contact you to agree a time.</p>}
         <div className={s.divided}>
-          {forRecruiter || working ? <Sent text={(forRecruiter ?? messages.at(-1)!).text} byRecruiter /> : (
+          {answer ? <Sent text={answer.text} byRecruiter /> : (
             <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Send to the recruiter" title={held.length ? "None of these work?" : "Something to add?"}
               hint="Write which days and hours you can do. A recruiter will contact you to agree a time." placeholder="For example: I can do any day after 4 PM." required
               fallbackZone={zone} maxLength={MAX_MESSAGE} />
           )}
+          {!answer && forRecruiter && <div className={s.section}><Sent text={forRecruiter.text} byRecruiter /></div>}
         </div>
       </div>
     );
+  }
   const canWrite = !working && (i.offered_at || held.length > 0);
   // The page with a calendar has its own box, because a note there is sent together with the times.
   const writeForm = canWrite && (
