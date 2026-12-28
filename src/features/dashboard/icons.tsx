@@ -44,6 +44,7 @@ const icons = {
   globe: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM2 12h20M12 2q-9 10 0 20 9-10 0-20Z",
   external: "M6 18 18 6M7 6h11v11",
   down: "m6 9 6 6 6-6",
+  download: "M12 3v12m-5-5 5 5 5-5M4 20h16",
   check: "m4 12 5 5 11-11",
   mail: "M3 5h18v14H3ZM3 6l9 7 9-7",
   calendarAsk: "M4 5h16v16H4ZM8 3v4m8-4v4M4 10h16M10.4 13.8a1.7 1.7 0 1 1 2.5 1.5q-.9.4-.9 1.2M12 18.6v.01",

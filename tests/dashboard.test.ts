@@ -11,6 +11,7 @@ import NewJob from "@/app/admin/jobs/new/page";
 import { calendarEvents, recentActivity, upcomingEvents } from "@/features/dashboard/activity";
 import { stageKeys, stages } from "@/features/dashboard/stages";
 import { GET } from "@/app/api/admin/resumes/[id]/route";
+import { GET as GET_TEXT } from "@/app/api/admin/resumes/[id]/text/route";
 import { changeStatus, publishJob } from "@/features/dashboard/actions";
 import { listCandidates, listRoles, type SearchParams } from "@/features/dashboard/candidates";
 import { AdminNavigation } from "@/features/dashboard/navigation";
@@ -25,6 +26,7 @@ import postings from "@/lib/db/fixtures/niural-jobs.json";
 import { seed } from "@/lib/db/seed";
 import { STATUSES } from "@/lib/status";
 import { seedDemo } from "./helpers/demo";
+import { simpleDocx } from "./helpers/docx";
 
 const path = vi.hoisted(() => vi.fn(() => "/admin"));
 const query = vi.hoisted(() => new URLSearchParams());
@@ -855,7 +857,7 @@ describe("profile", () => {
       "Applied", "Claude", "Score 88 meets the threshold", "Undo shortlist",
     ]) expect(html).toContain(text);
     expect(html).toContain(`href="/api/admin/resumes/${id(203)}" target="_blank"`);
-    expect(html).toContain("View resume");
+    expect(html).toMatch(/aria-haspopup="dialog"[^>]*><svg.*?<\/svg>Résumé<\/button><dialog/);
     expect(html).not.toMatch(/Application review|Role location/);
     expect(html).not.toMatch(/Download|Word file|<iframe|<object/i);
     expect(html).toContain('href="https://github.com/priya-nair-example"');
@@ -868,7 +870,15 @@ describe("profile", () => {
     await db.query(
       "update applications set resume_mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' where id = $1", [id(203)],
     );
-    expect(await profile(203)).toContain("View resume (Word file)");
+    expect(await profile(203)).toContain("Download the original Word file");
+  });
+
+  it("says above the resume where the AI screening is, and links to that stage", async () => {
+    for (const [n, stage] of [[201, "Applied"], [202, "Screened"], [203, "Shortlisted"], [207, "Shortlisted"]] as const) {
+      const html = await profile(n);
+      const target = new RegExp(`AI resume screening is under <a href="#(stage-\\d+)">${stage}</a>`).exec(html)?.[1];
+      expect(html).toMatch(new RegExp(`id="${target}"[^>]*aria-label="${stage} details"`));
+    }
   });
 
   it("shows every skill and at most five highlights, without a click", async () => {
@@ -1143,5 +1153,36 @@ describe("private resumes", () => {
     const text = await response.text();
     expect(text).toMatch(/resume is missing/);
     expect(text).not.toContain("private/path.pdf");
+  });
+
+  describe("the text of a Word file", () => {
+    const read = (value = id(201)) =>
+      GET_TEXT(new Request("http://localhost/api/admin/resumes/" + value + "/text", { headers: auth }), { params: Promise.resolve({ id: value }) });
+
+    it("needs a sign-in and an existing application", async () => {
+      expect((await read(id(999))).status).toBe(404);
+      expect((await read("bad")).status).toBe(404);
+      auth.delete("cookie");
+      expect((await read()).status).toBe(401);
+      expect(readStoredFile).not.toHaveBeenCalled();
+    });
+
+    it("is sent as plain words and never as HTML", async () => {
+      vi.mocked(readStoredFile).mockResolvedValueOnce(simpleDocx(["Maya Torres", "<script>alert(1)</script>"]));
+      const response = await read();
+      expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect(await response.text()).toBe("Maya Torres\n<script>alert(1)</script>");
+    });
+
+    it("explains a file that cannot be read, without its path", async () => {
+      vi.mocked(readStoredFile).mockResolvedValueOnce(Buffer.from("not a Word file"));
+      expect((await read()).status).toBe(422);
+      vi.mocked(readStoredFile).mockRejectedValueOnce(new Error("private/path.docx"));
+      const response = await read();
+      expect(response.status).toBe(422);
+      expect(await response.text()).toBe("The resume file could not be opened.");
+    });
   });
 });

@@ -13,7 +13,8 @@ import { stageFields, stageJoins } from "./candidates";
 import { HiringStages, type StageContent } from "./hiring-stages";
 import { buildHiringTimeline, type HistoryEntry, type Round, type StageVisit } from "./hiring-timeline";
 import { Avatar, Icon } from "./icons";
-import { boardStage } from "./stages";
+import { ResumeButton } from "./resume-button";
+import { boardStage, profileStages } from "./stages";
 import { StatusForm } from "./status-form";
 import { buildTimeline } from "./timeline";
 import { TimelineList } from "./timeline-list";
@@ -125,8 +126,9 @@ const samePage = (a: URL, b: URL | null) => {
 const SECTIONS = { agrees: "✓", differs: "differs", not_visible: "hidden" };
 
 /** The candidate's profiles. Each icon also says what online research found out about it. */
-function ContactLinks({ profile, applicationId }: { profile: Profile; applicationId: string }) {
-  const isPdf = profile.resume_mime === "application/pdf";
+function ContactLinks({ profile, applicationId, screenedAt }: {
+  profile: Profile; applicationId: string; screenedAt: { name: string; target: string };
+}) {
   const linkedin = webLink(profile.linkedin_url);
   const portfolio = webLink(profile.portfolio_url);
   const isGithub = (url: URL) => /(^|\.)github\.com$/.test(url.hostname);
@@ -146,10 +148,7 @@ function ContactLinks({ profile, applicationId }: { profile: Profile; applicatio
     </a>
     {/* Private details stay behind their buttons. */}
     {profile.phone && <a href={callLink(profile.phone)}><Icon name="phone"/>Call</a>}
-    <a href={`/api/admin/resumes/${applicationId}`} target="_blank" rel="noopener noreferrer"
-      aria-label={`View resume${isPdf ? "" : " (Word file)"}`} title={isPdf ? undefined : "Word file"}>
-      <Icon name="post"/><span className={s.website}>View resume</span>
-    </a>
+    <ResumeButton key={applicationId} applicationId={applicationId} isPdf={profile.resume_mime === "application/pdf"} stage={screenedAt}/>
     {sources.map(({ name, platform, submitted, accepts }) => {
       const results = researched?.filter(item => item.platform === platform) ?? [];
       const match = results.find(isConfirmed);
@@ -283,6 +282,10 @@ export async function ProfilePanel({ applicationId, screening, research, intervi
     },
   });
 
+  // Until there is a stage for the screening, it is under Applied, the oldest one.
+  const screened = visits.findIndex(({ stage }) => stage === "screened" || stage === "shortlisted");
+  const holder = screened < 0 ? visits.length - 1 : screened;
+
   return <>
     <Navigation profile={profile}/>
     <div className={s.portrait}><Avatar id={applicationId}/></div>
@@ -290,7 +293,8 @@ export async function ProfilePanel({ applicationId, screening, research, intervi
       <Icon name="clock" size={14}/>Applied {profile.applied_days === 0
         ? "less than a day ago" : `${profile.applied_days} ${profile.applied_days === 1 ? "day" : "days"} ago`}
     </time>
-    <ContactLinks profile={profile} applicationId={applicationId}/>
+    <ContactLinks profile={profile} applicationId={applicationId}
+      screenedAt={{ name: profileStages[visits[holder].stage], target: `stage-${visits.length - holder}` }}/>
     <StatusForm key={applicationId} applicationId={applicationId} status={profile.status}/>
     <HiringStages key={`stages-${applicationId}`} visits={visits}
       contents={stageContents(visits, profile, { screening, research, interviews, scheduling, offer, onboarding })}/>
