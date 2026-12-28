@@ -2,9 +2,9 @@ import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { Avatar } from "@/features/dashboard/icons";
 import { RecordingNotice } from "@/features/interview/recording-notice";
 import { config, isLive } from "@/lib/config";
-import { hoursFromNow } from "./availability";
+import { hoursFromNow, timeAt } from "./availability";
 import { addDays, clock, roomFor, startsIn, weekAfter } from "./clock";
-import { chooseOffered, chooseTimes, keepTime, requestTime } from "./actions";
+import { chooseOffered, chooseTimes, keepTime, requestTime, withdraw } from "./actions";
 import { ChooseForm } from "./choose-form";
 import { ActionButton, MessageForm, PickForm } from "./forms";
 import { When } from "./local-times";
@@ -33,13 +33,17 @@ function Sent({ text, byRecruiter }: { text: string; byRecruiter: boolean }) {
   );
 }
 
+const Leave = () => <p className={s.leave}>No longer interested? <a href="?withdraw=1">Withdraw your application</a></p>;
+
 /** Only what the candidate may see. Never pass the interview itself to a client component. */
-export function CandidateView({ interview: i, slots, open: free, changing = false }: {
+export function CandidateView({ interview: i, slots, open: free, changing = false, withdrawing = false }: {
   interview: Interview; slots: Slot[];
   /** Null when there is nothing to choose, or when Google did not answer. */
   open: OpenTimes | null;
   /** They pressed "Change the time" on a booked interview. */
   changing?: boolean;
+  /** They pressed "Withdraw your application". Nothing happens before they confirm. */
+  withdrawing?: boolean;
 }) {
   const zone = i.candidate_timezone ?? i.interviewer_timezone;
   const intro = `${interviewType(i.round)}: a ${config.scheduling.slotMinutes}-minute video call with ${i.interviewer_name} for the ${i.job_title} role.`;
@@ -53,11 +57,32 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
   const forRecruiter = messages.findLast((r) => r.needs_person || (!r.done && r.with_booking));
   const open = ["shortlisted", "in_interview"].includes(i.application_status) && !["cancelled", "completed"].includes(i.status);
 
+  if (i.application_status === "withdrawn")
+    return (
+      <div className={s.page}>
+        <h1>You withdrew your application</h1>
+        <p className={s.intro}>Thank you for your time. If this was a mistake, reply to one of our emails.</p>
+      </div>
+    );
   if (!open)
     return (
       <div className={s.page}>
         <h1>This interview is no longer open</h1>
         <p className={s.intro}>If you did not expect this, please contact the recruiting team.</p>
+      </div>
+    );
+
+  if (withdrawing)
+    return (
+      <div className={s.page}>
+        <h1>Withdraw your application?</h1>
+        <p className={s.intro}>This ends your application for the {i.job_title} role. {booked ? "Your interview is cancelled" : "The times held for you are released"}, and we tell the recruiter{booked ? ` and ${i.interviewer_name}` : ""}.</p>
+        <div className={s.section}>
+          <MessageForm action={withdraw.bind(null, i.candidate_token)} label="Withdraw my application" title="Reason (optional)"
+            hint="Only the recruiting team sees this." placeholder="For example: I accepted another offer." required={false}
+            fallbackZone={zone} maxLength={MAX_MESSAGE} />
+        </div>
+        <p className={s.leave}><a href="?">Go back, keep my application</a></p>
       </div>
     );
 
@@ -136,12 +161,14 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
               fallbackZone={zone} maxLength={MAX_MESSAGE} />
           )}
         </div>
+        <Leave />
       </div>
     );
   }
 
   const { minChoices, maxChoices, noticeHours, slotMinutes } = config.scheduling;
-  const held = slots.filter((slot) => slot.status === "held" && slot.starts_at > hoursFromNow(noticeHours));
+  // A suggestion that something else took on the interviewer's calendar is left out.
+  const held = slots.filter((slot) => slot.status === "held" && slot.starts_at > hoursFromNow(noticeHours) && !free?.taken.has(slot.id));
   const waiting = i.status === "awaiting_interviewer" && !working;
   if (waiting) {
     const asked = slots.filter((slot) => slot.status === "awaiting_interviewer" && slot.starts_at > new Date());
@@ -160,6 +187,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
         <p className={s.intro}>You can close this tab. If {i.interviewer_name} cannot make {asked.length === 1 ? "it" : "any of them"}, you will get an email with times they can make. If your plans change, reply to our email.</p>
         {isLive.notetaker() && <div className={s.section}><RecordingNotice interview={i} /></div>}
         {messages.length > 0 && <Sent text={(forRecruiter ?? messages.at(-1)!).text} byRecruiter={Boolean(forRecruiter)} />}
+        <Leave />
       </div>
     );
   }
@@ -172,6 +200,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
         {working && <AutoRefresh />}
         <h1>{held.length ? `${i.interviewer_name} can make these times` : "A recruiter will contact you"}</h1>
         <p className={s.intro}>{intro}</p>
+        {offer.gave_up && <p role="status" className={s.notice}>{i.interviewer_name} cannot make <When start={offer.gave_up} end={timeAt(offer.gave_up).end.toISOString()} fallback={zone} /> any more. That interview is cancelled.</p>}
         {held.length > 0 ? (
           <div className={s.section}>
             <PickForm action={chooseOffered.bind(null, i.candidate_token)} label="Book this time" fallbackZone={zone}
@@ -186,6 +215,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
           )}
           {!answer && forRecruiter && <div className={s.section}><Sent text={forRecruiter.text} byRecruiter /></div>}
         </div>
+        <Leave />
       </div>
     );
   }
@@ -212,6 +242,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
         {status}
         {!working && <p className={s.section}>We are finding times for you. We will email you when they are ready.</p>}
         {writeForm && <div className={s.divided}>{writeForm}</div>}
+        <Leave />
       </div>
     );
 
@@ -235,6 +266,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
         } : null}>
         {!canWrite && messages.length > 0 && <Sent text={(forRecruiter ?? messages.at(-1)!).text} byRecruiter={Boolean(forRecruiter)} />}
       </ChooseForm>
+      <Leave />
     </>
   );
 }

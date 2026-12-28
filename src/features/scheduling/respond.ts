@@ -3,14 +3,14 @@ import type { TimeRange } from "@/lib/adapters/calendar";
 import type { Db } from "@/lib/db";
 import { transition } from "@/lib/status";
 import { config } from "@/lib/config";
-import { formatTime, hoursFromNow, isTimezone, overlaps, roomFor, timeAt } from "./availability";
+import { atClock, formatTime, hoursFromNow, isTimezone, overlaps, roomFor, timeAt } from "./availability";
 import { isInvited } from "./events";
 import { holdTimes } from "./holds";
 import { canStart, clashingSlots, openTimes, type OpenTimes } from "./open-times";
-import { leaveBooked, moveProblem } from "./move";
+import { giveUpProblem, leaveBooked, moveProblem } from "./move";
 import { makeOffer } from "./offered";
 import { MAX_MESSAGE } from "./reading";
-import { findInterview, lockInterview, needPerson, offerOf, questionOf, releaseSlots, saveRequests, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
+import { ACTIVE, findInterview, lockInterview, needPerson, offerOf, questionOf, recordAction, releaseSlots, saveRequests, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
 
 /**
  * What a candidate or interviewer can do from their link. These only change the database, so the
@@ -137,7 +137,9 @@ export async function sendTimes(db: Db, token: string, starts: string[], timezon
   const held = (all: Slot[]) => all.filter((s) => s.status === "held" && s.starts_at >= soonest && times.some((time) => time.start.getTime() === s.starts_at.getTime()));
   const isHeld = (time: TimeRange, all: Slot[]) => held(all).some((s) => s.starts_at.getTime() === time.start.getTime());
   // Suggested times are held already, so a full choice of them works without Google.
-  const others = times.filter((time) => !isHeld(time, slots));
+  // One that a meeting was put on top of is no longer free. The interviewer's page checks again, so this may fail.
+  const lost = await clashingSlots(found, held(slots), slots).catch(() => new Set<string>());
+  const others = times.filter((time) => !isHeld(time, slots.filter((s) => !lost.has(s.id))));
   if (others.length || times.length < config.scheduling.minChoices) {
     const open = await readOpenTimes(db, found);
     requireFree(others, open, zone);
@@ -224,11 +226,102 @@ export async function moveTime(db: Db, token: string, start: string, timezone: s
       "select id from interview_slots where interview_id = $1 and starts_at = $2 and status = 'awaiting_interviewer'", [i.id, time.start]);
     const zone = timezone && isTimezone(timezone) ? timezone : (i.candidate_timezone ?? i.interviewer_timezone);
     await saveRequests(t, i.id, [...i.requests, ...noteFor(i, note), {
-      ...newMessage("candidate", ""), done: true, proposed: [time.start.toISOString()], invite: slotId,
+      ...newMessage("candidate", ""), done: true, proposed: [time.start.toISOString()], invite: slotId, tell_recruiter: true,
       outcome: `We asked ${i.interviewer_name} to confirm ${formatTime(time.start, zone)}. You will get a calendar invite when they do. Until then, your interview stays at the time below.`,
     }]);
     await t.query("update interviews set candidate_timezone = $2 where id = $1", [i.id, zone]);
     await needPerson(t, i.id, null);
+    return i.id;
+  });
+}
+
+/**
+ * The interviewer cannot make a booked interview any more and gives other times. They will not be
+ * there, so the booking ends now. The candidate chooses one of the new times and it is booked at once.
+ */
+export async function giveUpTime(db: Db, token: string, starts: string[], slotId: string): Promise<string> {
+  const found = await findInterview(db, "interviewer_token", token);
+  if (!found) throw new ScheduleError(CLOSED);
+  const times = readChoice(starts);
+  // A second click on the same button.
+  if (found.status === "awaiting_candidate" && sameTimes(times, offerOf(found)?.proposed)) return found.id;
+  requireGiveUp(found, await slotsOf(db, found.id), slotId);
+  const open = await readOpenTimes(db, found, "interviewer");
+  requireFree(times, open, found.interviewer_timezone);
+  requireEnough(times, open);
+  return db.tx(async (t) => {
+    const i = await lockInterview(t, found.id);
+    const booked = requireGiveUp(i, await slotsOf(t, i.id), slotId);
+    // A wish of the candidate to move is answered by these times.
+    i.requests = i.requests.map((r) => (r.invite && !r.refused_at ? { ...r, outcome: `${i.interviewer_name} sent other times instead.` } : r));
+    await leaveBooked(t, i, booked);
+    await releaseSlots(t, i.id, ["held", "awaiting_interviewer"]);
+    await reserve(t, i, times, "held", i.interviewer_timezone);
+    await makeOffer(t, i, times, { ...newMessage("interviewer", ""), gave_up: booked.starts_at.toISOString(), tell_recruiter: true });
+    await t.query("update interviews set candidate_rsvp = 'needs_action' where id = $1", [i.id]);
+    return i.id;
+  });
+}
+
+/** `slotId` = the time on their page. An old tab must not give up a newer booking. */
+function requireGiveUp(i: Interview, slots: Slot[], slotId: string): Slot {
+  const booked = slots.find((s) => s.status === "confirmed");
+  if (i.status !== "confirmed" || !booked || !inPipeline(i)) throw new ScheduleError(NOTHING_ASKED);
+  if (booked.id !== slotId) throw new ScheduleError(CHANGED);
+  const problem = giveUpProblem(i, booked);
+  if (problem) throw new ScheduleError(problem);
+  return booked;
+}
+
+/** The candidate no longer wants the job. Everything is freed at once, and `settle` tells the others. */
+export async function withdrawApplication(db: Db, token: string, text: string): Promise<string> {
+  const reason = clean(text);
+  const found = await findInterview(db, "candidate_token", token);
+  if (!found) throw new ScheduleError(CLOSED);
+  return db.tx(async (t) => {
+    const i = await lockInterview(t, found.id);
+    // A second click on the same button.
+    if (i.application_status === "withdrawn") return i.id;
+    if (!ACTIVE.includes(i.status) || !inPipeline(i)) throw new ScheduleError(CLOSED);
+    const booked = (await slotsOf(t, i.id)).find((s) => s.status === "confirmed");
+    if (booked && booked.starts_at <= new Date()) throw new ScheduleError("The interview has already started. Please reply to one of our emails instead.");
+    await releaseSlots(t, i.id, ["held", "awaiting_interviewer", "confirmed"]);
+    await saveRequests(t, i.id, [...i.requests.map((r) => ({ ...r, done: true, needs_person: null })), {
+      ...newMessage("candidate", reason), done: true, withdrew: true, outcome: "Withdrew the application.",
+      ...(booked && { gave_up: booked.starts_at.toISOString() }),
+    }]);
+    await t.query("update interviews set status = 'cancelled', attention = null, attention_at = null where id = $1", [i.id]);
+    await transition(t, {
+      applicationId: i.application_id, to: "withdrawn",
+      actor: { type: "candidate", name: i.candidate_name }, reason: reason || "Withdrew from the interview page",
+    });
+    return i.id;
+  });
+}
+
+/** A recruiter called the candidate and they agreed this time. `day` and `time` are on the interviewer's clock. */
+export async function bookByPhone(db: Db, interviewId: string, day: string, time: string): Promise<string> {
+  const found = await findInterview(db, "id", interviewId);
+  if (!found) throw new ScheduleError(CLOSED);
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(day) && /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
+  const start = valid && !Number.isNaN(Date.parse(day)) ? atClock(day, Number(time.slice(0, 2)) * 60 + Number(time.slice(3)), found.interviewer_timezone) : null;
+  if (!start) throw new ScheduleError("Enter the day and the time you agreed.");
+  if (start <= new Date()) throw new ScheduleError("This time has passed.");
+  const agreed = timeAt(start);
+  const slots = await slotsOf(db, found.id);
+  requireOpen(found);
+  // Any time that was agreed is fine, also in the evening. It only has to be free.
+  const probe: Slot = { id: "", starts_at: agreed.start, ends_at: agreed.end, status: "held", hold_event_id: null };
+  if ((await clashingSlots(found, [probe], slots).catch(unread(found))).size)
+    throw new ScheduleError(`${found.interviewer_name} has something else on the calendar at that time.`);
+  return db.tx(async (t) => {
+    const i = await lockInterview(t, found.id);
+    requireOpen(i);
+    await releaseSlots(t, i.id, ["held", "awaiting_interviewer"]);
+    await reserve(t, i, [agreed], "held", i.interviewer_timezone);
+    const slot = (await slotsOf(t, i.id)).find((s) => s.status === "held")!;
+    await recordAction(t, i, "", `Booked ${formatTime(agreed.start, i.interviewer_timezone)}, as agreed by phone.`, { by_phone: agreed.start.toISOString() });
+    await book(t, (await findInterview(t, "id", i.id))!, slot.id, null);
     return i.id;
   });
 }

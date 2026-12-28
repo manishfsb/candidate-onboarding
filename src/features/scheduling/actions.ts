@@ -7,7 +7,9 @@ import { requireAdmin } from "@/lib/auth";
 import { getDb, type Db } from "@/lib/db";
 import { closeInterview, resetOptions, resolveNotice } from "./cancel";
 import { beginScheduling } from "./offer";
-import { approveTime, askForTime, declineTimes, keepBooked, moveTime, offerTimes, pickTime, ScheduleError, sendTimes } from "./respond";
+import {
+  approveTime, askForTime, bookByPhone, declineTimes, giveUpTime, keepBooked, moveTime, offerTimes, pickTime, ScheduleError, sendTimes, withdrawApplication,
+} from "./respond";
 import { settle } from "./settle";
 
 export interface FormState {
@@ -78,6 +80,21 @@ export async function offerOthers(token: string, question: string, _state: FormS
   return result;
 }
 
+/** The interviewer cannot make a booked interview any more. `slotId` = the booked time on their page. */
+export async function moveBooked(token: string, slotId: string, _state: FormState, form: FormData): Promise<FormState> {
+  const chosen = starts(form);
+  if (!chosen.length) return { error: "Choose a time first." };
+  const result = await respond(form, (db) => giveUpTime(db, String(token), chosen, String(slotId)));
+  if (!result.error) redirect(`/interview/review/${encodeURIComponent(String(token))}`);
+  return result;
+}
+
+export async function withdraw(token: string, _state: FormState, form: FormData): Promise<FormState> {
+  const result = await respond(form, (db) => withdrawApplication(db, String(token), field(form, "message")));
+  if (!result.error) redirect(`/interview/${encodeURIComponent(String(token))}`);
+  return result;
+}
+
 export async function decline(token: string, _state: FormState, form: FormData): Promise<FormState> {
   return respond(form, (db) => declineTimes(db, String(token), field(form, "message"), field(form, "seen").split(",")));
 }
@@ -100,6 +117,22 @@ export async function sendNewTimes(interviewId: string) {
   await requireAdmin();
   if (await resetOptions(await getDb(), checkId(interviewId), true)) await settle(interviewId);
   showChanges();
+}
+
+/** The last resort: a recruiter called the candidate and enters what they agreed. */
+export async function bookAgreed(interviewId: string, _state: FormState, form: FormData): Promise<FormState> {
+  await requireAdmin();
+  try {
+    await bookByPhone(await getDb(), checkId(interviewId), field(form, "day"), field(form, "time"));
+  } catch (error) {
+    if (!(error instanceof ScheduleError)) throw error;
+    showChanges();
+    return { error: error.message };
+  }
+  // The recruiter stays on this page, so it waits for the invite and shows the result.
+  await settle(interviewId);
+  showChanges();
+  return {};
 }
 
 export async function markHandled(interviewId: string) {

@@ -1,14 +1,17 @@
 import { stepsOf } from "@/features/interview/steps";
 import { calendar } from "@/lib/adapters/calendar";
+import { recruitingInbox } from "@/features/needs-you/digest";
 import { config } from "@/lib/config";
+import { deliverTo, withoutTag } from "@/lib/demo-inbox";
 import { getDb, type Db } from "@/lib/db";
-import { deliver, unsure } from "./deliver";
+import { deliver, sentAt, unsure } from "./deliver";
 import { formatTime, hoursFromNow } from "./availability";
-import { approvalEmail, notetakerNotice, offeredEmail, offerEmail, refusedEmail } from "./emails";
+import { approvalEmail, bothClocks, movingEmail, notetakerNotice, offeredEmail, offerEmail, plain, refusedEmail, withdrawnEmail } from "./emails";
 import { canForget, googleId, homeOf, idOf, interviewKey, inviteKey, isInterview, isInvited, isPlaced, pendingId } from "./events";
 import { holdOptions } from "./holds";
+import { clashingSlots } from "./open-times";
 import { answerRequests } from "./requests";
-import { askedWith, findInterview, flagQuestion, lockInterview, needPerson, offerOf, questionOf, releaseSlots, RETRYING, saveRequests, slotsOf, type Interview } from "./store";
+import { askedWith, findInterview, flagQuestion, lockInterview, needPerson, offerOf, questionOf, releaseSlots, RETRYING, saveRequests, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
 
 /**
  * Brings Google Calendar and email in line with the database. Every step checks whether it was
@@ -91,10 +94,14 @@ async function advance(db: Db, id: string): Promise<boolean> {
     }
   }
   if (i.status === "awaiting_interviewer") {
-    const asked = slots.filter((s) => s.status === "awaiting_interviewer");
     const quote = askedWith(i);
     // One email per question, however many of its times are left.
     const { question } = questionOf(i);
+    // Before the first email, so the interviewer is never asked about a time that is taken already.
+    const asked = question && !question.invite && !(await sentAt(db, `approve:${question.id}`)) ? await dropTaken(db, i, slots)
+      : slots.filter((s) => s.status === "awaiting_interviewer");
+    // None are left: the next round tells the candidate.
+    if (question && !question.invite && !asked.length && (await findInterview(db, "id", id))!.status === "awaiting_candidate") return false;
     // An invite is answered in Google Calendar. `addHolds` sends it.
     if (asked.length && question && !question.invite) {
       const result = await deliver(db, {
@@ -106,6 +113,8 @@ async function advance(db: Db, id: string): Promise<boolean> {
   }
   await tellAboutRefusal(db, i);
   await tellAboutOffer(db, i);
+  await tellRecruiter(db, i);
+  await tellAboutWithdrawal(db, i);
   if (i.status === "confirmed" && !isPlaced(i.calendar_event_id)) await sendInvite(db, i);
   if (i.status === "cancelled" && i.calendar_event_id) await removeEvent(db, i);
   // Last, so a time is never free on the calendar before the invite is on it.
@@ -113,14 +122,77 @@ async function advance(db: Db, id: string): Promise<boolean> {
   return true;
 }
 
-/** The interviewer said no in the calendar invite. */
+/**
+ * Frees the times that something else took on the interviewer's calendar since the candidate chose them, and
+ * returns the ones that are left. When none are, the candidate chooses again. The interviewer is not asked.
+ */
+export async function dropTaken(db: Db, i: Interview, slots: Slot[]): Promise<Slot[]> {
+  const asked = slots.filter((s) => s.status === "awaiting_interviewer");
+  const taken = await clashingSlots(i, asked, slots);
+  if (!taken.size) return asked;
+  return db.tx(async (t) => {
+    const now = await lockInterview(t, i.id);
+    if (now.status !== "awaiting_interviewer") return [];
+    await t.query("update interview_slots set status = 'released' where id = any($1::uuid[]) and status = 'awaiting_interviewer'", [[...taken]]);
+    const left = (await slotsOf(t, i.id)).filter((s) => s.status === "awaiting_interviewer");
+    const { question } = questionOf(now);
+    if (left.length || !question) return left;
+    await saveRequests(t, i.id, now.requests.map((r) => (r.id === question.id
+      ? { ...r, refused_at: new Date().toISOString(), outcome: `${i.interviewer_name} is no longer free at the times you chose. Please choose again.` } : r)));
+    await t.query("update interviews set status = 'awaiting_candidate' where id = $1", [i.id]);
+    return [];
+  });
+}
+
+/** Whether the recruiting inbox is also where this interviewer's mail goes, as with a recruiter who interviews. */
+const isRecruiter = (i: Interview, inbox: string) => withoutTag(deliverTo(i.interviewer_email)) === withoutTag(inbox);
+
+/** Marks these messages once their emails are out. */
+async function mark(db: Db, i: Interview, id: string, changes: Partial<TimeRequest>) {
+  await db.tx(async (t) => {
+    const now = await lockInterview(t, i.id);
+    await saveRequests(t, i.id, now.requests.map((r) => (r.id === id ? { ...r, ...changes } : r)));
+  });
+}
+
+/** Someone wants to move a booked interview. The recruiter hears about it, and nothing waits for them. */
+async function tellRecruiter(db: Db, i: Interview) {
+  for (const request of i.requests.filter((r) => r.tell_recruiter)) {
+    const inbox = await recruitingInbox();
+    // An interviewer who is the recruiter has the question itself already.
+    const result = isRecruiter(i, inbox) ? "sent" : await deliver(db, {
+      ...movingEmail(i, request), to: inbox, dedupeKey: `moving:${request.id}`, applicationId: i.application_id,
+    });
+    if (result !== "sending") await mark(db, i, request.id, { tell_recruiter: false });
+  }
+}
+
+/** Tells the candidate, the recruiter and, when they were asked for a time before, the interviewer. */
+async function tellAboutWithdrawal(db: Db, i: Interview) {
+  const request = i.requests.findLast((r) => r.withdrew);
+  if (!request || request.told || i.status !== "cancelled") return;
+  const inbox = await recruitingInbox();
+  const involved = Boolean(request.gave_up || questionOf(i).question);
+  const readers = [
+    { reader: "candidate", to: i.candidate_email },
+    // One person in both roles gets one email.
+    ...(isRecruiter(i, inbox) ? [{ reader: "recruiter", to: i.interviewer_email } as const]
+      : [{ reader: "recruiter", to: inbox } as const, ...(involved ? [{ reader: "interviewer", to: i.interviewer_email } as const] : [])]),
+  ] as const;
+  let waiting = false;
+  for (const { reader, to } of readers)
+    if ((await deliver(db, { ...withdrawnEmail(i, request, reader), to, dedupeKey: `withdrawn:${request.id}:${reader}`, applicationId: i.application_id })) === "sending") waiting = true;
+  if (!waiting) await mark(db, i, request.id, { told: true });
+}
+
+/** The interviewer said no in the calendar invite, or their calendar filled up before they were asked. */
 async function tellAboutRefusal(db: Db, i: Interview) {
   const request = i.requests.findLast((r) => r.refused_at);
   if (!request || request.told || !["awaiting_candidate", "confirmed"].includes(i.status)) return;
   const booked = (await slotsOf(db, i.id)).find((s) => s.status === "confirmed");
-  const time = formatTime(new Date(request.proposed[0]), i.candidate_timezone ?? i.interviewer_timezone);
+  const times = request.proposed.map((at) => formatTime(new Date(at), i.candidate_timezone ?? i.interviewer_timezone));
   const result = await deliver(db, {
-    ...refusedEmail(i, time, booked && formatTime(booked.starts_at, i.candidate_timezone ?? i.interviewer_timezone)), to: i.candidate_email, dedupeKey: `refused:${request.id}`, applicationId: i.application_id,
+    ...refusedEmail(i, times, booked && formatTime(booked.starts_at, i.candidate_timezone ?? i.interviewer_timezone)), to: i.candidate_email, dedupeKey: `refused:${request.id}`, applicationId: i.application_id,
   });
   if (result === "sending") return;
   await db.tx(async (t) => {
@@ -137,7 +209,7 @@ async function tellAboutOffer(db: Db, i: Interview) {
   const held = (await slotsOf(db, i.id)).filter((s) => s.status === "held");
   if (!held.length) return;
   const result = await deliver(db, {
-    ...offeredEmail(i, held.map((s) => s.starts_at)), to: i.candidate_email, dedupeKey: `offered:${offer.id}`, applicationId: i.application_id,
+    ...offeredEmail(i, held.map((s) => s.starts_at), offer.gave_up), to: i.candidate_email, dedupeKey: `offered:${offer.id}`, applicationId: i.application_id,
   });
   if (result === "sending") return;
   await db.tx(async (t) => {
@@ -208,10 +280,11 @@ async function sendInvite(db: Db, i: Interview) {
     title: `Niural interview: ${i.candidate_name}, ${i.job_title}`,
     description: [
       `Video interview for the ${i.job_title} role with ${i.interviewer_name}.\n\n` +
+      bothClocks(i, slot.starts_at).map((times) => `${times}\n\n`).join("") +
       (movedFrom ? `This is a new time. It replaces ${formatTime(new Date(movedFrom), i.candidate_timezone ?? i.interviewer_timezone)}.\n\n` : "") +
-      "Please answer Yes to this invite. To change the time, use the link in the email where you chose it.",
+      "Please answer Yes to this invite. To change the time, use the link in the email where you chose it. If something else comes up, answer No.",
       ...notetakerNotice("You can turn it off with the same link.", refused),
-    ].join("\n\n"),
+    ].map(plain).join("\n\n"),
   };
   // The interviewer already said Yes to this event, so the candidate joins it.
   if (isInvited(i, slot.id) && isPlaced(slot.hold_event_id)) {
@@ -242,7 +315,8 @@ async function sendInvite(db: Db, i: Interview) {
     start: slot.starts_at,
     end: slot.ends_at,
     // The interviewer confirmed this time, so they are down as Yes. The candidate's own Yes shows they saw it.
-    attendees: [{ email: i.candidate_email }, { email: i.interviewer_email, accepted: true }],
+    // A time that a recruiter agreed by phone is new to the interviewer.
+    attendees: [{ email: i.candidate_email }, { email: i.interviewer_email, accepted: !i.requests.some((r) => r.by_phone === slot.starts_at.toISOString()) }],
   });
   const [saved] = await db.query<{ status: string }>(
     "update interviews set calendar_event_id = $2, meet_link = $3 where id = $1 and right(calendar_event_id, 40) = $4 returning status",

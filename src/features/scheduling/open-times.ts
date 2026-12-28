@@ -5,6 +5,7 @@ import { addDays, businessDays, clock, freeBlocks, HOURS, hoursFromNow, rangeOf,
 import { takenTimes } from "./holds";
 import { googleId, idOf } from "./events";
 import { sentAt } from "./deliver";
+import { giveUpProblem } from "./move";
 import { offerOf, refusedTimes, slotsOf, type Interview, type Slot } from "./store";
 
 /** Stretches of free time. The candidate can start anywhere in one, if the whole interview fits. */
@@ -13,6 +14,8 @@ export interface OpenTimes {
   soon: TimeRange[];
   /** The two weeks after that, shown when nothing earlier suits them. */
   later: TimeRange[];
+  /** Times held for this candidate that something else took on the calendar meanwhile. */
+  taken: Set<string>;
 }
 
 /** Which of `asked` something else took since they were held. `all` = every slot of this interview: our own holds do not count, even one that is still being removed. */
@@ -34,10 +37,13 @@ export async function reviewOf(db: Db, i: Interview, other: boolean) {
   };
   const taken = (asked.length && (await clashingSlots(i, asked, slots).catch(failed))) || new Set<string>();
   const options = asked.filter((s) => !taken.has(s.id));
-  const choosing = asking && (other || !options.length);
+  const booked = slots.find((s) => s.status === "confirmed");
+  // They can also give up a booked time and send others.
+  const moving = other && i.status === "confirmed" && Boolean(booked) && !giveUpProblem(i, booked!);
+  const choosing = moving || (asking && (other || !options.length));
   const offer = offerOf(i);
   return {
-    interview: i, slots, options, taken: taken.size, choosing,
+    interview: i, slots, options, taken: taken.size, choosing, moving,
     offerSent: Boolean(offer && (await sentAt(db, `offered:${offer.id}`))),
     open: choosing ? await openTimes(db, i, "interviewer").catch(failed) : null,
   };
@@ -70,13 +76,18 @@ export async function openTimes(db: Db, i: Interview, by: "candidate" | "intervi
   const today = clock(now, timezone).day;
   // More working days than two periods can contain.
   const days = businessDays(sent, HOURS.openDays * 2, timezone).filter((d) => d > today && d <= lastLater);
-  if (!days.length) return { soon: [], later: [] };
-  const [meetings, ours] = await Promise.all([calendar().busy(i.calendar_id, rangeOf(days, timezone)), takenTimes(db, i)]);
+  if (!days.length) return { soon: [], later: [], taken: new Set() };
+  const slots = await slotsOf(db, i.id);
+  const held = slots.filter((s) => s.status === "held" && s.ends_at > now);
+  // Google merges a meeting with our hold under it, so the held times are looked at one by one.
+  const [meetings, ours, taken] = await Promise.all([calendar().busy(i.calendar_id, rangeOf(days, timezone)), takenTimes(db, i), clashingSlots(i, held, slots)]);
+  const lost = new Set(held.filter((s) => taken.has(s.id)).map((s) => s.starts_at.getTime()));
   // A time the interviewer said no to is still free on their calendar. Never show it again.
   const refused = refusedTimes(i.requests).map(timeAt);
-  const mine = ours.filter((time) => time.mine);
+  const mine = ours.filter((time) => time.mine && !lost.has(time.start.getTime()));
   const others = ours.filter((time) => !time.mine);
   return {
+    taken,
     soon: freeBlocks({ days: days.filter((d) => d <= lastSoon), timezone, busy: [...subtract(meetings, mine), ...others, ...refused, tooSoon] }),
     later: freeBlocks({ days: days.filter((d) => d > lastSoon), timezone, busy: [...meetings, ...ours, ...refused, tooSoon] }),
   };

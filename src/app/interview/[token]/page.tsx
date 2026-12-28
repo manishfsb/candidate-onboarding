@@ -19,7 +19,8 @@ export default async function InterviewPage({ params, searchParams }: PageProps<
   if (!interview) notFound();
   const slots = await slotsOf(db, interview.id);
   const booked = slots.find((slot) => slot.status === "confirmed");
-  const changing = (await searchParams).change === "1" && interview.status === "confirmed";
+  const query = await searchParams;
+  const changing = query.change === "1" && interview.status === "confirmed";
   // Nothing to choose while the interviewer is asked about a time. Their own times are on the page already.
   const asked = slots.some((slot) => slot.status === "awaiting_interviewer");
   const choosing = asked ? false : changing ? booked && !moveProblem(interview, booked) :
@@ -31,5 +32,5 @@ export default async function InterviewPage({ params, searchParams }: PageProps<
         return null;
       })
     : null;
-  return <CandidateView interview={interview} slots={slots} open={open} changing={changing} />;
+  return <CandidateView interview={interview} slots={slots} open={open} changing={changing} withdrawing={query.withdraw === "1"} />;
 }

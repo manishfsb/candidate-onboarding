@@ -43,6 +43,14 @@ export interface TimeRequest {
   reminded_at?: string;
   /** A recruiter was told that every time in this question passed without an answer. */
   expired?: boolean;
+  /** The candidate withdrew their application here. `told` = everyone has been emailed about it. */
+  withdrew?: boolean;
+  /** The booked start time that this person gave up, by withdrawing or by sending other times. */
+  gave_up?: string;
+  /** The recruiter still has to hear about this. They do not have to do anything. */
+  tell_recruiter?: boolean;
+  /** The start time a recruiter agreed on the phone and booked. */
+  by_phone?: string;
   /** The start time that a booked interview was moved away from. */
   moved_from?: string;
   /** Start times the interviewer was asked about. Never suggested again for this request. */
@@ -147,12 +155,12 @@ export async function flagQuestion(db: Db, interviewId: string, requestId: strin
 }
 
 /** Keeps recruiter actions and reasons next to the messages they belong to. */
-export async function recordAction(t: Db, i: Interview, text: string, outcome: string) {
+export async function recordAction(t: Db, i: Interview, text: string, outcome: string, more: Partial<TimeRequest> = {}) {
   // Whatever was waiting for a recruiter has now been dealt with.
   const settled = i.requests.map((r) => ({ ...r, needs_person: null }));
   await saveRequests(t, i.id, [...settled, {
     id: randomUUID(), from: "recruiter", text, at: new Date().toISOString(),
-    done: true, reading: null, model: null, is_mock: false, outcome, proposed: [],
+    done: true, reading: null, model: null, is_mock: false, outcome, proposed: [], ...more,
   }]);
 }
 
@@ -191,6 +199,10 @@ export function questionOf(i: Pick<Interview, "requests">): { question?: TimeReq
 
 /** What the candidate wrote, when the times come from their message. Notes for the recruiter are not shown to the interviewer. */
 export const askedWith = (i: Interview) => questionOf(i).question?.text || null;
+
+/** Requests such as captions or a break, in the candidate's words. Claude recognized them. */
+export const adjustmentsOf = (i: Pick<Interview, "requests">) =>
+  i.requests.filter((r) => r.from === "candidate" && r.text && r.reading?.kind === "accommodation" && !r.reading.problem).map((r) => r.text);
 
 /** Times the interviewer said no to. They are still free on the calendar, so they must be left out. */
 export const refusedTimes = (requests: TimeRequest[]) =>

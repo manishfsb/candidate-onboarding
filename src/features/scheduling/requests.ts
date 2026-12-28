@@ -13,7 +13,7 @@ import { zonePlace } from "./zones";
 /** Handles messages about times, from candidates and from interviewers who cannot make them. */
 
 const FOR_A_PERSON: Record<Exclude<Kind, "times" | "busy" | "place">, string> = {
-  withdraw: "wants to withdraw. Suggested: confirm with them, then reject the application with a note",
+  withdraw: "wants to withdraw. Suggested: confirm with them, then press “Withdrew” with a note",
   question: "asked a question. Suggested: answer by email",
   accommodation: "needs an adjustment for the interview. Suggested: agree with them what to arrange before the interview",
   unclear: "sent a message the app could not turn into times. Suggested: reply and ask for days and hours",

@@ -1,16 +1,17 @@
 import { Avatar } from "@/features/dashboard/icons";
 import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { config } from "@/lib/config";
-import { approve, decline, offerOthers } from "./actions";
+import { approve, decline, moveBooked, offerOthers } from "./actions";
 import { outsideHours } from "./availability";
 import { ChooseForm } from "./choose-form";
 import { addDays, clock, roomFor, weekAfter } from "./clock";
 import { isInvited, isPlaced } from "./events";
 import { MessageForm, PickForm } from "./forms";
+import { giveUpProblem } from "./move";
 import { When } from "./local-times";
 import type { OpenTimes } from "./open-times";
 import { MAX_MESSAGE } from "./reading";
-import { askedWith, interviewType, offerOf, questionOf, RETRYING, type Interview, type Slot } from "./store";
+import { adjustmentsOf, askedWith, interviewType, offerOf, questionOf, RETRYING, type Interview, type Slot } from "./store";
 import s from "./scheduling.module.css";
 
 const WORDS = {
@@ -20,7 +21,7 @@ const WORDS = {
 };
 
 /** The interviewer confirms one of the candidate's times, or gives times of their own. */
-export function InterviewerView({ interview: i, slots, options, taken, choosing, offerSent, open: free }: {
+export function InterviewerView({ interview: i, slots, options, taken, choosing, moving, offerSent, open: free }: {
   interview: Interview; slots: Slot[];
   /** The times they can still confirm. */
   options: Slot[];
@@ -28,6 +29,8 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
   taken: number;
   /** They are choosing times of their own. */
   choosing: boolean;
+  /** They cannot make the booked interview any more and choose other times. */
+  moving: boolean;
   /** The email with their own times really went out to the candidate. */
   offerSent: boolean;
   /** Null when they are not choosing, or when Google did not answer. */
@@ -39,6 +42,39 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
   const { question } = questionOf(i);
   const message = askedWith(i);
   const range = (slot: Slot) => <When start={slot.starts_at.toISOString()} end={slot.ends_at.toISOString()} fallback={zone} />;
+
+  const adjustments = adjustmentsOf(i);
+  const prepare = adjustments.length > 0 && (
+    <div role="note" className={s.notice}>
+      <strong>Please prepare:</strong> {i.candidate_name} asked for an adjustment.{" "}
+      {i.round === 1 ? <q>{adjustments.join(" ")}</q> : "The recruiting team will tell you what to arrange."}
+    </div>
+  );
+  const now = new Date();
+  const blocks = (times: OpenTimes["soon"] = []) =>
+    times.map((time) => ({ start: time.start.toISOString(), end: time.end.toISOString(), week: weekAfter(now, time.start, zone) }));
+  const [soon, later] = [blocks(free?.soon), blocks(free?.later)];
+  const { minChoices, maxChoices, slotMinutes } = config.scheduling;
+  const form = {
+    mode: "offer", suggested: [], soon, later, firstDay: addDays(clock(now, zone).day, 1),
+    me: { name: i.interviewer_name, picture: <Avatar id={i.interviewer_id} /> },
+    other: { name: i.candidate_name, picture: <Avatar id={i.application_id} />, role: "Candidate" },
+    least: Math.max(1, Math.min(minChoices, roomFor([...soon, ...later], slotMinutes))), most: maxChoices,
+    title: `${interviewType(i.round)} - ${i.job_title}`, minutes: slotMinutes, fallbackZone: zone,
+  } as const;
+  const noTimes = free ? "Your calendar has no free time in the next four weeks." : "We could not read your calendar just now. Reload the page to try again";
+
+  if (inPipeline && moving && booked)
+    return soon.length + later.length > 0 ? (
+      <ChooseForm {...form} suggested={[]} action={moveBooked.bind(null, i.interviewer_token, booked.id)} box={null} back="Keep the booked time"
+        status={<p role="status" className={s.notice}>{i.candidate_name} gets your times by email and chooses one. When you send them, the interview on {range(booked)} is cancelled.</p>} />
+    ) : (
+      <div className={s.page}>
+        <h1>Choose other times</h1>
+        <p role="status" className={s.notice}>{noTimes}{free ? "" : "."} The interview stays booked for {range(booked)}. If you cannot make it, please tell the recruiting team.</p>
+        <p className={s.divided}><a href="?">Back to the interview</a></p>
+      </div>
+    );
 
   if (inPipeline && slots.some((slot) => slot.status === "awaiting_interviewer" && slot.starts_at > new Date() && isInvited(i, slot.id)))
     return (
@@ -61,6 +97,8 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
           <strong>{range(booked)}</strong>
           <p>{isPlaced(i.calendar_event_id) ? `The invite is on your calendar and was sent to ${i.candidate_name}.` : retrying ? delayed : "The calendar invite is on its way."}</p>
         </div>
+        {prepare}
+        {!giveUpProblem(i, booked) && <p className={s.divided}>Something came up? <a href="?other=1">Choose other times</a></p>}
       </div>
     );
 
@@ -110,6 +148,7 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
           {taken > 0 && ` ${others}`}
         </p>
         {message && <blockquote className={s.quote}>{message}</blockquote>}
+        {prepare}
         <div className={s.section}>
           <PickForm action={approve.bind(null, i.interviewer_token)} label="Confirm and send the invite" fallbackZone={zone}
             options={options.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString(), end: slot.ends_at.toISOString() }))} />
@@ -128,29 +167,19 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
     </p>
   );
   const box = { ...WORDS, action: decline.bind(null, i.interviewer_token), maxLength: MAX_MESSAGE, draft: unclear ? answer.text : "", after: answer?.id ?? "", seen: seen.join(",") };
-  const now = new Date();
-  const blocks = (times: OpenTimes["soon"] = []) =>
-    times.map((time) => ({ start: time.start.toISOString(), end: time.end.toISOString(), week: weekAfter(now, time.start, zone) }));
-  const [soon, later] = [blocks(free?.soon), blocks(free?.later)];
   if (!soon.length && !later.length)
     return (
       <div className={s.page}>
         <h1>When can you do it?</h1>
         <p className={s.intro}>{interviewType(i.round)} with {i.candidate_name} for the {i.job_title} role.</p>
-        <p role="status" className={s.notice}>{free ? "Your calendar has no free time in the next four weeks." : "We could not read your calendar just now. Reload the page to try again, or write to us below."}</p>
+        <p role="status" className={s.notice}>{noTimes}{free ? "" : ", or write to us below."}</p>
         <div className={s.divided}>
           <MessageForm {...WORDS} action={box.action} label="Send" required seen={seen} fallbackZone={zone} maxLength={MAX_MESSAGE} />
         </div>
       </div>
     );
-  const { minChoices, maxChoices, slotMinutes } = config.scheduling;
   return (
-    <ChooseForm mode="offer" suggested={[]} soon={soon} later={later} firstDay={addDays(clock(now, zone).day, 1)}
-      action={offerOthers.bind(null, i.interviewer_token, question.id)}
-      me={{ name: i.interviewer_name, picture: <Avatar id={i.interviewer_id} /> }}
-      other={{ name: i.candidate_name, picture: <Avatar id={i.application_id} />, role: "Candidate" }}
-      least={Math.max(1, Math.min(minChoices, roomFor([...soon, ...later], slotMinutes)))} most={maxChoices}
-      title={`${interviewType(i.round)} - ${i.job_title}`} minutes={slotMinutes} fallbackZone={zone}
+    <ChooseForm {...form} suggested={[]} action={offerOthers.bind(null, i.interviewer_token, question.id)}
       back={options.length ? `Back to the times ${i.candidate_name} chose` : null} status={status} box={box} />
   );
 }

@@ -4,10 +4,10 @@ import { getDb, type Db } from "@/lib/db";
 import { closeInterview, resetOptions } from "./cancel";
 import { deliver, sentAt, unsure } from "./deliver";
 import { hoursFromNow } from "./availability";
-import { approvalEmail, nudgeEmail } from "./emails";
+import { approvalEmail, nudgeEmail, saidNoEmail } from "./emails";
 import { homeOf, isInvited, isPlaced } from "./events";
 import { confirmFromInvite } from "./respond";
-import { settle } from "./settle";
+import { dropTaken, settle } from "./settle";
 import {
   ACTIVE, askedWith, findInterview, flagQuestion, lockInterview, needPerson, NO_ANSWER, offerOf, questionOf, releaseSlots, saveRequests, slotsOf, type Interview,
 } from "./store";
@@ -25,7 +25,9 @@ export async function runSchedulingJobs(): Promise<{ checked: number; failed: nu
     `select i.id from interviews i
      where i.status = any($1::text[])
         or (i.status = 'cancelled' and (i.calendar_event_id is not null or exists (
-              select 1 from interview_slots s where s.interview_id = i.id and s.hold_event_id is not null)))
+              select 1 from interview_slots s where s.interview_id = i.id and s.hold_event_id is not null)
+              -- They withdrew, and an email about it has not gone out yet.
+              or exists (select 1 from jsonb_array_elements(i.requests) r where r->'withdrew' = 'true' and r->'told' is distinct from 'true')))
      order by i.created_at`,
     [ACTIVE],
   );
@@ -203,8 +205,11 @@ async function remindInterviewer(db: Db, i: Interview) {
   }
   // Counted from the first email. It can be late when Google was down, and the two must not arrive together.
   if (question.flagged || !olderThan(await sentAt(db, `approve:${question.id}`), interviewerReminderHours)) return;
+  // No reminder about times that something else took meanwhile. When none are left, `settle` tells the candidate.
+  const left = await dropTaken(db, i, await slotsOf(db, i.id));
+  if (!left.length) return void (await settle(i.id));
   const result = await deliver(db, {
-    ...approvalEmail(i, asked.map((s) => s.starts_at), askedWith(i), true),
+    ...approvalEmail(i, left.map((s) => s.starts_at), askedWith(i), true),
     to: i.interviewer_email, dedupeKey: `remind:${question.id}`, applicationId: i.application_id,
   });
   if (result === "stuck") await flagQuestion(db, i.id, question.id, unsure(i.interviewer_name));
@@ -216,7 +221,15 @@ async function remindInterviewer(db: Db, i: Interview) {
 
 const DECLINED = "declined the calendar invite";
 
-/** Reads the candidate's Yes, No or Maybe from Google Calendar. */
+/** Someone who says No in the invite gets a link to choose another time, once per booking. */
+async function helpAfterNo(db: Db, i: Interview, slot: { id: string; starts_at: Date }, who: "candidate" | "interviewer"): Promise<boolean> {
+  const dedupeKey = `said-no:${slot.id}:${who}`;
+  if (slot.starts_at <= new Date() || (await sentAt(db, dedupeKey))) return false;
+  const to = who === "candidate" ? i.candidate_email : i.interviewer_email;
+  return (await deliver(db, { ...saidNoEmail(i, slot.starts_at, who), to, dedupeKey, applicationId: i.application_id })) === "sent";
+}
+
+/** Reads the Yes, No or Maybe of both people from Google Calendar. */
 async function checkInvite(db: Db, id: string) {
   const i = await findInterview(db, "id", id);
   if (!i || i.status !== "confirmed" || !isPlaced(i.calendar_event_id)) return;
@@ -229,7 +242,13 @@ async function checkInvite(db: Db, id: string) {
   }
   await db.query("update interviews set candidate_rsvp = $2, rsvp_checked_at = now() where id = $1", [id, answer]);
   if (answer === "declined" && i.candidate_rsvp !== "declined")
-    await needPerson(db, id, `${i.candidate_name} ${DECLINED}. Suggested: ask why, then cancel or send new times.`);
-  if (answer !== "declined" && i.attention?.includes(DECLINED)) await needPerson(db, id, null);
+    await needPerson(db, id, `${i.candidate_name} ${DECLINED}. We sent them a link to choose another time. Suggested: call them if they do not.`);
+  if (answer === "declined") await helpAfterNo(db, i, slot, "candidate");
+  if (answer !== "declined" && i.attention?.includes(`${i.candidate_name} ${DECLINED}`)) await needPerson(db, id, null);
+  // The interviewer can say No after they confirmed. They choose other times on their page.
+  const theirs = await calendar().rsvp(homeOf(i, i.calendar_event_id), i.calendar_event_id, i.interviewer_email);
+  if (theirs === "declined" && (await helpAfterNo(db, i, slot, "interviewer")))
+    await needPerson(db, id, `${i.interviewer_name} ${DECLINED}. We asked them for other times. Suggested: ask them directly if they do not answer.`);
+  if (theirs !== "declined" && i.attention?.includes(`${i.interviewer_name} ${DECLINED}`)) await needPerson(db, id, null);
 }
 

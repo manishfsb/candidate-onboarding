@@ -6,13 +6,15 @@ import { RunButton } from "@/features/screening/run-button";
 import { isLive } from "@/lib/config";
 import { getDb } from "@/lib/db";
 import type { Status } from "@/lib/status";
-import { cancelInterview, markHandled, sendNewTimes, startNow } from "./actions";
+import { bookAgreed, cancelInterview, markHandled, sendNewTimes, startNow } from "./actions";
 import type { Limits, Window } from "./availability";
 import { isPlaced } from "./events";
+import { PhoneForm } from "./forms";
 import type { HeldTime } from "./held-days";
 import { HeldTimes, Timeline } from "./progress";
 import { interviewsOf, interviewType, offerOf, openNotices, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
 import { sentFor, stepsOf, type Step } from "./timeline";
+import { zoneLabel } from "./zones";
 import s from "./scheduling.module.css";
 
 const RSVP = {
@@ -122,6 +124,7 @@ function InterviewCard({ i, slots, steps, now }: { i: Interview; slots: Slot[]; 
         )}
         {notices.length > 0 && <form action={markHandled.bind(null, i.id)}><RunButton label="Mark as handled" busy="Saving..." /></form>}
       </div>
+      {i.status !== "confirmed" && notices.length > 0 && <PhoneForm action={bookAgreed.bind(null, i.id)} place={zoneLabel(i.interviewer_timezone, now)} />}
       <form action={cancelInterview.bind(null, i.id)} className={s.stop}>
         <textarea name="note" required maxLength={2000} rows={2} aria-label="Reason for cancelling" placeholder="Reason for cancelling" />
         <RunButton label="Cancel interview" busy="Cancelling..." icon={<Icon name="x" size={16} />} />
@@ -143,8 +146,8 @@ function Message({ r, i }: { r: TimeRequest; i: Interview }) {
     <div className={s.request}>
       <p>
         <strong>{r.from === "candidate" ? i.candidate_name : i.interviewer_name}</strong>{" "}
-        {r.moved_from ? "moved the interview" : r.invite ? "chose a new time" : r.picked ? `chose ${r.proposed.length === 1 ? "1 time" : `${r.proposed.length} times`}` : r.with_booking ? "added a note when choosing times"
-          : r.from === "candidate" ? "wrote" : r.proposed.length ? "sent other times" : r.text ? "declined" : "declined without a reason"}{" "}
+        {r.withdrew ? "withdrew" : r.moved_from ? "moved the interview" : r.invite ? "chose a new time" : r.picked ? `chose ${r.proposed.length === 1 ? "1 time" : `${r.proposed.length} times`}` : r.with_booking ? "added a note when choosing times"
+          : r.from === "candidate" ? "wrote" : r.gave_up ? "cannot make the booked time and sent others" : r.proposed.length ? "sent other times" : r.text ? "declined" : "declined without a reason"}{" "}
         <span className={s.sub}><LocalTime at={new Date(r.at)} /></span>
       </p>
       {r.text && <blockquote className={s.quote}>{r.text}</blockquote>}
