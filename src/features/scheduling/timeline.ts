@@ -9,7 +9,7 @@ import type { Interview, Slot, TimeRequest } from "./store";
 export interface Step {
   icon: ComponentProps<typeof Icon>["name"];
   label: string;
-  /** Null when it was not recorded, or when the next step has no set time. */
+  /** Null when the next step has no set time. */
   at: Date | null;
   end?: Date;
   next?: boolean;
@@ -47,7 +47,7 @@ const plus = (at: Date, hours: number) => new Date(at.getTime() + hours * HOUR);
 const latest = (dates: Date[]) => (dates.length ? new Date(Math.max(...dates.map(Number))) : null);
 
 export function stepsOf(i: Interview, slots: Slot[], sent: Sent, now: Date): Step[] {
-  const next = nextStep(i, slots, now);
+  const next = nextStep(i, slots, sent, now);
   return [...pastSteps(i, slots, sent, now), ...(next ? [{ ...next, next: true }] : [])];
 }
 
@@ -68,27 +68,20 @@ function pastSteps(i: Interview, slots: Slot[], { emails, booked_at }: Sent, now
 
   const booked = slots.find((s) => s.status === "confirmed");
   if (!booked) return steps;
-  const step: Step = { icon: "calendar", label: "Booked", at: booked_at };
-  // A booking without a saved time comes after the last thing that was still about finding one.
-  const moved = steps.findIndex((s) => s.label === MOVED);
-  const before = booked_at ? steps.findLastIndex((s) => s.at! <= booked_at)
-    : (moved < 0 ? steps : steps.slice(0, moved)).findLastIndex((s) => s.label !== REPLIED);
-  steps.splice(before + 1, 0, step);
+  // Without a saved time, nobody knows whether a reply came before or after it. The interview then says that it is booked.
+  if (booked_at) steps.splice(steps.findLastIndex((s) => s.at! <= booked_at) + 1, 0, { icon: "calendar", label: "Booked", at: booked_at });
   if (booked.ends_at <= now) steps.push({ icon: "video", label: "Interview", at: booked.starts_at });
   return steps;
 }
-
-const MOVED = "Moved";
-const REPLIED = "Replied";
 
 function requestSteps(r: TimeRequest, interviewer: string): Step[] {
   const at = new Date(r.at);
   // A note that came with a chosen time is part of the booking. What a recruiter did is listed below the timeline.
   if (r.from === "recruiter" || r.with_booking) return [];
-  if (r.moved_from) return [{ icon: "refresh", label: MOVED, at }];
+  if (r.moved_from) return [{ icon: "refresh", label: "Moved", at }];
   if (r.from === "interviewer") return [{ icon: "x", label: `${interviewer} declined`, at }];
   return [
-    r.invite ? { icon: "calendarAsk", label: "Later time picked", at } : { icon: "chat", label: REPLIED, at },
+    r.invite ? { icon: "calendarAsk", label: "Later time picked", at } : { icon: "chat", label: "Replied", at },
     ...(r.refused_at ? [{ icon: "x", label: "Not confirmed", at: new Date(r.refused_at) } satisfies Step] : []),
   ];
 }
@@ -97,7 +90,7 @@ function requestSteps(r: TimeRequest, interviewer: string): Step[] {
 const needsYou = (at: Date | null = null): Step => ({ icon: "flag", label: "Needs you", at });
 
 /** The same rules as the timed job in jobs.ts. */
-function nextStep(i: Interview, slots: Slot[], now: Date): Step | null {
+function nextStep(i: Interview, slots: Slot[], sent: Sent, now: Date): Step | null {
   const { nudgeAfterHours, flagAfterNudgeHours } = config.scheduling;
   const startsOf = (status: Slot["status"]) => slots.filter((s) => s.status === status).map((s) => s.starts_at);
   const lastAsked = latest(startsOf("awaiting_interviewer"));
@@ -108,7 +101,7 @@ function nextStep(i: Interview, slots: Slot[], now: Date): Step | null {
     const booked = slots.find((s) => s.status === "confirmed");
     if (!booked || booked.ends_at <= now) return null;
     if (lastAsked && questionDue && !i.attention && questionDue < lastAsked && questionDue < booked.starts_at) return needsYou(questionDue);
-    return { icon: "video", label: "Interview", at: booked.starts_at, end: booked.ends_at };
+    return { icon: "video", label: sent.booked_at ? "Interview" : "Interview booked", at: booked.starts_at, end: booked.ends_at };
   }
   if (i.attention) return needsYou();
   if (i.requests.some((r) => !r.done)) return { icon: "spark", label: "Reading the reply", at: null };

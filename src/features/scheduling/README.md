@@ -22,7 +22,7 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
 
 ## What the recruiter sees
 
-The candidate's current stage shows each step from left to right: times sent, reminder, reply, booking. The dotted last step is what the app does next and when. It follows the same rules as the timed job (`timeline.ts`). Below it, a small calendar shows the times that are held or waiting for the interviewer, on the recruiter's clock. The time of a booking is saved only for the first interview. Later ones show "Booked" without a time.
+The candidate's current stage shows each step from left to right: times sent, reminder, reply, booking. The dotted last step is what the app does next and when. It follows the same rules as the timed job (`timeline.ts`). Below it, a small calendar shows the times that are held or waiting for the interviewer, on the recruiter's clock. The time of a booking is saved only for the first interview. For later ones the last step says "Interview booked", without saying when. The page loads its data again when the next step is due and when someone comes back to the tab.
 
 ## Two candidates can never get the same time
 

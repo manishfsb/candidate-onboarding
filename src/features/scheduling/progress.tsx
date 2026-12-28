@@ -1,12 +1,14 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
+import { zoneNames } from "@/features/dashboard/events";
 import { Icon } from "@/features/dashboard/icons";
 import { useViewer } from "@/features/dashboard/local-time";
-import { RelativeTime } from "@/features/dashboard/relative-time";
+import { RefreshOnReturn, RelativeTime, useNow } from "@/features/dashboard/relative-time";
 import { heldDays, type HeldTime } from "./held-days";
 import type { Step } from "./timeline";
-import { zoneLabel } from "./zones";
+import { zoneShort } from "./zones";
 import s from "./progress.module.css";
 
 function useClock() {
@@ -16,10 +18,25 @@ function useClock() {
   return { zone, clock24, time };
 }
 
+/** The timed job runs every few minutes, so what is due does not happen on the second. */
+const KEEP_LOOKING_MS = 15 * 60_000;
+
+/** Loads the page's data again, once a minute, from when the next step is due until it has happened. */
+function useDueRefresh(due: Date | null, loaded: Date) {
+  const router = useRouter();
+  const minute = useNow(loaded).getTime();
+  const at = due?.getTime();
+  useEffect(() => {
+    if (at !== undefined && minute >= at && minute - at < KEEP_LOOKING_MS) router.refresh();
+  }, [router, minute, at]);
+}
+
 /** What happened so far, from left to right. The dotted last one is what the app does next. */
 export function Timeline({ steps, now }: { steps: Step[]; now: Date }) {
   const { zone, time } = useClock();
   const box = useRef<HTMLDivElement>(null);
+  const next = steps.find((step) => step.next);
+  useDueRefresh(next?.end ?? next?.at ?? null, now);
   // A long story does not fit on a phone. The newest part matters most.
   useEffect(() => {
     if (box.current) box.current.scrollLeft = box.current.scrollWidth;
@@ -27,13 +44,14 @@ export function Timeline({ steps, now }: { steps: Step[]; now: Date }) {
   if (!steps.length) return null;
   return (
     <div ref={box} className={s.timeline} tabIndex={0} role="group" aria-label="Scheduling so far">
+      <RefreshOnReturn />
       <ol>
         {steps.map(({ icon, label, at, end, next }, n) => (
           <li key={n} data-next={next || undefined}>
             <i><Icon name={icon} size={15} /></i>
             <strong>{next && <span className={s.hidden}>Next: </span>}{label}</strong>
             {at && (next ? <span><RelativeTime at={at} end={end} now={now} as="until" /></span>
-              : <span><time dateTime={at.toISOString()}>{at.toLocaleDateString("en-US", { timeZone: zone, month: "short", day: "numeric" })}, {time(at)}</time></span>)}
+              : <span><time dateTime={at.toISOString()}>{at.toLocaleDateString("en-US", { timeZone: zone, month: "short", day: "numeric" })}, {time(at)} {zoneShort(zone, at)}</time></span>)}
           </li>
         ))}
       </ol>
@@ -90,7 +108,7 @@ export function HeldTimes({ slots }: { slots: HeldTime[] }) {
       </div>
       <p className={s.key}>
         {states.map((state) => <span key={state} data-state={state}>{STATES[state].short}</span>)}
-        <span className={s.zone}><Icon name="globe" size={13} />{zoneLabel(zone, slots[0].starts_at)}</span>
+        <span className={s.zone}><Icon name="globe" size={13} />{zoneNames(days.map(({ day }) => day), zone).join(" / ")}</span>
       </p>
     </section>
   );

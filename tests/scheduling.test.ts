@@ -2032,8 +2032,32 @@ describe("the timeline and the held times", () => {
     expect((await steps(i)).find((s) => s.label === "Booked")!.at).toBeInstanceOf(Date);
     // Only the first interview moves the candidate to another stage, so later ones have no saved time.
     await db.query("update interviews set round = 2 where id = $1", [i.id]);
-    expect(await labels(i)).toEqual(["Times sent", "Booked", "(Interview)"]);
-    expect((await steps(i)).find((s) => s.label === "Booked")!.at).toBeNull();
+    expect(await labels(i)).toEqual(["Times sent", "(Interview booked)"]);
+  });
+
+  it("does not claim an order between a reply and a later booking without a saved time", async () => {
+    const i = await offered();
+    await db.query("update interviews set round = 2 where id = $1", [i.id]);
+    claudeSays({ kind: "question", quote: "Is it on video?" });
+    await asks(i, "Is it on video?");
+    await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
+    await settle(i.id);
+    expect(await labels(i)).toEqual(["Times sent", "Replied", "(Interview booked)"]);
+  });
+
+  it("follows a wish to move that the interviewer refuses, as the timed job does", async () => {
+    const i = await offered();
+    await pickTime(db, i.candidate_token, (await active(i)).at(-1)!.id, NY);
+    await settle(i.id);
+    await db.query("update interview_slots set starts_at = starts_at + interval '7 days', ends_at = ends_at + interval '7 days' where interview_id = $1 and status = 'confirmed'", [i.id]);
+    const { later: free } = await openTimes(db, (await findInterview(db, "id", i.id))!);
+    await pickOpenTime(db, i.candidate_token, startsIn(free.at(-1)!, 45)[0].toISOString(), NY, "", true);
+    await settle(i.id);
+    expect(await labels(i)).toEqual(["Times sent", "Booked", "Later time picked", "(Needs you)"]);
+    expect(await hoursLeft(i)).toBeCloseTo(48, 1);
+    google.interviewer = "declined";
+    await runSchedulingJobs();
+    expect(await labels(i)).toEqual(["Times sent", "Booked", "Later time picked", "Not confirmed", "(Interview)"]);
   });
 
   it("shows held times as a calendar instead of a list, and none after the booking", async () => {
@@ -2041,6 +2065,8 @@ describe("the timeline and the held times", () => {
     const html = await scheduling(3);
     expect(html.match(/<li data-state="held"/g)).toHaveLength((await active(i)).length);
     expect(html).toMatch(/Next: <\/span>Reminder<\/strong><span><time[^>]*>in /);
+    // Every time that is shown names its time zone.
+    expect(html).toMatch(/Times sent<\/strong><span><time[^>]*>\w+ \d+, \d+:\d\d [AP]M UTC</);
     await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
     expect(await scheduling(3)).not.toContain("Times on the calendar");
   });
