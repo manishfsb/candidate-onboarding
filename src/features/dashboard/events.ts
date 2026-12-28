@@ -50,12 +50,13 @@ export function eventCalendar(events: UpcomingEvent[], now: Date, zone: string) 
     .map((day) => ({ day, pieces: inLanes(pieces.filter((piece) => piece.day === day)) }))
     // Weekends take up space only when something happens on them.
     .filter(({ day, pieces }) => pieces.length > 0 || !isWeekend(day)));
-  return { today, weeks, later, hours: gridHours([...pieces, ...workday(now, zone)]), count: pieces.filter((piece) => piece.first).length };
+  return { today, weeks, later, hours: gridHours([...pieces, ...range.flatMap((day) => workday(day, zone))]), count: pieces.filter((piece) => piece.first).length };
 }
 
-/** The recruiters' working day on this viewer's clock. */
-function workday(now: Date, zone: string) {
-  const midnight = now.getTime() - clock(now, WORKDAY.zone).minutes * 60_000;
-  const at = (hour: number) => new Date(midnight + hour * 3_600_000);
+/** The recruiters' working day on this viewer's clock. Clocks can change during the two weeks, so every date counts. */
+function workday(day: string, zone: string) {
+  // Noon in UTC is the morning of the same day for the recruiters, after any clock change.
+  const noon = new Date(`${day}T12:00:00Z`);
+  const at = (hour: number) => new Date(noon.getTime() + (hour * 60 - clock(noon, WORKDAY.zone).minutes) * 60_000);
   return piecesOf(at(WORKDAY.from), at(WORKDAY.to), zone);
 }

@@ -114,7 +114,8 @@ describe("dashboard navigation", () => {
     await db.query("update applications set phone = '+1 (555) 010-0142' where id = $1", [id(205)]);
     const html = await profile(205);
     expect(html).toMatch(/<a href="tel:\+15550100142"><svg.*?<\/svg>Call<\/a>/);
-    expect(html).not.toContain("010-0142");
+    // Only the dialing link may hold it, in any notation.
+    expect(html.replace('href="tel:+15550100142"', "").replace(/[^\d<>]/g, "")).not.toContain("5550100142");
   });
 
   it("shows the home summary, job shortcuts and confirmed interviews", async () => {

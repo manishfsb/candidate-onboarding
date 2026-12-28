@@ -25,6 +25,13 @@ describe("the two-week calendar", () => {
     expect(calendar.hours[0]).toBe(7);
   });
 
+  it("draws the whole working day on both sides of a clock change", () => {
+    // New York moves its clocks on March 14, 2027. The working day goes from 14:00-22:00 to 13:00-21:00 in UTC.
+    const before = new Date("2027-03-12T15:00:00Z");
+    expect(eventCalendar([], before, "UTC").hours).toEqual([13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(eventCalendar([], before, NY).hours).toEqual([9, 10, 11, 12, 13, 14, 15, 16]);
+  });
+
   it("starts on the viewer's own day, also when that is a weekend", () => {
     expect(eventCalendar([], new Date("2026-12-29T03:00:00Z"), NY).today).toBe("2026-12-28");
     expect(eventCalendar([], new Date("2026-12-29T03:00:00Z"), "Asia/Kathmandu").today).toBe("2026-12-29");

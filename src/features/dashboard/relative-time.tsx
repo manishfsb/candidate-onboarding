@@ -30,6 +30,27 @@ export function RelativeTime({ at, end, now, as }: { at: Date; end?: Date; now: 
   return <time dateTime={at.toISOString()}>{TEXT[as](at, current, end)}</time>;
 }
 
+/** Loads the page's data again when someone comes back to it, because a booking can change in the meantime. */
+export function RefreshOnReturn() {
+  const router = useRouter();
+  useEffect(() => {
+    let last = 0;
+    const refresh = () => {
+      // Coming back to a tab can send both events at once.
+      if (document.visibilityState !== "visible" || Date.now() - last < 1000) return;
+      last = Date.now();
+      router.refresh();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [router]);
+  return null;
+}
+
 /** Loads the page's data again at a set time, such as the end of an interview that is listed as upcoming. */
 export function RefreshAt({ at }: { at: Date }) {
   const router = useRouter();

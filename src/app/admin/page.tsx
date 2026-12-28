@@ -6,7 +6,7 @@ import { EventRow, eventKey } from "@/features/dashboard/event-row";
 import { Icon } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
 import { RecentActivity } from "@/features/dashboard/recent-activity";
-import { RefreshAt } from "@/features/dashboard/relative-time";
+import { RefreshAt, RefreshOnReturn } from "@/features/dashboard/relative-time";
 import s from "@/features/dashboard/workspace.module.css";
 import { WaitingLists, waitingRows } from "@/features/needs-you/waiting-lists";
 
@@ -37,6 +37,7 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
   const firstEnd = events.map(event => event.ends_at).sort((a, b) => a.getTime() - b.getTime())[0];
 
   return <div className={s.page}>
+    <RefreshOnReturn/>
     {firstEnd && <RefreshAt at={firstEnd}/>}
     <header className={s.greeting}>
       <div><h1>Hi, admin</h1><p>{open.length} open {open.length === 1 ? "job" : "jobs"} · {count} {count === 1 ? "application" : "applications"}</p></div>
