@@ -8,6 +8,8 @@ export interface TimelineItem {
   dates: string | null;
   /** "2.1 years". Only when both ends are clear. */
   length: string | null;
+  /** Research or teaching at a school while studying there. It counts as work, so it is labelled. */
+  student?: boolean;
 }
 
 interface Role {
@@ -87,11 +89,31 @@ function readEducation(text: string, now: Date) {
   return { title: title || text, period, ...describe(period, found[0][1], now) };
 }
 
+const STUDENT_JOB = /\b(?:(?:research|teaching) (?:assistant|fellow|intern)|graduate|undergraduate|student|thesis)\b/i;
+const RESEARCH_JOB = /\bresearch(?:er)?\b/i;
+const SCHOOL = /\b(?:university|college|institute|school|academy)\b/i;
+
+/** Academic work that falls inside a degree. A degree with only an end date must be from the same school. */
+function isStudentWork(role: Role, job: Period | null, studies: { title: string; period: Period | null }[]): boolean {
+  // Someone can study in the evening next to a normal job, so research counts only when the employer is a school.
+  const academic = STUDENT_JOB.test(role.title) || (RESEARCH_JOB.test(role.title) && SCHOOL.test(role.employer));
+  if (!academic || !job?.start) return false;
+  const start = monthOf(job.start, 1);
+  return studies.some(({ title, period }) => {
+    if (!period) return false;
+    const end = period.end === "present" ? Infinity : monthOf(period.end, 12);
+    if (period.start && end - monthOf(period.start, 1) >= 12) return start >= monthOf(period.start, 1) && start < end;
+    const school = role.employer.trim().toLowerCase();
+    return start < end && school.length > 3 && title.toLowerCase().includes(school);
+  });
+}
+
 /**
  * Jobs and education in one list, newest first. Reads the dates that screening copied from the resume.
  * A job without clear dates stays below the job it follows on the resume. Undated education comes last.
  */
 export function buildTimeline(roles: Role[], education: string[], now = new Date()): TimelineItem[] {
+  const degrees = education.map(text => readEducation(text, now));
   let last = { end: Infinity, start: Infinity };
   const jobs = roles.map(role => {
     const period = role.dates ? readPeriod(role.dates) : null;
@@ -101,11 +123,11 @@ export function buildTimeline(roles: Role[], education: string[], now = new Date
       title: role.title.trim() || role.employer,
       place: role.title.trim() ? role.employer : null,
       ...(period ? describe(period, role.dates!, now) : { dates: role.dates?.trim() || null, length: null }),
+      ...(isStudentWork(role, period, degrees) && { student: true }),
     };
     return { item, ...last };
   });
-  const studies = education.map(text => {
-    const { title, period, dates, length } = readEducation(text, now);
+  const studies = degrees.map(({ title, period, dates, length }) => {
     const item: TimelineItem = { kind: "education", title, place: null, dates, length };
     return { item, ...(position(period) ?? { end: NOWHERE, start: NOWHERE }) };
   });

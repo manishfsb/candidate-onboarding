@@ -72,6 +72,9 @@ const Summary = z.object({
 });
 type Summary = z.infer<typeof Summary>;
 
+/** Shown when Claude rated the resume but could not explain the ratings in words. */
+export const NO_SUMMARY = "The written summary could not be created. The score is complete, and the reason for each rating is listed below.";
+
 /** What is saved: the shape shared with other phases, plus details used by research and the panel. */
 export const StoredScreening = ScreeningResult.extend({
   roles: z.array(Role).optional(),
@@ -331,7 +334,7 @@ async function explain(title: string, rated: Rated[], mock: () => Summary) {
     return {
       strengths: pick(points.filter((_, i) => rated[i].level !== "partial"), good),
       gaps: pick(points, lacking),
-      rationale: "The written summary could not be created. The score is complete, and the reason for each rating is listed below.",
+      rationale: NO_SUMMARY,
       labels: [],
       notes: [],
     };

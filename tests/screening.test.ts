@@ -968,7 +968,7 @@ describe("research", () => {
 
     answers(report());
     expect(await researchApplication(id)).toBe("done");
-    expect(await panel(id)).toContain("One. Two. Nothing on the resume was confirmed online. Three?");
+    expect(await panel(id)).toMatch(/One\. Two\. Three\?<[\s\S]*Online research[\s\S]*No search was run\./);
   });
 
   it.each([1, 5])("refuses a brief of %i sentences", async (count) => {
@@ -1286,19 +1286,24 @@ describe("panel", () => {
     );
     await startScreening(id);
     const html = await panel(id);
-    for (const text of ["90", "The candidate fits.", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "Found on LinkedIn", "Leads operations", "since 2022", `href="${url}"`, "UTC"])
+    for (const text of ["90", "One. Two. Three?", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "Found on LinkedIn", "Leads operations", "since 2022", `href="${url}"`, "UTC"])
       expect(html).toContain(text);
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("Mocked");
+    // The brief is about the resume, so it is not part of the online findings.
+    expect(html.split("Online research")[1]).not.toMatch(/One\. Two|Confirmed online/);
   });
 
   it("leaves unconfirmed profiles to the icons at the top of the page", async () => {
     const id = await newApplication();
     answers(facts(), assessment(90), report());
     await startScreening(id);
+    // The test's search is a mock, and a mock must not claim that somebody looked.
+    expect(await panel(id)).toContain("No search was run.");
+    await db.query("update research_profiles set is_mock = false where application_id = $1", [id]);
     const html = await panel(id);
     expect(html).toContain("One. Two.");
-    expect(html).toContain("Researched");
+    expect(html).toContain("Nothing confirmed online.");
     expect(html).not.toMatch(/No match|Not confirmed|LinkedIn|GitHub|Nothing fits/);
   });
 

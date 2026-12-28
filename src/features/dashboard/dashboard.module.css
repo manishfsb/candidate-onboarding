@@ -148,19 +148,7 @@
 }
 .background dl { margin-top: 14px; border-top: 1px solid #ecf0f6; }
 .highlights { margin-top: 14px; padding-top: 14px; border-top: 1px solid #ecf0f6; }
-.highlights summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--sub);
-  font-size: 13px;
-  list-style: none;
-  cursor: pointer;
-}
-.highlights summary::-webkit-details-marker { display: none; }
-.highlights summary:hover { color: var(--blue); }
-.highlights summary svg:last-child { margin-left: auto; }
-.highlights[open] summary svg:last-child { transform: rotate(180deg); }
+.highlights h3 { display: flex; align-items: center; gap: 8px; color: var(--sub); font-size: 13px; }
 .highlights ul { margin-top: 10px; padding-left: 24px; list-style: disc; line-height: 1.55; }
 .highlights li + li { margin-top: 5px; }
 .background dl > div {
@@ -183,9 +171,7 @@
   font-weight: 550;
   background: #edf2ff;
 }
-.others { margin-top: 8px; }
-.others summary { width: fit-content; cursor: pointer; color: var(--sub); font-size: 12px; }
-.others .skills { margin-top: 7px; }
+.others { margin-top: 7px; }
 .others .skills span { background: #edf0f5; color: #48556c; }
 .missing { color: var(--sub); margin-top: 12px; }
 .details > div { margin-top: 0; }

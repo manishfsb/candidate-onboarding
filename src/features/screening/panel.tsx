@@ -5,10 +5,10 @@ import { getDb } from "@/lib/db";
 import { researchNow, screenNow } from "./actions";
 import { AutoRefresh } from "./auto-refresh";
 import { experienceWarning } from "./experience";
-import { isConfirmed, STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
+import { isConfirmed, resumeBrief, STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
 import { RunButton } from "./run-button";
 import { heldAtCap, isOptional, MAIN_WORK, MISSING_REQUIREMENT_CAP, pointsLost, scoreOf, shortName, waysToPass, type Level } from "./rubric";
-import type { StoredScreening } from "./score";
+import { NO_SUMMARY, type StoredScreening } from "./score";
 import s from "./screening.module.css";
 
 interface Application {
@@ -55,11 +55,13 @@ export async function ScreeningPanel({ applicationId }: { applicationId: string 
     [applicationId],
   );
   if (!application) return null;
+  const [research] = await db.query<{ result: StoredResearch }>(
+    "select result from research_profiles where application_id = $1 order by id desc limit 1", [applicationId]);
   return (
     <section className={s.card}>
       <h2>AI resume screening {screening?.is_mock && <MockLabel />}</h2>
       {screening ? (
-        <Screening row={screening} />
+        <Screening row={screening} brief={resumeBrief(research?.result)} />
       ) : (
         <NotScreened application={application} action={screenNow.bind(null, applicationId)} />
       )}
@@ -94,7 +96,7 @@ function NotScreened({ application, action }: { application: Application; action
 type Requirement = NonNullable<StoredScreening["requirements"]>[number];
 const nameOf = (r: Requirement) => (r.requirement === MAIN_WORK ? shortName(r.requirement) : r.label ?? shortName(r.requirement));
 
-function Screening({ row }: { row: ScreeningRow }) {
+function Screening({ row, brief }: { row: ScreeningRow; brief: string | null }) {
   const { result, score, threshold } = row;
   const [low, high] = result.score_range ?? [score, score];
   // The separate ratings disagree about whether this candidate passes.
@@ -105,6 +107,7 @@ function Screening({ row }: { row: ScreeningRow }) {
   const passed = score >= threshold;
   return (
     <>
+      {brief && <p className={s.text}>{brief}</p>}
       <div className={s.score}>
         <strong>{score}</strong>
         <div>
@@ -115,7 +118,7 @@ function Screening({ row }: { row: ScreeningRow }) {
           </div>
         </div>
       </div>
-      <p className={s.text}>{result.rationale}</p>
+      {(!brief || result.rationale === NO_SUMMARY) && <p className={s.text}>{result.rationale}</p>}
       {borderline && <Warning>Borderline: separate ratings gave {low} to {high}. Read the resume yourself.</Warning>}
       {heldAtCap(ratings) && (
         <Warning>
@@ -161,10 +164,7 @@ function Ratings({ ratings, score, threshold }: { ratings: Requirement[]; score:
   const missing = (r: Requirement) => (r.level === "none" || r.level === "weak") && r.requirement !== MAIN_WORK;
   const shown = <Group title="Shown" items={required.filter(fits)} />;
   const nice = extra.length > 0 && (
-    <details className={s.extra}>
-      <summary>Nice to have: {extra.filter(fits).length} of {extra.length} shown</summary>
-      <Rows items={extra} />
-    </details>
+    <Group title="Nice to have" note={`${extra.filter(fits).length} of ${extra.length} shown`} items={extra} />
   );
   if (passed) return <>{shown}<Group title="Weaker or missing" items={required.filter((r) => !fits(r))} />{nice}</>;
 
@@ -241,7 +241,7 @@ function Rows({ items, lost, reasons }: RowsProps) {
   );
 }
 
-/** What Claude found online. Shown under the links that the applicant gave. */
+/** Only what was found online. The brief about the resume is in the screening section. */
 export async function ResearchPanel({ applicationId }: { applicationId: string }) {
   const db = await getDb();
   const [application] = await db.query<{ screened: boolean; status: string }>(
@@ -285,12 +285,13 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
 }
 
 function Findings({ row }: { row: ResearchRow }) {
-  const { brief, profiles, discrepancies } = row.result;
-  // The profile icons at the top of the page show what was confirmed and why. Only real findings need room here.
-  const useful = profiles.filter((p) => isConfirmed(p) && p.findings.length > 0);
+  const { profiles, discrepancies } = row.result;
+  const confirmed = profiles.filter(isConfirmed);
   return (
     <>
-      <p className={s.text}>{brief}</p>
+      {!confirmed.length && (
+        <p className={s.text}>{row.is_mock ? "No search was run." : "Nothing confirmed online. The score is not affected."}</p>
+      )}
       {discrepancies.length > 0 && (
         <>
           <h3 className={s.differs}>Differences from the resume</h3>
@@ -304,13 +305,13 @@ function Findings({ row }: { row: ResearchRow }) {
           </ul>
         </>
       )}
-      {useful.map((profile, i) => (
+      {confirmed.map((profile, i) => (
         <div key={i} className={s.found}>
           <h3>Found on {PLATFORMS[profile.platform]} <Source url={profile.url} label="Open profile" /></h3>
-          <Bullets items={profile.findings} />
+          <Bullets items={profile.findings.length ? profile.findings : [profile.match_reason]} />
         </div>
       ))}
-      <p className={s.note}>Researched <LocalTime at={row.created_at} />. Background only. Never decide on this alone.</p>
+      <p className={s.note}><LocalTime at={row.created_at} /></p>
     </>
   );
 }

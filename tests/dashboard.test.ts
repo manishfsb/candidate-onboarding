@@ -692,6 +692,20 @@ describe("career timeline", () => {
     expect(items.map(item => item.title)).toEqual(["A", "B", "C", "MBA, Example College", "D", "Undated, Example College"]);
   });
 
+  it("labels work at a school during a degree, and nothing else", () => {
+    const labelled = (title: string, employer: string, dates: string, education: string) =>
+      Boolean(buildTimeline([{ title, employer, dates }], [education], now).find(({ kind }) => kind === "job")!.student);
+    const degree = "BS, Example State University (2018 - 2022)";
+    expect(labelled("Research Assistant", "Example State University", "2020 - 2021", degree)).toBe(true);
+    expect(labelled("Machine Learning Researcher", "Example State University", "2020 - 2021", degree)).toBe(true);
+    // Only the graduation year is known, so the school has to be the same.
+    expect(labelled("Research Assistant", "Example State University", "2020 - 2021", "BS, Example State University, 2022")).toBe(true);
+    expect(labelled("Research Assistant", "Fernhill Labs", "2020 - 2021", "BS, Example State University, 2022")).toBe(false);
+    // A normal job next to evening classes, and research after the degree.
+    expect(labelled("UX Researcher", "Fernhill Labs", "2020 - 2021", degree)).toBe(false);
+    expect(labelled("Research Assistant", "Example State University", "2023 - 2024", degree)).toBe(false);
+  });
+
   it("shows older jobs on request and never hides education", async () => {
     const roles = Array.from({ length: 8 }, (_, i) => ({ title: `Role ${i}`, employer: `Employer ${i}`, dates: `${2024 - i} - ${2025 - i}` }));
     await db.query("update screenings set result = result || $2::jsonb where application_id = $1",
@@ -737,6 +751,23 @@ describe("profile", () => {
       "update applications set resume_mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' where id = $1", [id(203)],
     );
     expect(await profile(203)).toContain("View resume (Word file)");
+  });
+
+  it("shows every skill and at most five highlights, without a click", async () => {
+    await db.query("update screenings set result = result || $2::jsonb where application_id = $1", [id(203), JSON.stringify({
+      skills: ["SQL", "Falconry"], relevant_skills: ["SQL"], achievements: Array.from({ length: 7 }, (_, i) => `Result ${i + 1}`),
+    })]);
+    const background = (await profile(203)).split("Background")[1];
+    for (const text of ["SQL", "Falconry", "Highlights", "Result 5"]) expect(background).toContain(text);
+    expect(background).not.toMatch(/Result 6|1 other|Highlights \(|<details/);
+  });
+
+  it.each([[7, 3, true], [3, 7, true], [7, 6.5, false], [7, null, false]])("with %s years by dates and %s claimed, shows both: %s", async (calculated, stated, both) => {
+    await db.query("update screenings set result = result || $2::jsonb where application_id = $1",
+      [id(203), JSON.stringify({ years_experience: calculated, experience: { calculated, stated, undated: [] } })]);
+    const html = await profile(203);
+    expect(html).toContain(`${calculated} years`);
+    expect(html.includes("resume says")).toBe(both);
   });
 
   it("does not present a claimed number of years as a fact", async () => {

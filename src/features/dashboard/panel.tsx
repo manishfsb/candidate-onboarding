@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { MockLabel } from "@/components/panel";
+import { claimedYears } from "@/features/screening/experience";
 import { isConfirmed } from "@/features/screening/research";
 import type { OfferParts } from "@/features/offer/panel";
 import type { SchedulingParts } from "@/features/scheduling/panel";
@@ -58,7 +59,7 @@ function Navigation({ profile }: { profile: Profile }) {
   </nav>;
 }
 
-/** Only the skills that matter for this job. The others are one click away. */
+/** The skills that matter for this job first, then the others in grey. */
 function Skills({ all, relevant }: { all: string[]; relevant: string[] | null }) {
   const tags = (skills: string[]) => <div className={s.skills}>{skills.map((skill, index) => <span key={index}>{skill}</span>)}</div>;
   if (!all.length) return "Not provided";
@@ -66,17 +67,20 @@ function Skills({ all, relevant }: { all: string[]; relevant: string[] | null })
   const others = all.filter(skill => !relevant.includes(skill));
   return <>
     {relevant.length ? tags(relevant) : "None that match this job"}
-    {others.length > 0 && <details className={s.others}>
-      <summary>{others.length} other{others.length === 1 ? "" : "s"}</summary>{tags(others)}
-    </details>}
+    {others.length > 0 && <div className={s.others}>{tags(others)}</div>}
   </>;
 }
+
+/** The score uses all of them. */
+const MAX_HIGHLIGHTS = 5;
 
 function Background({ profile }: { profile: Profile }) {
   const result = profile.screening_state === "done" ? ScreeningResult.safeParse(profile.result).data : undefined;
   const pending = profile.screening_state === "pending" || profile.screening_state === "running";
+  const experience = StoredScreening.shape.experience.safeParse((profile.result as { experience?: unknown } | null)?.experience).data;
   // The number is the candidate's own claim when no job has usable dates.
-  const confirmed = (profile.result as { experience?: { calculated: number | null } } | null)?.experience?.calculated !== null;
+  const confirmed = experience?.calculated !== null;
+  const claim = confirmed ? claimedYears(experience) : null;
   // Older screenings list employers only.
   const roles = StoredScreening.shape.roles.safeParse((profile.result as { roles?: unknown } | null)?.roles).data
     ?? result?.employers.map(employer => ({ employer, title: "", dates: null })) ?? [];
@@ -84,6 +88,7 @@ function Background({ profile }: { profile: Profile }) {
     <h2>Background {result && profile.is_mock && <MockLabel/>}
       {result && <span className={s.total}><Icon name="job" size={14}/>
         {confirmed ? `${result.years_experience} ${result.years_experience === 1 ? "year" : "years"}` : "Years not confirmed"}
+        {claim !== null && <span title="The first number is added up from the job dates. The second is what the resume says.">· resume says {claim}</span>}
       </span>}
     </h2>
     {result && <TimelineList items={buildTimeline(roles, result.education)}/>}
@@ -96,10 +101,10 @@ function Background({ profile }: { profile: Profile }) {
     </dl> : <p className={s.missing}>{pending
       ? "Experience, education and skills will appear after screening."
       : "Background details are unavailable for this application."}</p>}
-    {result && result.achievements.length > 0 && <details className={s.highlights}>
-      <summary><Icon name="spark" size={16}/>Highlights ({result.achievements.length})<Icon name="down" size={14}/></summary>
-      <ul>{result.achievements.map((text, index) => <li key={index}>{text}</li>)}</ul>
-    </details>}
+    {result && result.achievements.length > 0 && <div className={s.highlights}>
+      <h3><Icon name="spark" size={16}/>Highlights</h3>
+      <ul>{result.achievements.slice(0, MAX_HIGHLIGHTS).map((text, index) => <li key={index}>{text}</li>)}</ul>
+    </div>}
   </section>;
 }
 

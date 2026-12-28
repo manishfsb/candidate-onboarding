@@ -32,8 +32,6 @@
 .ratings details[open] .name { color: var(--blue); }
 .lost { color: #a23b1c; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .reason { grid-column: 2 / -1; color: var(--sub); font-size: 12.5px; line-height: 1.4; }
-.extra { margin-top: 14px; font-size: 13px; }
-.extra > summary { cursor: pointer; font-weight: 650; }
 .mark { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; }
 .mark svg { stroke-width: 3; }
 .mark:is([data-level=strong],[data-level=solid]) { background: #dff5ec; color: #0d5f46; }
