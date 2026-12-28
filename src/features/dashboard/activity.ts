@@ -20,6 +20,9 @@ export async function upcomingEvents() {
 
 export interface CalendarEvent extends UpcomingEvent {
   interviewer: string;
+  interviewer_id: string;
+  /** The interviewer's place in the order they were added. It picks their color, so the color never changes. */
+  interviewer_no: number;
   /**
    * Held: the candidate can still choose it. Asked: the candidate chose it, and the interviewer has to confirm.
    * Ended: the interview took place. Stuck: no interview is expected, but the time is still blocked.
@@ -34,7 +37,8 @@ export interface CalendarEvent extends UpcomingEvent {
 export async function calendarEvents() {
   const db = await getDb();
   return db.query<CalendarEvent>(
-    `select a.id, j.title, c.full_name, i.round, s.starts_at, s.ends_at, v.name as interviewer,
+    `select a.id, j.title, c.full_name, i.round, s.starts_at, s.ends_at, v.name as interviewer, v.id as interviewer_id,
+            (select count(*)::int from interviewers o where (o.created_at, o.id) < (v.created_at, v.id)) as interviewer_no,
             case when s.status = 'held' then 'held'
                  when s.status <> 'confirmed' then 'asked'
                  when i.status = 'completed' then 'ended'
