@@ -20,8 +20,10 @@ export default async function InterviewPage({ params, searchParams }: PageProps<
   const slots = await slotsOf(db, interview.id);
   const booked = slots.find((slot) => slot.status === "confirmed");
   const changing = (await searchParams).change === "1" && interview.status === "confirmed";
-  const choosing = changing ? booked && !moveProblem(interview, booked) :
-    ["awaiting_candidate", "awaiting_interviewer"].includes(interview.status) && interview.offered_at && interview.requests.every((r) => r.done || r.with_booking);
+  // Nothing to choose while the interviewer is asked about a time.
+  const asked = slots.some((slot) => slot.status === "awaiting_interviewer");
+  const choosing = asked ? false : changing ? booked && !moveProblem(interview, booked) :
+    interview.status === "awaiting_candidate" && interview.offered_at && interview.requests.every((r) => r.done || r.with_booking);
   // Without Google, the suggested times still work: they are held in the database.
   const open = choosing
     ? await openTimes(db, interview).catch((error) => {
