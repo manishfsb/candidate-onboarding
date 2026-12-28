@@ -117,7 +117,7 @@ export async function writeGuide(job: Job, facts: Fact[], { round = 1, template 
         ? `Write up to ${most} questions. The interviewer already asks everyone about the topics below, so do not repeat them.\n${untrustedJson("already_planned", template.map(({ title, question }) => ({ title, question })))}`
         : `Write ${MIN_QUESTIONS + 1} to ${MAX_QUESTIONS} questions.`,
       untrustedJson("job_tasks", job.responsibilities),
-      ...(earlier.length ? [untrustedJson("earlier_interviews", earlier)] : []),
+      ...(earlier.length ? [untrustedJson("earlier_interviews", earlier.map((past) => ({ ...past, is_mock: undefined })))] : []),
       untrustedJson("points", facts.map(({ id, text }) => ({ id, text }))),
     ].join("\n\n"),
     mock: () => ({

@@ -12,7 +12,7 @@ import { FlagForm, ForgetDraft, NotHeldForm, PlanForm, ReviewForm } from "./form
 import { factsFor, type Fact } from "./guide";
 import { canRecord } from "./notes";
 import { AnswerPill, CameUp, countEvidence, EarlierRound, Evidence, Face, Flags, GuideList, Overview, ReviewView, Transcript } from "./parts";
-import { ANSWERS, backgroundOf, jobOf, realAnalysis, realTranscript, roundsOf, topicsOf, type Job, type Round } from "./store";
+import { ANSWERS, backgroundOf, isSampleReview, jobOf, realAnalysis, realTranscript, roundsOf, topicsOf, type Job, type Round } from "./store";
 import { givenUp } from "./steps";
 import { Glyph } from "./symbols";
 import s from "./interview.module.css";
@@ -193,7 +193,7 @@ function Reviewed({ round, job }: { round: Round; job: Job }) {
           </section>
         ) : (
           <section className={s.card}>
-            <header className={s.cardHead}><h2>Your review</h2><AnswerPill feedback={saved} /></header>
+            <header className={s.cardHead}><h2>Your review {isSampleReview(saved) && <MockLabel />}</h2><AnswerPill feedback={saved} /></header>
             <p role="status" className={s.sub}>
               {check ? "Thank you, your review is saved." : active ? <>Your review is saved. We are checking the wording. <AutoRefresh /></> : "Your review is saved."}
             </p>

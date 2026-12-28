@@ -980,6 +980,24 @@ describe("each round builds on the ones before it", () => {
     expect(past.feedback).not.toMatch(/young/);
   });
 
+  it("marks a made-up review for people, but does not tell Claude", async () => {
+    const { i, two, finish } = await twoRounds();
+    await finish();
+    await advance(two);
+    const label = /What [\s\S]{0,60} wrote <span[^>]*>Mocked<\/span>/;
+    expect(await page()).toMatch(/What [\s\S]{0,60} wrote /);
+    expect(await page()).not.toMatch(label);
+    await db.query("update feedback set bias_check = $2 where interview_id = $1", [i.id, JSON.stringify({ flags: [], model: "sample", is_mock: true, summary: "", compared: "nothing" })]);
+    expect(await page()).toMatch(label);
+    expect(renderToStaticMarkup((await roundCards(app(5)))[1])).toMatch(/Review by [\s\S]{0,60}<span[^>]*>Mocked<\/span>/);
+    const own = (await loadRound(db, i.id))!;
+    expect(renderToStaticMarkup(createElement(InterviewerPage, { round: own, ...(await contextOf(db, own)) }))).toMatch(/Your review <span[^>]*>Mocked<\/span>/);
+    await dropSummary(db, i.id);
+    await advance(two);
+    expect(calls("guide").at(-1)![0].prompt).toContain("Not sure they talked to the users");
+    expect(calls("guide").at(-1)![0].prompt).not.toMatch(/is_mock|sample/i);
+  });
+
   it("leaves out samples, plans that nobody knows were asked, and topics that a later round settled", async () => {
     const past = (n: number, analysis: object | null, more = {}) => ({
       i: { round: n, interviewer_name: `P${n}` }, guide: { questions: [topic("SQL", "Planned?")] }, feedback: null, transcript: analysis && { is_mock: false, analysis }, ...more,
