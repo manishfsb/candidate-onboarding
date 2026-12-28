@@ -8,7 +8,7 @@ import type { Contact } from "./contact";
 import { BackLink, Icon } from "./job-ui";
 import type { Listing } from "./jobs";
 import styles from "./portal.module.css";
-import { keepResume, resumeSession, sendResume } from "./resume-session";
+import { keepResume, newResume, resumeSession, sendResume } from "./resume-session";
 
 const inputs = [
   { name: "fullName", label: "Full name", type: "text", autoComplete: "name", maxLength: 150 },
@@ -79,6 +79,9 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
   async function readResume(file: File | undefined) {
     reading.current?.abort();
     setAutofill(undefined);
+    // Details of the last resume may belong to someone else. What was typed by hand stays.
+    fill({});
+    const mine = newResume();
     if (!file) return;
     if (file.size > maxBytes) {
       setErrors({ ...errors, resume: tooLarge });
@@ -93,7 +96,7 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
       return;
     }
     const found = fill(data.contact);
-    keepResume({ file, contact: data.contact });
+    keepResume(mine, { file, contact: data.contact });
     // A message about a field that is now filled would be out of date.
     setErrors((old) => Object.fromEntries(Object.entries(old).filter(([key]) => !found.includes(key as keyof Contact))));
     setAutofill({ state: "done", found: found.map((name) => labels[name]), isMock: data.isMock });

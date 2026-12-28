@@ -16,7 +16,6 @@
     "eval:interview": "tsx --env-file-if-exists=.env.local scripts/eval-interview.ts",
     "eval:research": "tsx --env-file-if-exists=.env.local scripts/eval-research.ts",
     "scores:recalculate": "tsx --env-file-if-exists=.env.local scripts/recalculate-scores.ts",
-    "phones:fill": "tsx --env-file-if-exists=.env.local scripts/fill-phones.ts",
     "db:setup": "tsx --env-file-if-exists=.env.local scripts/db-setup.ts",
     "db:reset-local": "rm -rf .data"
   },
