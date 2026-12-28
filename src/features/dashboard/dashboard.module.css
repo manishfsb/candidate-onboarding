@@ -21,7 +21,7 @@
 .toolbar > a:first-child { margin-right: auto; min-height: 34px; }
 .toolbar > a:first-child:hover { text-decoration: underline; }
 .toolbar > span:nth-child(2) { margin-right: 5px; }
-.toolbar > :nth-last-child(-n+2), .contact > * {
+.toolbar > :nth-last-child(-n+2), .contact > :not(dialog) {
   border: 1px solid var(--line);
   border-radius: 9px;
   background: white;
@@ -29,7 +29,7 @@
 }
 .toolbar > :nth-last-child(-n+2) { width: 34px; height: 34px; display: grid; place-items: center; }
 .toolbar [aria-hidden=true]:is(span) { opacity: .45; }
-.contact a:hover, .toolbar > a:not(:first-child):hover { border-color: #abbeee; background: #edf3ff; }
+.contact > :is(a, button):hover, .toolbar > a:not(:first-child):hover { border-color: #abbeee; background: #edf3ff; }
 .portrait { grid-area: 2 / 1 / 4 / 2; align-self: center; }
 .portrait svg { width: 100%; height: auto; border-radius: 28%; }
 .applied {
@@ -47,7 +47,7 @@
   gap: 8px;
   margin-top: 18px;
 }
-.contact > * {
+.contact > :not(dialog) {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -246,9 +246,9 @@
 @media (max-width: 600px) {
   .portrait { grid-row: 2 / 5; }
   .applied { grid-area: 4 / 2; font-size: 13px; margin-top: 3px; }
-  .contact { position: relative; grid-area: 5 / 1 / 6 / -1; }
+  .contact { position: relative; flex-wrap: wrap; grid-area: 5 / 1 / 6 / -1; }
   .change { grid-row: 6; }
-  .contact > * { position: static; padding-inline: 10px; min-width: 42px; }
+  .contact > :not(dialog) { position: static; padding-inline: 10px; min-width: 42px; }
   .tooltip { right: 0; width: auto; max-width: none; }
   .website { display: none; }
 }

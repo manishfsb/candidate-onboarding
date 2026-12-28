@@ -1,0 +1,38 @@
+.overlay {
+  width: min(760px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 48px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  color: var(--ink);
+  background: white;
+  font-size: 14px;
+  font-weight: 400;
+  box-shadow: 0 14px 55px #13223e33;
+}
+.overlay[open] { display: flex; }
+.overlay[data-tall=true] { width: min(940px, calc(100vw - 32px)); height: calc(100dvh - 48px); }
+.overlay::backdrop { background: #11234180; backdrop-filter: blur(7px); }
+/* The page behind it stays where it is. */
+html:has(.overlay[open]) { overflow: hidden; }
+.frame { display: flex; flex-direction: column; width: 100%; min-width: 0; min-height: 0; }
+.frame > header { display: flex; align-items: center; gap: 8px; padding: 14px 14px 14px 22px; border-bottom: 1px solid var(--line); }
+.frame > header > div { flex: 1; min-width: 0; }
+.frame h2 { display: flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 650; letter-spacing: -.02em; }
+.frame > header p { margin-top: 2px; color: var(--sub); font-size: 13px; }
+.frame > header p a { color: var(--blue); font-weight: 550; text-decoration: underline; }
+.frame > header > :is(a, button) { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; color: var(--sub); }
+.frame > header > :is(a, button):hover { background: var(--canvas); color: var(--ink); }
+.body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.file { display: block; width: 100%; height: 100%; border: 0; background: #525659; }
+/* A Word file is shown as its plain text, on something that looks like paper. */
+.text { min-height: 100%; padding: 28px clamp(18px, 6vw, 64px); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.notice { display: grid; place-items: center; align-content: center; gap: 14px; min-height: 180px; height: 100%; padding: 24px; color: var(--sub); text-align: center; }
+.notice a { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 9px; color: white; background: var(--blue); font-weight: 600; }
+@media (max-width: 600px) {
+  .overlay, .overlay[data-tall=true] { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .overlay[data-tall=true] { height: calc(100dvh - 16px); }
+  .frame > header { padding: 10px 8px 10px 16px; gap: 4px; }
+}
