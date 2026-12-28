@@ -13,6 +13,7 @@ import { limits } from "./config";
 export interface Facts {
   id: string;
   name: string;
+  phone: string | null;
   job: string;
   status: Status;
   /** The same clock as the job board: a new status, a later round or the last "strong yes" starts it again. */
@@ -90,7 +91,7 @@ const byApplication = <T extends { application_id: string }>(rows: T[]) => {
 export async function loadFacts(db: Db, now: Date): Promise<Facts[]> {
   type Person = Omit<Facts, "interviews" | "offer" | "onboarding" | "checks" | "unsent">;
   const people = await db.query<Person>(
-    `select a.id, c.full_name as name, j.title as job, a.status, a.screening_state, a.screening_error, a.screening_started_at,
+    `select a.id, c.full_name as name, a.phone, j.title as job, a.status, a.screening_state, a.screening_error, a.screening_started_at,
             greatest(coalesce(h.created_at, a.submitted_at), case when i.round >= 2 then i.created_at end, won.at) as stage_since,
             won.at is not null as cleared, j.interview_rounds as rounds_needed, s.score, s.threshold
      from applications a join candidates c on c.id = a.candidate_id join jobs j on j.id = a.job_id

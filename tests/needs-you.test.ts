@@ -4,7 +4,8 @@ const get = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock("@/lib/db", async (original) => ({ ...(await original<object>()), getDb: async () => get.db }));
 
 import { POST } from "@/app/api/cron/needs-you/route";
-import { ageOf, foldRows, needsYou, type Waiting } from "@/features/needs-you";
+import { ageOf } from "@/features/dashboard/relative";
+import { foldRows, needsYou, type Waiting } from "@/features/needs-you";
 import { digestText, problemWith, sendDigest, whereToStart } from "@/features/needs-you/digest";
 import type { Facts, InterviewFacts } from "@/features/needs-you/facts";
 import { findNeeds, type Need } from "@/features/needs-you/rules";
@@ -24,7 +25,7 @@ const interview = (over: Partial<InterviewFacts> = {}): InterviewFacts => ({
 /** A booked interview that nobody has given feedback on. */
 const noFeedback = { status: "confirmed", recommendation: null, strong: null, feedback_at: null, checked: false, settled_at: null } as const;
 const person = (over: Partial<Facts> = {}): Facts => ({
-  id: "a1", name: "Ethan Parker", job: "AI Product Operator", status: "in_interview", stage_since: ago(200), cleared: false, rounds_needed: 3,
+  id: "a1", name: "Ethan Parker", phone: null, job: "AI Product Operator", status: "in_interview", stage_since: ago(200), cleared: false, rounds_needed: 3,
   screening_state: "done", screening_error: null, screening_started_at: ago(300), score: 87, threshold: 60, interviews: [], offer: null, onboarding: null, checks: {}, unsent: [], ...over,
 });
 const kinds = (p: Partial<Facts>) => findNeeds(person(p), now).map((n) => `${n.group}:${n.kind}${n.urgent ? "!" : ""}`);
@@ -80,7 +81,12 @@ describe("who is on the list", () => {
     const waiting = { ...noFeedback, status: "awaiting_candidate", starts_at: null, ends_at: null } as const;
     expect(kinds({ status: "shortlisted", interviews: [interview({ ...waiting, offered_at: ago(20) })] })).toEqual([]);
     expect(kinds({ status: "shortlisted", interviews: [interview({ ...waiting, offered_at: ago(30) })] })).toEqual(["others:choose_time"]);
-    expect(findNeeds(person({ interviews: [interview({ ...waiting, offered_at: ago(60), nudge_sent_at: ago(12) })] }), now)[0].suggestion).toContain("Call them");
+    expect(findNeeds(person({ interviews: [interview({ ...waiting, offered_at: ago(60), nudge_sent_at: ago(12) })] }), now)[0]).toMatchObject({ group: "others", reminded: ago(12), call: true, suggestion: expect.not.stringMatching(/new times/) });
+    // The notice that was saved before the wording changed is replaced too.
+    const ignored = { ...waiting, offered_at: ago(100), nudge_sent_at: ago(50), attention_at: ago(2) };
+    for (const todo of ["call them, send new times, or cancel.", "call them to check that the email arrived and the link opens."])
+      expect(findNeeds(person({ interviews: [interview({ ...ignored, attention: `Ethan Parker has not answered the invitation or the reminder. Their times are still held. Suggested: ${todo}` })] }), now))
+        .toMatchObject([{ kind: "notice", group: "you", reminded: ago(50), call: true, suggestion: expect.not.stringMatching(/new times/) }]);
   });
 
   it("shows a next round that is on hold, with the answer that stopped it", () => {
@@ -158,7 +164,7 @@ describe("who is on the list", () => {
 
 const need = (over: Partial<Need> = {}): Need => ({ kind: "feedback", group: "others", urgent: false, since: ago(50), text: "Rachel Stone has not sent feedback for the final interview.", suggestion: "Ask her.", ...over });
 const waiting = (id: string, name: string, ...needs: Partial<Need>[]): Waiting =>
-  ({ id, name, job: "AI Product Operator", stage: "Third Interview", stageSince: ago(50), needs: (needs.length ? needs : [{}]).map(need) as Waiting["needs"] });
+  ({ id, name, phone: null, job: "AI Product Operator", stage: "Third Interview", stageSince: ago(50), needs: (needs.length ? needs : [{}]).map(need) as Waiting["needs"] });
 
 describe("folding", () => {
   it("folds long runs of the same need, but keeps urgent people and people with two needs apart", () => {

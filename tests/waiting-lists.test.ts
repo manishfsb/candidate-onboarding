@@ -14,7 +14,7 @@ const now = new Date("2026-12-28T15:00:00Z");
 let n = 0;
 function person(name: string, kind: Need["kind"], stage: string, more: Partial<Need> = {}): Waiting {
   const need: Need = { kind, group: "you", urgent: false, since: new Date(now.getTime() - 30 * 3_600_000), text: `${name} waits.`, suggestion: "Do it.", ...more };
-  return { id: `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`, name, job: "Manual QA", stage, stageSince: now, needs: [need] };
+  return { id: `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`, name, phone: null, job: "Manual QA", stage, stageSince: now, needs: [need] };
 }
 const many = (count: number, kind: Need["kind"], stage: string) => Array.from({ length: count }, (_, i) => person(`${stage} ${i}`, kind, stage));
 const show = (list: Waiting[]) => renderToStaticMarkup(createElement(WaitingLists, { rows: foldRows(list), now }));
@@ -29,6 +29,18 @@ describe("the lists on the homepage", () => {
     expect(us).not.toContain("Casey Demo");
     expect(others).toContain(`/admin/candidates/${theirs.id}#scheduling`);
     expect(others).not.toContain("Urgent");
+  });
+
+  it("says when the reminder email went out, and offers a call when there is a number", () => {
+    const casey = person("Casey Demo", "choose_time", "Shortlisted", { group: "others", call: true, reminded: new Date(now.getTime() - 5 * 3_600_000) });
+    expect(show([casey])).toMatch(/A reminder email was sent <time[^>]*>5 hours ago<\/time>\./);
+    expect(show([casey])).toContain("There is no phone number for them.");
+    expect(show([casey])).not.toContain("tel:");
+    const html = show([{ ...casey, phone: "+1 (555) 010-0142 x12" }]);
+    expect(html).toContain('href="tel:+15550100142"');
+    expect(html).not.toContain("There is no phone number");
+    // A link inside a link would break both.
+    expect(html).not.toMatch(/<a [^>]*>(?:(?!<\/a>).)*<a /);
   });
 
   it("offers one button only for shortlisted people without an interview", () => {

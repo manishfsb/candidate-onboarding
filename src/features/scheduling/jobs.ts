@@ -7,7 +7,7 @@ import { nudgeEmail } from "./emails";
 import { homeOf, isInvited, isPlaced } from "./events";
 import { confirmFromInvite } from "./respond";
 import { settle } from "./settle";
-import { ACTIVE, findInterview, flagQuestion, lockInterview, needPerson, releaseSlots, saveRequests, slotsOf } from "./store";
+import { ACTIVE, findInterview, flagQuestion, lockInterview, needPerson, NO_ANSWER, releaseSlots, saveRequests, slotsOf } from "./store";
 
 const HOUR = 3_600_000;
 const olderThan = (at: Date | string | null, hours: number) => at !== null && Date.now() - new Date(at).getTime() >= hours * HOUR;
@@ -166,7 +166,7 @@ async function remind(db: Db, id: string) {
       const now = await lockInterview(t, id);
       if (now.status !== "awaiting_candidate" || now.flagged_at) return;
       await t.query("update interviews set flagged_at = now() where id = $1", [id]);
-      await needPerson(t, id, `${i.candidate_name} has not answered the invitation or the reminder. Their times are still held. Suggested: call them, send new times, or cancel.`);
+      await needPerson(t, id, `${i.candidate_name} ${NO_ANSWER}. Their times are still held. Suggested: call them to check that the email arrived and the link opens.`);
     });
   }
 }
