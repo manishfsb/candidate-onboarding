@@ -7,7 +7,7 @@ import AdminPage from "@/app/admin/candidates/page";
 import Home from "@/app/admin/page";
 import Insights from "@/app/admin/insights/page";
 import NewJob from "@/app/admin/jobs/new/page";
-import { upcomingEvents } from "@/features/dashboard/activity";
+import { recentActivity, upcomingEvents } from "@/features/dashboard/activity";
 import { stageKeys, stages } from "@/features/dashboard/stages";
 import { GET } from "@/app/api/admin/resumes/[id]/route";
 import { changeStatus, publishJob } from "@/features/dashboard/actions";
@@ -104,19 +104,21 @@ describe("dashboard navigation", () => {
     const home = renderToStaticMarkup(await Home());
     expect(home).toContain(`${postings.jobs.length} open jobs · 0 applications`);
     expect(home).toContain("No upcoming interviews.");
-    expect(home).toContain("No applications yet.");
+    expect(home).toContain("No activity yet.");
     expect(await page()).toContain("No candidates yet");
   });
 
   it("shows the home summary, job shortcuts and confirmed interviews", async () => {
     const home = renderToStaticMarkup(await Home());
     const nav = renderToStaticMarkup(await AdminLayout({children: null}));
-    for (const label of ["Home", "Create job", "Your jobs", "Insights", "Settings", "Notifications", "admin"]) {
+    for (const label of ["Home", "Create job", "Your jobs", "Insights", "Settings", "admin"]) {
       expect(nav).toContain(label);
     }
     expect(nav).not.toMatch(/View careers|Running as mocks/);
     expect(home).toContain("Hi, admin");
-    expect(home).toContain("Recent applications");
+    expect(home).toContain("Recent activity");
+    expect(home).toContain('href="/admin/activity"');
+    expect(home).toMatch(/<time[^>]*>in \d+ (day|hour|minute)/);
     expect(home).toContain("Grace Kim");
     expect(await upcomingEvents()).toMatchObject([{ id: id(205) }]);
     await db.query("update interviews set status = 'cancelled' where application_id = $1", [id(205)]);
@@ -124,6 +126,23 @@ describe("dashboard navigation", () => {
     const insights = renderToStaticMarkup(await Insights());
     expect(insights).toContain("Page views are unavailable");
     expect(insights.indexOf(id(11))).toBeLessThan(insights.indexOf(id(12)));
+  });
+
+  it("sums up recent activity: applications together, and only the latest news about each person", async () => {
+    await db.query("delete from status_history");
+    const add = (n: number, to: string, at: string) => db.query(
+      "insert into status_history (application_id, to_status, actor_type, actor_name, created_at) values ($1, $2, 'system', 'test', $3)", [id(n), to, at]);
+    const rows = await db.query<{ id: string; job_id: string }>("select id, job_id from applications order by job_id, id");
+    const job = rows.find((row) => rows.filter((r) => r.job_id === row.job_id).length >= 2)!.job_id;
+    const [a, b] = rows.filter((row) => row.job_id === job).map((row) => Number(row.id.slice(-12)));
+    // 11 pm and 1 am in New York are two days, although both are Dec 21 in UTC.
+    await add(a, "applied", "2026-12-21T04:00:00Z");
+    await add(b, "applied", "2026-12-21T06:00:00Z");
+    await add(a, "applied", "2026-12-21T07:00:00Z");
+    await add(a, "screened", "2026-12-21T08:00:00Z");
+    await add(a, "shortlisted", "2026-12-21T09:00:00Z");
+    expect((await recentActivity()).map((n) => [n.status, n.count, n.person?.id])).toEqual([
+      ["shortlisted", 1, id(a)], ["applied", 2, undefined], ["applied", 1, id(a)]]);
   });
 
   it("preserves existing filtered dashboard bookmarks", async () => {

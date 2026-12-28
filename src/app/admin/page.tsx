@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { activity, upcomingEvents } from "@/features/dashboard/activity";
+import { recentActivity, upcomingEvents } from "@/features/dashboard/activity";
 import { listRoles, type SearchParams } from "@/features/dashboard/candidates";
-import { Avatar, Icon } from "@/features/dashboard/icons";
+import { Icon } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
+import { RecentActivity } from "@/features/dashboard/recent-activity";
+import { RelativeTime } from "@/features/dashboard/relative-time";
 import { boardStage, stages } from "@/features/dashboard/stages";
 import s from "@/features/dashboard/workspace.module.css";
 import { WaitingLists, waitingRows } from "@/features/needs-you/waiting-lists";
@@ -25,7 +27,7 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
   }
   if (saved.size) redirect("/admin/candidates?" + saved);
   const now = new Date();
-  const [roles, events, recent, waiting] = await Promise.all([listRoles(), upcomingEvents(), activity(true), waitingRows(now)]);
+  const [roles, events, news, waiting] = await Promise.all([listRoles(), upcomingEvents(), recentActivity(), waitingRows(now)]);
   const open = roles.filter(job => job.status === "open");
   const templates = Object.entries(templateTitles).map(([team, title]) =>
     open.find(job => job.team === team && job.title === title) ?? open.find(job => job.team === team)
@@ -57,20 +59,14 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
           {events.map(event => <Link className={s.event} key={event.id + event.starts_at.toISOString()} href={`/admin/candidates/${event.id}`}>
             <span className={s.video}><Icon name="video" /></span>
             <div><strong>{stages[boardStage("in_interview", event.round)]} · {event.full_name}</strong>
-              <small>{event.title}</small><small><LocalTime at={event.starts_at}/></small>
+              <small>{event.title}</small><small><LocalTime at={event.starts_at}/> · <RelativeTime at={event.starts_at} now={now} as="until"/></small>
             </div><Icon name="right" size={16}/>
           </Link>)}
         </div>
       </section>
       <section>
-        <h2>Recent applications</h2>
-        <div className={s.paper}>
-          {recent.length === 0 && <p className={s.empty}>No applications yet.</p>}
-          {recent.map(entry => <Link className={s.event} key={entry.id} href={`/admin/candidates/${entry.id}`}>
-            <Avatar id={entry.id}/><div><strong>{entry.full_name}</strong><small>{entry.title}</small></div>
-            <LocalTime at={entry.created_at} dateOnly/>
-          </Link>)}
-        </div>
+        <h2>Recent activity</h2>
+        <RecentActivity news={news} now={now}/>
       </section>
     </div>
   </div>;

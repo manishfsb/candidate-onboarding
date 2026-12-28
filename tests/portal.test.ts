@@ -5,7 +5,7 @@ import CareersPage from "@/app/careers/page";
 import PrivacyPage from "@/app/privacy/page";
 import JobPage, { generateMetadata } from "@/app/jobs/[slug]/page";
 import ApplyPage from "@/app/jobs/[slug]/apply/page";
-import AdminPage from "@/app/admin/page";
+import CandidatesPage from "@/app/admin/candidates/page";
 import { POST } from "@/app/api/applications/route";
 import { confirmationEmail } from "@/features/portal/confirmation-email";
 import { findJob, openJobs } from "@/features/portal/jobs";
@@ -443,7 +443,7 @@ describe("application submission", () => {
     expect(await db.query("select * from status_history where application_id = $1", [row.id])).toMatchObject([
       { from_status: null, to_status: "applied", actor_type: "candidate", actor_name: "Taylor Example" },
     ]);
-    expect(renderToStaticMarkup(await AdminPage())).toContain("Taylor Example");
+    expect(renderToStaticMarkup(await CandidatesPage({ searchParams: Promise.resolve({}) }))).toContain("Taylor Example");
     expect(after).toHaveBeenCalledOnce();
     expect(startScreening).not.toHaveBeenCalled();
     await after.mock.calls[0][0]();
