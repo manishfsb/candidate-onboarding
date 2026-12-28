@@ -144,7 +144,6 @@ select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .mock { margin-top: 14px; font-size: 13px; }
 .panel h3 { margin-top: 18px; font-size: 13px; font-weight: 650; }
 .attention { margin: 12px 0; border-radius: 9px; padding: 10px 13px; background: #fff6e0; color: #6f4700; }
-.slots { margin-top: 6px; display: grid; gap: 4px; }
 .sub { color: #5d6880; font-size: 13px; }
 .request { margin-top: 10px; border-top: 1px solid #ecf0f6; padding-top: 10px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
