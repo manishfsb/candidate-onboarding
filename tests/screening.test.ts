@@ -6,7 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { beginResearch, researchApplication, screenApplication } from "@/features/screening";
-import { ResearchPanel, ScreeningPanel } from "@/features/screening/panel";
+import { ResearchPanel, ScoreBlocks, ScreeningPanel } from "@/features/screening/panel";
 import { recalculate } from "@/features/screening/recalculate";
 import { asksForYears, experienceWarning, highestLevelForYears, measureExperience } from "@/features/screening/experience";
 import { BRIEF_SYSTEM, checkResearch, joinBrief, webUrl } from "@/features/screening/research";
@@ -1292,6 +1292,22 @@ describe("panel", () => {
     expect(html).not.toContain("Mocked");
     // The brief is about the resume, so it is not part of the online findings.
     expect(html.split("Online research")[1]).not.toMatch(/One\. Two|Confirmed online/);
+  });
+
+  it.each([
+    [62, 60, [100, 100, 100, 100, 100, 100, 20, 0, 0, 0], 6, "62 of 100. Meets the threshold of 60."],
+    [60, 60, [100, 100, 100, 100, 100, 100, 0, 0, 0, 0], 6, "60 of 100. Meets the threshold of 60."],
+    [59, 60, [100, 100, 100, 100, 100, 90, 0, 0, 0, 0], 6, "59 of 100. 1 below the threshold of 60."],
+    [0, 75, Array(10).fill(0), -1, "0 of 100. 75 below the threshold of 75."],
+    [100, 100, Array(10).fill(100), -1, "100 of 100. Meets the threshold of 100."],
+  ])("fills ten blocks for %i against %i", (score, threshold, filled, gapAt, words) => {
+    const html = renderToStaticMarkup(ScoreBlocks({ score, threshold }));
+    const blocks = html.match(/<i [^>]*>/g)!;
+    expect(blocks.map((block) => Number(/--filled:(\d+)%/.exec(block)![1]))).toEqual(filled);
+    expect(blocks.findIndex((block) => block.includes("data-start"))).toBe(gapAt);
+    expect(html).toContain(`aria-label="${words}"`);
+    expect(html).toContain(`--at:${threshold}%`);
+    expect(html).toContain(`data-passed="${score >= threshold}"`);
   });
 
   it("leaves unconfirmed profiles to the icons at the top of the page", async () => {

@@ -104,20 +104,10 @@ function Screening({ row, brief }: { row: ScreeningRow; brief: string | null }) 
   const experience = result.experience && experienceWarning(result.experience);
   const ratings = result.requirements ?? [];
   const missing = ratings.filter((r) => r.level === "none" && !isOptional(r.requirement) && r.requirement !== MAIN_WORK);
-  const passed = score >= threshold;
   return (
     <>
       {brief && <p className={s.text}>{brief}</p>}
-      <div className={s.score}>
-        <strong>{score}</strong>
-        <div>
-          <b>{passed ? "Meets" : `${threshold - score} below`}</b> the threshold of {threshold}
-          <div className={s.track} data-passed={passed} aria-hidden="true">
-            <i style={{ width: `${score}%` }} />
-            <u style={{ left: `${threshold}%` }} />
-          </div>
-        </div>
-      </div>
+      <ScoreBlocks score={score} threshold={threshold} />
       {(!brief || result.rationale === NO_SUMMARY) && <p className={s.text}>{result.rationale}</p>}
       {borderline && <Warning>Borderline: separate ratings gave {low} to {high}. Read the resume yourself.</Warning>}
       {heldAtCap(ratings) && (
@@ -152,6 +142,30 @@ function Screening({ row, brief }: { row: ScreeningRow; brief: string | null }) 
         Scored <LocalTime at={row.created_at} />. AI advice only. A person decides.
       </p>
     </>
+  );
+}
+
+/** Ten blocks of ten points each, filled up to the score, with a flag at the threshold. */
+export function ScoreBlocks({ score, threshold }: { score: number; threshold: number }) {
+  const passed = score >= threshold;
+  const words = `${score} of 100. ${passed ? "Meets" : `${threshold - score} below`} the threshold of ${threshold}.`;
+  return (
+    <div className={s.score} data-passed={passed} role="img" aria-label={words} title={words}>
+      <strong>{score}</strong>
+      <div>
+        <div className={s.blocks}>
+          {Array.from({ length: 10 }, (_, n) => {
+            const filled = Math.max(0, Math.min(10, score - n * 10)) * 10;
+            return <i key={n} data-start={(n > 0 && n * 10 === threshold) || undefined} style={{ "--filled": `${filled}%` } as React.CSSProperties} />;
+          })}
+        </div>
+        {/* Near the right edge the number goes on the other side of the flag, so that it stays inside. */}
+        <span className={s.flag} data-end={threshold > 90 || undefined} style={{ "--at": `${threshold}%` } as React.CSSProperties}>
+          <Icon name="flag" size={13} />{threshold}
+        </span>
+      </div>
+      <Icon name={passed ? "passed" : "below"} size={24} />
+    </div>
   );
 }
 
