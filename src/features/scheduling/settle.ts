@@ -1,9 +1,10 @@
+import { stepsOf } from "@/features/interview/steps";
 import { calendar } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
 import { getDb, type Db } from "@/lib/db";
 import { deliver, unsure } from "./deliver";
 import { formatTime } from "./availability";
-import { approvalEmail, offerEmail, refusedEmail } from "./emails";
+import { approvalEmail, notetakerNotice, offerEmail, refusedEmail } from "./emails";
 import { canForget, googleId, homeOf, idOf, interviewKey, inviteKey, isInterview, isInvited, isPlaced, pendingId } from "./events";
 import { holdOptions } from "./holds";
 import { answerRequests } from "./requests";
@@ -182,12 +183,16 @@ async function sendInvite(db: Db, i: Interview) {
   const slot = (await slotsOf(db, i.id)).find((s) => s.status === "confirmed");
   if (!slot) return;
   const movedFrom = i.requests.findLast((r) => r.moved_from)?.moved_from;
+  // They may have refused before they moved the interview to this time.
+  const refused = Boolean((await stepsOf(db, i.id)).no_recording);
   const text = {
     title: `Niural interview: ${i.candidate_name}, ${i.job_title}`,
-    description:
+    description: [
       `Video interview for the ${i.job_title} role with ${i.interviewer_name}.\n\n` +
       (movedFrom ? `This is a new time. It replaces ${formatTime(new Date(movedFrom), i.candidate_timezone ?? i.interviewer_timezone)}.\n\n` : "") +
       "Please answer Yes to this invite. To change the time, use the link in the email where you chose it.",
+      ...notetakerNotice("You can turn it off with the same link.", refused),
+    ].join("\n\n"),
   };
   // The interviewer already said Yes to this event, so the candidate joins it.
   if (isInvited(i, slot.id) && isPlaced(slot.hold_event_id)) {

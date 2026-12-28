@@ -1,4 +1,4 @@
-import { config } from "@/lib/config";
+import { config, isLive } from "@/lib/config";
 import { formatTime, outsideHours } from "./availability";
 import { interviewType, type Interview } from "./store";
 import { zonePlace } from "./zones";
@@ -42,6 +42,12 @@ const interviewerLink = (i: Interview) => `${config.appUrl()}/interview/review/$
 const roundName = (i: Interview) => interviewType(i.round).toLowerCase();
 const minutes = config.scheduling.slotMinutes;
 
+/** Told before the call, in the first email and in the invite. `refused` = they already said no to it. */
+export const notetakerNotice = (howToRefuse: string, refused = false) =>
+  isLive.notetaker() && !refused
+    ? [`An AI notetaker, Fireflies, joins the call to write a transcript, unless you say no. ${howToRefuse} Saying no does not affect your application.`]
+    : [];
+
 export function offerEmail(i: Interview) {
   return compose({
     subject: `Choose a time for your ${i.job_title} interview`,
@@ -51,7 +57,10 @@ export function offerEmail(i: Interview) {
       `Please choose a time that suits you. The page shows when ${i.interviewer_name} is free over the next two weeks, in your own time zone.`,
     ],
     button: { label: "Choose a time", url: candidateLink(i) },
-    after: ["As soon as you choose, we will send you a calendar invite with the video link."],
+    after: [
+      "As soon as you choose, we will send you a calendar invite with the video link.",
+      ...notetakerNotice("You can turn it off on the same page after you choose a time."),
+    ],
   });
 }
 
