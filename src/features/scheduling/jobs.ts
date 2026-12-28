@@ -227,10 +227,12 @@ async function remindInterviewer(db: Db, i: Interview) {
 const DECLINED = "declined the calendar invite";
 
 /** Someone who says No in the invite gets a link to choose another time, once per booking. */
-async function helpAfterNo(db: Db, i: Interview, slot: { id: string; starts_at: Date }, who: "candidate" | "interviewer"): Promise<boolean> {
+async function helpAfterNo(db: Db, i: Interview, slot: { id: string; starts_at: Date }, who: "candidate" | "interviewer", stillBooked: () => Promise<boolean>): Promise<boolean> {
   const dedupeKey = `said-no:${slot.id}:${who}`;
   if (slot.starts_at <= new Date() || (await sentAt(db, dedupeKey))) return false;
   const to = who === "candidate" ? i.candidate_email : i.interviewer_email;
+  // Right before sending: they may have withdrawn or moved the interview a moment ago.
+  if (!(await stillBooked())) return false;
   return (await deliver(db, { ...saidNoEmail(i, slot.starts_at, who), to, dedupeKey, applicationId: i.application_id })) === "sent";
 }
 
@@ -262,13 +264,13 @@ async function checkInvite(db: Db, id: string) {
     if (answer !== "declined" && now.attention?.includes(`${i.candidate_name} ${DECLINED}`)) await needPerson(t, id, null);
   });
   if (!same) return;
-  if (answer === "declined") await helpAfterNo(db, i, slot, "candidate");
+  if (answer === "declined") await helpAfterNo(db, i, slot, "candidate", () => ifSame(async () => {}));
 
   // The interviewer can say No after they confirmed. They choose other times on their page.
   const theirs = await calendar().rsvp(homeOf(i, event), event, i.interviewer_email);
   const still = await ifSame(async (t, now) => {
     if (theirs !== "declined" && now.attention?.includes(`${i.interviewer_name} ${DECLINED}`)) await needPerson(t, id, null);
   });
-  if (still && theirs === "declined" && (await helpAfterNo(db, i, slot, "interviewer")))
+  if (still && theirs === "declined" && (await helpAfterNo(db, i, slot, "interviewer", () => ifSame(async () => {}))))
     await ifSame((t) => needPerson(t, id, `${i.interviewer_name} ${DECLINED}. We asked them for other times. Suggested: ask them directly if they do not answer.`));
 }

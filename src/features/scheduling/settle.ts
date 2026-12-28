@@ -161,6 +161,8 @@ async function mark(db: Db, i: Interview, id: string, changes: Partial<TimeReque
   await db.tx(async (t) => {
     const now = await lockInterview(t, i.id);
     await saveRequests(t, i.id, now.requests.map((r) => (r.id === id ? { ...r, ...changes } : r)));
+    // Saved together, or a stop in between would hide the notice.
+    if (changes.needs_person) await needPerson(t, i.id, changes.needs_person);
   });
 }
 
@@ -198,9 +200,8 @@ async function tellAboutWithdrawal(db: Db, i: Interview) {
   if (waiting) return;
   await mark(db, i, request.id, {
     told: true,
-    ...(uncertain.length && { needs_person: `${i.candidate_name} withdrew. The email about it to ${uncertain.join(" and ")} may not have arrived, because the app stopped while sending it. Suggested: check the outbox, then tell them yourself.` }),
+    ...(uncertain.length > 0 && { needs_person: `${i.candidate_name} withdrew. The email about it to ${uncertain.join(" and ")} may not have arrived, because the app stopped while sending it. Suggested: check the outbox, then tell them yourself.` }),
   });
-  if (uncertain.length) await needPerson(db, i.id, null);
 }
 
 /** The interviewer said no in the calendar invite, or their calendar filled up before they were asked. */

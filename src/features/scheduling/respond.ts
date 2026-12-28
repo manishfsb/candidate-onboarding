@@ -10,7 +10,6 @@ import { canStart, clashingSlots, openTimes, type OpenTimes } from "./open-times
 import { giveUpProblem, leaveBooked, moveProblem } from "./move";
 import { makeOffer } from "./offered";
 import { MAX_MESSAGE } from "./reading";
-import { AFTER_OFFER } from "./requests";
 import { ACTIVE, findInterview, lockInterview, needPerson, offerOf, questionOf, recordAction, releaseSlots, saveRequests, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
 
 /**
@@ -300,9 +299,9 @@ export async function withdrawApplication(db: Db, token: string, text: string): 
   });
 }
 
-/** The call settled messages about when they can meet. A question, an adjustment or a note stays open until a recruiter marks it as handled. */
+/** The call settled messages about when they can meet. Anything else stays open until a recruiter marks it as handled, also a message that Claude never read. */
 const aboutTimes = (r: TimeRequest) =>
-  !r.with_booking && (["times", "busy", "place"].includes(r.reading?.kind ?? "") || Boolean(r.needs_person?.includes(AFTER_OFFER)));
+  !r.with_booking && ["times", "busy", "place"].includes(r.reading?.kind ?? "");
 
 /** A recruiter called the candidate and they agreed this time. `day` and `time` are on the interviewer's clock. */
 export async function bookByPhone(db: Db, interviewId: string, day: string, time: string): Promise<string> {

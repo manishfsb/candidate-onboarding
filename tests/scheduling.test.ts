@@ -3110,6 +3110,17 @@ describe("when plans change", () => {
       expect((await current(3)).attention).toBeNull();
     });
 
+    it("keeps an answer to the interviewer's times open, because Claude never read it", async () => {
+      const { i, slot } = await booked();
+      await giveUpTime(db, i.interviewer_token, await others(), slot.id);
+      await settle(i.id);
+      await asks(i, "None of these work. I also need captions");
+      const { on, at } = agreed();
+      await bookByPhone(db, i.id, on, at);
+      await settle(i.id);
+      expect(await current(3)).toMatchObject({ status: "confirmed", attention: expect.stringMatching(/wrote about the times the interviewer offered/) });
+    });
+
     it("refuses a busy, past or invalid time and changes nothing", async () => {
       const i = await offered();
       const { on, at } = agreed();
