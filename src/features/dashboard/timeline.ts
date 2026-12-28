@@ -89,22 +89,24 @@ function readEducation(text: string, now: Date) {
   return { title: title || text, period, ...describe(period, found[0][1], now) };
 }
 
-const STUDENT_JOB = /\b(?:(?:research|teaching) (?:assistant|fellow|intern)|graduate|undergraduate|student|thesis)\b/i;
-const RESEARCH_JOB = /\bresearch(?:er)?\b/i;
+const ACADEMIC_JOB = /\b(?:research(?:er)?|(?:teaching|graduate|student|laboratory|lab) (?:assistant|fellow|intern)|(?:under)?graduate student|(?:doctoral|phd) (?:student|candidate)|student worker|thesis)\b/i;
 const SCHOOL = /\b(?:university|college|institute|school|academy)\b/i;
 
-/** Academic work that falls inside a degree. A degree with only an end date must be from the same school. */
+/** Someone can stay on for a summer after the degree. */
+const MONTHS_AFTER = 3;
+
+/** Academic work at a school, all of it inside a degree. A degree with only an end date must be from the same school. */
 function isStudentWork(role: Role, job: Period | null, studies: { title: string; period: Period | null }[]): boolean {
-  // Someone can study in the evening next to a normal job, so research counts only when the employer is a school.
-  const academic = STUDENT_JOB.test(role.title) || (RESEARCH_JOB.test(role.title) && SCHOOL.test(role.employer));
-  if (!academic || !job?.start) return false;
-  const start = monthOf(job.start, 1);
+  // Someone can study in the evening next to a normal job, so the employer has to be a school.
+  if (!ACADEMIC_JOB.test(role.title) || !job?.start) return false;
+  const employer = role.employer.trim().toLowerCase();
+  const [start, last] = [monthOf(job.start, 1), job.end === "present" ? Infinity : monthOf(job.end, 12)];
   return studies.some(({ title, period }) => {
-    if (!period) return false;
+    const same = employer.length > 2 && title.toLowerCase().includes(employer);
+    if (!period || !(same || SCHOOL.test(role.employer))) return false;
     const end = period.end === "present" ? Infinity : monthOf(period.end, 12);
-    if (period.start && end - monthOf(period.start, 1) >= 12) return start >= monthOf(period.start, 1) && start < end;
-    const school = role.employer.trim().toLowerCase();
-    return start < end && school.length > 3 && title.toLowerCase().includes(school);
+    if (start >= end || last > end + MONTHS_AFTER) return false;
+    return period.start && end - monthOf(period.start, 1) >= 12 ? start >= monthOf(period.start, 1) : same;
   });
 }
 

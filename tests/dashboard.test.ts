@@ -735,6 +735,11 @@ describe("career timeline", () => {
     // Only the graduation year is known, so the school has to be the same.
     expect(labelled("Research Assistant", "Example State University", "2020 - 2021", "BS, Example State University, 2022")).toBe(true);
     expect(labelled("Research Assistant", "Fernhill Labs", "2020 - 2021", "BS, Example State University, 2022")).toBe(false);
+    // Ordinary jobs with a word such as "graduate", and work that goes on long after the degree.
+    expect(labelled("Graduate Software Engineer", "Fernhill Labs", "2020 - 2024", degree)).toBe(false);
+    expect(labelled("Student Success Manager", "Example State University", "2020 - 2021", degree)).toBe(false);
+    expect(labelled("Research Assistant", "Example State University", "2020 - 2024", degree)).toBe(false);
+    expect(labelled("Research Assistant", "Example State University", "Jan 2021 - Aug 2022", "BS, Example State University (Aug 2018 - May 2022)")).toBe(true);
     // A normal job next to evening classes, and research after the degree.
     expect(labelled("UX Researcher", "Fernhill Labs", "2020 - 2021", degree)).toBe(false);
     expect(labelled("Research Assistant", "Example State University", "2023 - 2024", degree)).toBe(false);
