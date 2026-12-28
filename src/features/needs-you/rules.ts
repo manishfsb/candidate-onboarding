@@ -1,4 +1,4 @@
-import { actionLabel } from "@/features/interview/summary";
+import { actionLabel, withoutIds } from "@/features/interview/summary";
 import { deadlines, longDate, offerConfig } from "@/features/offer/config";
 import { interviewType, NO_ANSWER, RETRYING } from "@/features/scheduling/store";
 import { ONBOARDING_CHECKS } from "@/lib/status";
@@ -244,7 +244,7 @@ function noticesOf(i: InterviewFacts): { text: string; at: Date }[] {
 /** What Claude's decision summary suggested. A sample summary counts for nothing. */
 function adviceOf(i: InterviewFacts | undefined): string | null {
   const s = i?.decision_summary;
-  return s && !s.is_mock ? `Claude suggests: ${actionLabel(s).toLowerCase()}. ${sentence(s.action_reason)}`.trim() : null;
+  return s && !s.is_mock ? `Claude suggests: ${actionLabel(s).toLowerCase()}. ${sentence(withoutIds(s.action_reason))}`.trim() : null;
 }
 
 /** Urgent first, then what only the recruiter can do, then the kind, then the longest wait. */

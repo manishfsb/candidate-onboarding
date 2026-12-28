@@ -199,14 +199,15 @@ const ID = String.raw`S\d{1,3}\b`;
 const IDS = String.raw`\b${ID}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|\s*[-–]\s*)${ID})*`;
 
 /** Claude sometimes writes the ids of its sources into a sentence. In brackets they are dropped, elsewhere they become the source's name. */
-export function withoutIds(text: string, sources: Pick<Source, "id" | "label">[] = []): string {
+export function withoutIds(text: string, sources: (Pick<Source, "id" | "label"> & { text?: string })[] = []): string {
+  // "S3" is also Amazon's storage. It is an id only when there is such a source and none of them talks about the storage.
+  const isStorage = !sources.some(({ id }) => id === "S3") || sources.some((source) => /\bS3\b/.test(source.text ?? ""));
   return text
     .replace(new RegExp(String.raw`\s*[(\[]\s*(?:sources?:?\s+)?${IDS}\s*[)\]]`, "g"), "")
-    .replace(new RegExp(String.raw`(?:\b[Ss]ources?\s+)?${IDS}`, "g"), (ids) => {
+    .replace(new RegExp(String.raw`(?:\b[Ss]ources?\s+)?${IDS}`, "g"), (ids, at: number, whole: string) => {
       const named = ids.match(new RegExp(ID, "g"))!;
       const labels = sources.filter(({ id }) => named.includes(id)).map(({ label }) => label);
-      // By itself this is more likely Amazon S3.
-      if (ids === "S3") return ids;
+      if (ids === "S3" && (isStorage || /\b(?:AWS|Amazon)\s+$/i.test(whole.slice(0, at)))) return ids;
       return labels.length ? new Intl.ListFormat("en").format(new Set(labels)) : named.length === 1 ? "an earlier note" : "earlier notes";
     })
     .trim()
