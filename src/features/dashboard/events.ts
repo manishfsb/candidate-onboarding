@@ -1,4 +1,5 @@
 import { addDays, clock, gridHours, isWeekend, piecesOf, weekdayOf, WEEKDAYS, type Piece } from "@/features/scheduling/clock";
+import { zoneLabel } from "@/features/scheduling/zones";
 import type { CalendarEvent } from "./activity";
 
 /** How far back the calendar goes. */
@@ -67,6 +68,17 @@ export function eventCalendar(all: CalendarEvent[], now: Date, zone: string, ask
     upcoming: events.filter((event) => event.state === "booked" && event.ends_at > now).length,
     blocked: events.filter((event) => ["held", "asked", "stuck"].includes(event.state)).length,
   };
+}
+
+/** The names of the time zone on these days. There are two when the clocks change between them. */
+export function zoneNames(days: string[], zone: string) {
+  return [...new Set(days.map((day) => {
+    // Noon on the viewer's own clock, so that it is never the day before or after.
+    const noon = new Date(`${day}T12:00:00Z`);
+    const shown = clock(noon, zone);
+    const ahead = Date.parse(`${shown.day}T00:00:00Z`) + shown.minutes * 60_000 - noon.getTime();
+    return zoneLabel(zone, new Date(noon.getTime() - ahead));
+  }))];
 }
 
 /** The recruiters' working day on this viewer's clock. Clocks can change during a week, so every date counts. */

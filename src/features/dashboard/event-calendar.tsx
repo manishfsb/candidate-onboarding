@@ -3,11 +3,10 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import grid from "@/features/scheduling/scheduling.module.css";
-import { zoneLabel } from "@/features/scheduling/zones";
 import type { CalendarEvent } from "./activity";
 import { eventKey, eventName } from "./event-row";
 import s from "./event-calendar.module.css";
-import { eventCalendar } from "./events";
+import { eventCalendar, zoneNames } from "./events";
 import { Icon } from "./icons";
 import { useViewer } from "./local-time";
 import { useNow } from "./relative-time";
@@ -38,8 +37,6 @@ export function EventCalendar({ events, now: loaded }: { events: CalendarEvent[]
   const { zone, clock24 } = useViewer();
   const now = useNow(loaded);
   const { today, days, isCurrent, previous, next, hours, upcoming, blocked } = eventCalendar(events, now, zone, useSearchParams().get("week"));
-  // The clocks can change between today and this week, and on a weekend inside it.
-  const zones = [...new Set([days[0], days[days.length - 1]].map(({ day }) => zoneLabel(zone, new Date(`${day}T18:00:00Z`))))];
   const y = (at: number) => hours.indexOf(Math.floor(at / 60)) * HOUR + (at % 60);
   const height = hours.length * HOUR;
   const jumps = hours.filter((hour, n) => n > 0 && hours[n - 1] !== hour - 1);
@@ -50,7 +47,7 @@ export function EventCalendar({ events, now: loaded }: { events: CalendarEvent[]
   return <>
     <header className={w.greeting}>
       <div><h1>Events</h1><p>{upcoming || "No"} upcoming {upcoming === 1 ? "interview" : "interviews"}{blocked > 0 && ` · ${blocked} held ${blocked === 1 ? "time" : "times"}`}</p></div>
-      <div className={w.today}><Icon name="globe" size={17}/>{zones.join(" / ")}</div>
+      <div className={w.today}><Icon name="globe" size={17}/>{zoneNames(days.map(({ day }) => day), zone).join(" / ")}</div>
     </header>
     <section className={s.board} aria-label="Calendar">
       <div className={`${grid.weekBar} ${s.bar}`}>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CalendarEvent } from "@/features/dashboard/activity";
-import { eventCalendar } from "@/features/dashboard/events";
+import { eventCalendar, zoneNames } from "@/features/dashboard/events";
 
 const NY = "America/New_York";
 /** Tuesday, 10:00 AM in New York */
@@ -84,6 +84,16 @@ describe("the events calendar", () => {
     const evening = new Date("2027-01-04T01:00:00Z");
     expect(eventCalendar([], evening, NY).today).toBe("2027-01-03");
     expect(eventCalendar([], evening, "Asia/Kathmandu").today).toBe("2027-01-04");
+  });
+
+  it("names the time zone of the days that are shown", () => {
+    expect(zoneNames(["2026-12-28", "2027-01-01"], NY)).toEqual(["New York (EST, GMT-5)"]);
+    expect(zoneNames(["2027-07-05", "2027-07-09"], NY)).toEqual(["New York (EDT, GMT-4)"]);
+    // The clocks change on Sunday, March 14 in New York and on Sunday, April 4 in Sydney.
+    expect(zoneNames(["2027-03-13", "2027-03-14"], NY)).toHaveLength(2);
+    expect(zoneNames(["2027-03-29", "2027-04-03"], "Australia/Sydney")).toHaveLength(1);
+    expect(zoneNames(["2027-04-03", "2027-04-04"], "Australia/Sydney")).toHaveLength(2);
+    for (const zone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) expect(zoneNames(["2027-01-04"], zone)).toHaveLength(1);
   });
 
   it("draws the working day after a clock change", () => {
