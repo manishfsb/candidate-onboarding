@@ -20,6 +20,7 @@ import { schedulingParts } from "@/features/scheduling/panel";
 import { check } from "@/features/scheduling/reading";
 import { approveTime, askForTime, declineTimes, keepBooked, pickOpenTime, pickTime, ScheduleError } from "@/features/scheduling/respond";
 import { heldDays } from "@/features/scheduling/held-days";
+import { looksAgain } from "@/features/scheduling/progress";
 import { settle } from "@/features/scheduling/settle";
 import { findInterview, interviewsOf, needPerson, slotsOf, type Interview } from "@/features/scheduling/store";
 import { sentFor, stepsOf } from "@/features/scheduling/timeline";
@@ -2069,6 +2070,12 @@ describe("the timeline and the held times", () => {
     expect(html).toMatch(/Times sent<\/strong><span><time[^>]*>\w+ \d+, \d+:\d\d [AP]M UTC</);
     await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
     expect(await scheduling(3)).not.toContain("Times on the calendar");
+  });
+
+  it("keeps looking for a step that is late, less often after a while", () => {
+    const due = Date.parse("2027-01-08T15:00:20Z");
+    const looks = Array.from({ length: 122 }, (_, n) => n - 1).filter((n) => looksAgain(due, Date.parse("2027-01-08T15:01:00Z") + n * 60_000));
+    expect(looks).toEqual([...Array.from({ length: 15 }, (_, n) => n), 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]);
   });
 
   it("places held times by the viewer's clock and leaves out what is empty", () => {

@@ -18,16 +18,23 @@ function useClock() {
   return { zone, clock24, time };
 }
 
-/** The timed job runs every few minutes, so what is due does not happen on the second. */
-const KEEP_LOOKING_MS = 15 * 60_000;
+/** The timed job runs every few minutes, so what is due does not happen on the second. After this, something is wrong. */
+const LATE_MINUTES = 15;
+const RETRY_MINUTES = 10;
 
-/** Loads the page's data again, once a minute, from when the next step is due until it has happened. */
+/** Whether to look again, asked once a minute: every minute at first, then every ten until it has happened. */
+export function looksAgain(due: number, now: number) {
+  const late = Math.floor((now - due) / 60_000);
+  return late >= 0 && (late < LATE_MINUTES || late % RETRY_MINUTES === 0);
+}
+
+/** Loads the page's data again from when the next step is due until it has happened. */
 function useDueRefresh(due: Date | null, loaded: Date) {
   const router = useRouter();
   const minute = useNow(loaded).getTime();
   const at = due?.getTime();
   useEffect(() => {
-    if (at !== undefined && minute >= at && minute - at < KEEP_LOOKING_MS) router.refresh();
+    if (at !== undefined && looksAgain(at, minute)) router.refresh();
   }, [router, minute, at]);
 }
 
