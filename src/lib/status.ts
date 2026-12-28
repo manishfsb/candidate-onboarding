@@ -84,8 +84,8 @@ async function updateJob(t: Db, jobId: string, from: Status, to: Status) {
     await t.query("update jobs set status = 'paused' where id = $1 and status = 'open' and slug <> all($2::text[])", [jobId, keepOpen]);
   else if (to === "onboarded") await t.query("update jobs set status = 'closed' where id = $1 and slug <> all($2::text[])", [jobId, keepOpen]);
   else await t.query(
-    `update jobs set status = 'open' where id = $1 and status = 'paused'
-       and not exists (select 1 from applications where job_id = $1 and status = 'offer_signed')`, [jobId]);
+    `update jobs set status = 'open' where id = $1 and status = 'paused' and slug <> all($2::text[])
+       and not exists (select 1 from applications where job_id = $1 and status = 'offer_signed')`, [jobId, keepOpen]);
 }
 
 export interface TransitionResult {

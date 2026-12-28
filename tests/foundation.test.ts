@@ -237,6 +237,15 @@ describe("status changes", () => {
       expect((await jobOf(t, 7)).status).toBe("open");
     }));
 
+    it("is not opened by a withdrawal when the settings leave it alone", () => undone(async (t) => {
+      const job = await alone(t);
+      await t.query("update jobs set slug = slug || '-old' where slug = $1", [config.keepOpenJobs[0]]);
+      await t.query("update jobs set slug = $2, status = 'paused' where id = $1", [job, config.keepOpenJobs[0]]);
+      await sign(t);
+      await withdraw(t);
+      expect((await jobOf(t, 7)).status).toBe("paused");
+    }));
+
     it("stays paused while a check is missing", () => undone(async (t) => {
       await alone(t);
       await sign(t);
