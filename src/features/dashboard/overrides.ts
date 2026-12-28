@@ -8,9 +8,10 @@ export const MAX_NOTE = 2000;
 // Only label actions owned by this dashboard. Offer and interview controls belong to later phases.
 function labelFor(from: Status, to: Status) {
   if (to === "rejected" && rejectable.includes(from)) return "Reject";
+  if (to === "withdrawn" && rejectable.includes(from)) return "Withdrew";
   if (from === "screened" && to === "shortlisted") return "Shortlist";
   if (from === "shortlisted" && to === "screened") return "Undo shortlist";
-  if (from === "rejected" && to === "screened") return "Reopen";
+  if ((from === "rejected" || from === "withdrawn") && to === "screened") return "Reopen";
 }
 
 export function dashboardChoices(from: Status) {

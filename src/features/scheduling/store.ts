@@ -33,8 +33,24 @@ export interface TimeRequest {
   invite?: string;
   /** When the interviewer said no to that invite, or let the time pass. */
   refused_at?: string;
-  /** The candidate was emailed about the no. */
+  /** The candidate was emailed about the no, or about the times the interviewer offered. */
   told?: boolean;
+  /** The candidate chose these times from the calendar and the interviewer confirms one. */
+  picked?: boolean;
+  /** The interviewer can make the `proposed` times, so the candidate's choice is booked at once. */
+  offered?: boolean;
+  /** When the interviewer was reminded to answer. */
+  reminded_at?: string;
+  /** A recruiter was told that every time in this question passed without an answer. */
+  expired?: boolean;
+  /** The candidate withdrew their application here. `told` = everyone has been emailed about it. */
+  withdrew?: boolean;
+  /** The booked start time that this person gave up, by withdrawing or by sending other times. */
+  gave_up?: string;
+  /** The recruiter still has to hear about this. They do not have to do anything. */
+  tell_recruiter?: boolean;
+  /** The start time a recruiter agreed on the phone and booked. */
+  by_phone?: string;
   /** The start time that a booked interview was moved away from. */
   moved_from?: string;
   /** Start times the interviewer was asked about. Never suggested again for this request. */
@@ -139,12 +155,15 @@ export async function flagQuestion(db: Db, interviewId: string, requestId: strin
 }
 
 /** Keeps recruiter actions and reasons next to the messages they belong to. */
-export async function recordAction(t: Db, i: Interview, text: string, outcome: string) {
-  // Whatever was waiting for a recruiter has now been dealt with.
-  const settled = i.requests.map((r) => ({ ...r, needs_person: null }));
+export async function recordAction(
+  t: Db, i: Interview, text: string, outcome: string, more: Partial<TimeRequest> = {},
+  /** Messages that still wait for a recruiter after this. By default, everything has now been dealt with. */
+  stillOpen: (r: TimeRequest) => boolean = () => false,
+) {
+  const settled = i.requests.map((r) => (stillOpen(r) ? r : { ...r, needs_person: null }));
   await saveRequests(t, i.id, [...settled, {
     id: randomUUID(), from: "recruiter", text, at: new Date().toISOString(),
-    done: true, reading: null, model: null, is_mock: false, outcome, proposed: [],
+    done: true, reading: null, model: null, is_mock: false, outcome, proposed: [], ...more,
   }]);
 }
 
@@ -169,8 +188,29 @@ export async function needPerson(db: Db, interviewId: string, attention: string 
   );
 }
 
-/** The message about times that the interviewer is asked about. Notes for the recruiter are not shown to them. */
-export const askedWith = (i: Interview) => i.requests.findLast((r) => r.from === "candidate" && r.reading?.limits)?.text ?? null;
+/** The outcome of an interviewer's message that nobody needs any more. */
+export const SUPERSEDED = "Not used, because new times were sent to the candidate.";
+
+/** The times the interviewer offered, while the candidate can choose one. New times from a recruiter end it. */
+export const offerOf = (i: Pick<Interview, "requests">) => i.requests.findLast((r) => r.offered);
+
+/** What the interviewer was asked last, and whether they answered it in any way. */
+export function questionOf(i: Pick<Interview, "requests">): { question?: TimeRequest; answered: boolean } {
+  const n = i.requests.findLastIndex((r) => r.from === "candidate" && r.proposed.length > 0);
+  return { question: i.requests[n], answered: n >= 0 && i.requests.slice(n + 1).some((r) => r.from === "interviewer") };
+}
+
+/** What the candidate wrote, when the times come from their message. Notes for the recruiter are not shown to the interviewer. */
+export const askedWith = (i: Interview) => questionOf(i).question?.text || null;
+
+/** Requests such as captions or a break, in the candidate's words. Only when Claude was sure: otherwise a recruiter reads the note first. */
+export const adjustmentsOf = (i: Pick<Interview, "requests">) =>
+  i.requests.filter((r) => r.from === "candidate" && r.text && r.reading?.kind === "accommodation" && r.reading.confidence === "high" && !r.reading.problem).map((r) => r.text);
+
+/** Times the interviewer said no to. They are still free on the calendar, so they must be left out. */
+export const refusedTimes = (requests: TimeRequest[]) =>
+  requests.filter((r, n) => r.proposed.length && (r.refused_at || requests.slice(n + 1).find((next) => next.from !== "recruiter" && !next.with_booking)?.from === "interviewer"))
+    .flatMap((r) => r.proposed);
 
 /** Everything a recruiter has to look at: the current notice and every unanswered message. */
 export const openNotices = (i: Interview) =>

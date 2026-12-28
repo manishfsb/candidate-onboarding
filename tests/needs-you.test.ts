@@ -154,7 +154,7 @@ describe("who is on the list", () => {
       { ...noFeedback, status: "awaiting_interviewer", starts_at: null, ends_at: null }, { ...noFeedback, not_held_at: ago(50) }];
     const offers = [null, offer({ created_at: ago(50) }), offer({ has_letter: false, created_at: ago(50), terms: {} }), offer({ status: "sent", created_at: ago(55), sent_at: ago(50) }), offer({ status: "signed", created_at: ago(65), sent_at: ago(60), signed_at: ago(50) })];
     let seen = 0;
-    for (const status of STATUSES.filter((s) => !["onboarded", "rejected"].includes(s)))
+    for (const status of STATUSES.filter((s) => !["onboarded", "rejected", "withdrawn"].includes(s)))
       for (const screening_state of ["pending", "running", "done", "failed"] as const)
         for (const o of offers)
           for (const rounds of [[], ...states.map((s) => [interview(s)]), ...states.map((s) => [interview(), interview({ ...s, round: 2 }), interview({ ...s, round: 3 })])]) {

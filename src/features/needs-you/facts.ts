@@ -26,7 +26,7 @@ export interface Facts {
   screening_started_at: Date | null;
   score: number | null;
   threshold: number | null;
-  /** Not cancelled, first round first. */
+  /** First round first. A cancelled one is only here when something about a withdrawal still needs a person. */
   interviews: InterviewFacts[];
   offer: OfferFacts | null;
   onboarding: OnboardingFacts | null;
@@ -39,7 +39,7 @@ export interface InterviewFacts {
   id: string;
   application_id: string;
   round: number;
-  status: "awaiting_candidate" | "awaiting_interviewer" | "confirmed" | "completed";
+  status: "awaiting_candidate" | "awaiting_interviewer" | "confirmed" | "completed" | "cancelled";
   interviewer: string;
   created_at: Date;
   offered_at: Date | null;
@@ -97,9 +97,10 @@ export async function loadFacts(db: Db, now: Date): Promise<Facts[]> {
      from applications a join candidates c on c.id = a.candidate_id join jobs j on j.id = a.job_id
      left join lateral (select score, threshold from screenings where application_id = a.id order by id desc limit 1) s on true
      ${stageJoins}
-     -- Someone who is onboarded or rejected is done, unless a last step for them has failed.
-     where a.status not in ('onboarded', 'rejected')
+     -- Someone who is onboarded, rejected or withdrew is done, unless a last step for them has failed.
+     where a.status not in ('onboarded', 'rejected', 'withdrawn')
         or exists (select 1 from onboarding o where o.application_id = a.id and o.problem is not null)
+        or a.status = 'withdrawn' and exists (select 1 from interviews x where x.application_id = a.id and x.status = 'cancelled' and x.attention is not null)
      order by a.submitted_at`);
   const ids = [people.map((p) => p.id)];
   if (!people.length) return [];
@@ -114,7 +115,7 @@ export async function loadFacts(db: Db, now: Date): Promise<Facts[]> {
        from interviews i join interviewers v on v.id = i.interviewer_id
        left join interview_slots s on s.interview_id = i.id and s.status = 'confirmed'
        left join feedback f on f.interview_id = i.id
-       where i.application_id = any($1::uuid[]) and i.status <> 'cancelled' order by i.round`, ids),
+       where i.application_id = any($1::uuid[]) and (i.status <> 'cancelled' or i.attention is not null and exists (select 1 from applications a where a.id = i.application_id and a.status = 'withdrawn')) order by i.round`, ids),
     db.query<{ interview_id: string; step: StepName; tries: number }>(
       `select interview_id, step, tries from interview_steps where done_at is null and error is not null
        and interview_id in (select id from interviews where application_id = any($1::uuid[]))`, ids),

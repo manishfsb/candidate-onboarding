@@ -27,3 +27,10 @@ export async function leaveBooked(t: Db, i: Interview, booked: Slot): Promise<vo
   await t.query("update interview_slots set status = 'released', hold_event_id = $2 where id = $1", [booked.id, i.calendar_event_id]);
   await t.query("update interviews set calendar_event_id = null, meet_link = null where id = $1", [i.id]);
 }
+
+/** Why the interviewer cannot give up this booked time from their page. Null when they can, until it starts. */
+export function giveUpProblem(i: Interview, booked: Slot): string | null {
+  if (booked.starts_at <= new Date()) return "The interview has already started.";
+  if (!isPlaced(i.calendar_event_id) || booked.hold_event_id) return "The booking is still being set up. Please try again in a minute.";
+  return null;
+}

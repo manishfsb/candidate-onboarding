@@ -24,7 +24,7 @@ export interface CalendarEvent extends UpcomingEvent {
   /** The interviewer's place in the order they were added. It picks their color, so the color never changes. */
   interviewer_no: number;
   /**
-   * Held: the candidate can still choose it. Asked: the candidate chose it, and the interviewer has to confirm.
+   * Held: the candidate can still choose it. Asked: the candidate chose it, maybe with others, and the interviewer has to confirm.
    * Ended: the interview took place. Stuck: no interview is expected, but the time is still blocked.
    */
   state: "booked" | "held" | "asked" | "ended" | "stuck";

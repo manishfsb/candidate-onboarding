@@ -3,7 +3,7 @@ import { config } from "@/lib/config";
 import { zoneShort } from "./zones";
 import { addDays, clock, START_STEP, startsIn, weekdayOf, type Weekday } from "./clock";
 
-export { addDays, clock, startsIn, weekdayOf, WEEKDAYS, type Weekday } from "./clock";
+export { addDays, clock, roomFor, startsIn, weekdayOf, WEEKDAYS, type Weekday } from "./clock";
 export { isTimezone } from "./zones";
 
 /** Finding free times. Rules only: no Claude, no database, no Google. */
@@ -84,6 +84,14 @@ export function rangeOf(days: string[], timezone: string, hours: { start: number
   const end = atClock(days[days.length - 1], hours.end, timezone)!;
   return { start, end };
 }
+
+export const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000);
+
+/** The interview that starts at this moment. */
+export const timeAt = (start: Date | string): TimeRange => {
+  const from = new Date(start);
+  return { start: from, end: new Date(from.getTime() + config.scheduling.slotMinutes * 60_000) };
+};
 
 export const overlaps = (a: TimeRange, b: TimeRange) => a.start < b.end && a.end > b.start;
 

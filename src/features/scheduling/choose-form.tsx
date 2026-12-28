@@ -35,9 +35,8 @@ interface Box {
   draft: string;
   /** The last message that was sent. A new one empties the box. */
   after: string;
-}
-interface Block extends Free {
-  kind: "soon" | "later";
+  /** The times an interviewer answers about. */
+  seen?: string;
 }
 
 const dayLabel = (day: string, options: Intl.DateTimeFormatOptions) =>
@@ -59,29 +58,42 @@ export function Closed({ status, unsent, onReturn }: { status: React.ReactNode; 
   useEffect(() => title.current?.focus(), []);
   return (
     <div className={s.page}>
-      <h1 ref={title} tabIndex={-1}>No time booked yet</h1>
+      <h1 ref={title} tabIndex={-1}>No times chosen yet</h1>
       {status}
-      <p className={s.intro}>You can close this tab. To choose a time later, use the link in your email again. Free times can change, so sooner is better.</p>
+      <p className={s.intro}>You can close this tab. To choose later, use the link in your email again. Free times can change, so sooner is better.</p>
       {unsent && <p className={s.notice}>The message you wrote has not been sent. It is kept until you close this tab.</p>}
-      <button type="button" className={s.primary} onClick={onReturn}>Choose a time</button>
+      <button type="button" className={s.primary} onClick={onReturn}>Choose times</button>
     </div>
   );
 }
 
+const HEADINGS = {
+  /** A candidate sends several times, and the interviewer confirms one. */
+  choose: "Choose your interview times",
+  /** A candidate asks for one new time for a booked interview. */
+  move: "Change your interview time",
+  /** An interviewer who cannot make the candidate's times gives their own. */
+  offer: "Choose times that suit you",
+};
+
 /**
  * Interview details on the left, a week of free time on the right. Someone picks a free block and
- * then a start inside it. It shows when the interviewer is free and nothing about their meetings.
- * Later weeks open only when someone asks for them.
+ * then starts inside it. A candidate sees when the interviewer is free and nothing about their
+ * meetings. Later weeks open only when someone asks for them.
  */
-export function ChooseForm({ suggested, soon, later, firstDay, action, candidate, interviewer, title, minutes, fallbackZone, status, box, booked = null, children }: {
+export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me, other, least, most, title, minutes, fallbackZone, status, box, booked = null, back = null, children }: {
+  mode: keyof typeof HEADINGS;
   suggested: { id: string; start: string; week: number }[];
   soon: Free[];
   later: Free[];
   /** The first day of week 1. */
   firstDay: string;
   action: (state: FormState, form: FormData) => Promise<FormState>;
-  candidate: Person;
-  interviewer: Person;
+  me: Person;
+  other: Person & { role: string };
+  /** How many times they have to choose. */
+  least: number;
+  most: number;
   title: string;
   minutes: number;
   fallbackZone: string;
@@ -90,20 +102,22 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
   box: Box | null;
   /** Set when they are moving an interview that is already booked. */
   booked?: { start: string; week: number } | null;
-  children: React.ReactNode;
+  /** Names the link back to the page they came from. Without it, a candidate can close the page. */
+  back?: string | null;
+  children?: React.ReactNode;
 }) {
   const [state, submit, pending] = useActionState(action, {});
   const [open, setOpen] = useState<string | null>(null);
-  const [start, setStart] = useState<string | null>(null);
-  /** True after a click on a suggested time. Only that slot is then selected, not the block around it. */
-  const [slotOnly, setSlotOnly] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  /** They tried to choose more than `most`. */
+  const [full, setFull] = useState(false);
   const [showLater, setShowLater] = useState(false);
   const [closed, setClosed] = useState(false);
   const [week, setWeek] = useState<number | null>(booked?.week ?? null);
   const zone = useZone(fallbackZone);
   const device = useDeviceZone(fallbackZone);
   const starts = useRef<HTMLFieldSetElement>(null);
-  /** Kept here so that it survives an error or another week, and goes along with a chosen time. */
+  /** Kept here so that it survives an error or another week, and goes along with the chosen times. */
   const [typed, setTyped] = useState<{ after: string; text: string } | null>(null);
   const message = !box ? "" : typed?.after === box.after ? typed.text : box.draft;
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -113,33 +127,42 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
   const startsOf = (block: Range) => startsIn({ start: new Date(block.start), end: new Date(block.end) }, minutes).map((at) => at.toISOString())
     // Moving to the time they already have is not a choice.
     .filter((at) => at !== booked?.start);
-  const holder = (at: string, blocks: Block[]) => blocks.find((block) => startsOf(block).includes(at));
+  const holder = (at: string, blocks: Free[]) => blocks.find((block) => startsOf(block).includes(at));
 
-  const near = soon.map((block): Block => ({ ...block, kind: "soon" })).filter((block) => startsOf(block).length > 0);
+  const near = soon.filter((block) => startsOf(block).length > 0);
   // A suggested time is held, so it stays available when the rest of the calendar could not be read.
-  const alone = suggested.filter((time) => !holder(time.start, near)).map((time): Block => ({ ...interview(time.start), week: time.week, kind: "soon" }));
+  const alone = suggested.filter((time) => !holder(time.start, near)).map((time): Free => ({ ...interview(time.start), week: time.week }));
   const first = [...near, ...alone].sort((a, b) => a.start.localeCompare(b.start));
-  const extra = later.map((block): Block => ({ ...block, kind: "later" })).filter((block) => startsOf(block).length > 0);
+  const extra = later.filter((block) => startsOf(block).length > 0);
   const all = [...first, ...extra];
   const visible = showLater || !first.length ? all : first;
 
-  const chosenBlock = visible.find((block) => block.start === open);
-  const possible = chosenBlock ? startsOf(chosenBlock) : [];
-  const chosen = start && possible.includes(start) ? interview(start) : null;
-  const asks = chosenBlock?.kind === "later";
+  const openBlock = visible.find((block) => block.start === open);
+  const possible = openBlock ? startsOf(openBlock) : [];
+  // The page is read again after an error, and a time that is gone then leaves the choice.
+  const chosen = picked.filter((at) => holder(at, all)).sort();
+  const single = most === 1;
+  const touches = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) < minutes * 60_000;
+  const firstName = other.name.split(" ")[0];
   const isSuggested = (at: string) => suggested.some((time) => time.start === at);
   const text = (range: Range, named = false) => `${formatHour(range.start, zone)} to ${formatHour(range.end, zone, named)}`;
 
-  const choose = (block: Block, at?: string) => {
+  /** Adds a time or takes it out. A time that overlaps an earlier choice replaces it. */
+  const toggle = (at: string) => {
+    const others = single ? [] : chosen.filter((time) => time !== at && !touches(time, at));
+    const next = chosen.includes(at) ? chosen.filter((time) => time !== at) : [...others, at];
+    setFull(next.length > most);
+    if (next.length <= most) setPicked(next);
+  };
+  const choose = (block: Free) => {
     const only = startsOf(block);
-    setOpen(block.start);
-    setSlotOnly(at !== undefined);
-    setStart(at ?? (only.length === 1 ? only[0] : null));
+    setOpen(only.length > 1 ? block.start : null);
+    if (only.length === 1) toggle(only[0]);
   };
   // The start times appear below the calendar, so take keyboard and screen reader users there.
   useEffect(() => {
-    if (open && !slotOnly) starts.current?.focus({ preventScroll: true });
-  }, [open, slotOnly]);
+    if (open) starts.current?.focus({ preventScroll: true });
+  }, [open]);
 
   // Everything they chose or typed stays in this component, so it is there when they come back.
   if (closed)
@@ -184,10 +207,10 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
   return (
     <div className={s.scheduler}>
       <header className={s.schedulerHead}>
-        <h1>{booked ? "Change your interview time" : "Choose your interview time"}</h1>
-        {booked
-          ? <a href="?" className={s.close} aria-label="Close and keep your current time"><Icon name="x" size={20} /></a>
-          : <button type="button" className={s.close} aria-label="Close" disabled={pending || sending} onClick={() => setClosed(true)}><Icon name="x" size={20} /></button>}
+        <h1>{HEADINGS[mode]}</h1>
+        {back
+          ? <a href="?" className={s.close} aria-label={back}><Icon name="x" size={20} /></a>
+          : mode === "choose" && <button type="button" className={s.close} aria-label="Close" disabled={pending || sending} onClick={() => setClosed(true)}><Icon name="x" size={20} /></button>}
         {status}
       </header>
       <div className={s.details}>
@@ -212,11 +235,11 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
           </Detail>
           <Detail icon="video" name="Where">
             <div className={s.field}>Google Meet</div>
-            <p>The link is added when you book.</p>
+            <p>The link is in the invite.</p>
           </Detail>
           <Detail icon="users" name="People">
             <ul className={s.people}>
-              {[{ ...candidate, role: "You" }, { ...interviewer, role: "Interviewer" }].map(({ name, picture, role }) => (
+              {[{ ...me, role: "You" }, other].map(({ name, picture, role }) => (
                 <li key={role}>{picture}<strong>{name}</strong><span>{role}</span></li>
               ))}
             </ul>
@@ -228,13 +251,16 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
             {box ? (
               <form action={send} className={s.message}>
                 <input type="hidden" name="timezone" value={zone} />
+                {box.seen !== undefined && <input type="hidden" name="seen" value={box.seen} />}
                 <label htmlFor="message">{box.title}</label>
                 <p id="message-hint">{box.hint}</p>
                 <textarea ref={textarea} id="message" name="message" aria-describedby="message-hint" rows={4} maxLength={box.maxLength} required
                   placeholder={box.placeholder} value={message} onChange={(event) => setTyped({ after: box.after, text: event.target.value })} />
                 {sent.error && !sending && <p role="alert" className={s.error}>{sent.error}</p>}
-                {chosen
-                  ? message.trim() && <p role="status">This is sent to the recruiting team together with the time you chose.</p>
+                {chosen.length > 0
+                  ? message.trim() && <p role="status">{mode === "offer"
+                      ? "Only your chosen times are sent. Clear them to send this message instead."
+                      : "This is sent to the recruiting team together with your choice."}</p>
                   : <button type="submit" disabled={sending} className={s.secondary}>{sending ? "Sending..." : "Send"}</button>}
               </form>
             ) : children}
@@ -268,8 +294,8 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
             <div key={day} className={s.day} style={{ height, backgroundSize: `100% ${60 * PX}px` }}>
               {jumps.map((hour) => <i key={hour} className={s.jump} style={{ top: y(hour * 60) }} />)}
               {visible.flatMap((block) => on(day, block).map(({ n, style }) => (
-                <button key={`${block.start}-${n}`} type="button" className={`${s.block} ${s[block.kind]}`} style={style}
-                  aria-pressed={open === block.start && !slotOnly} onClick={() => choose(block)} suppressHydrationWarning
+                <button key={`${block.start}-${n}`} type="button" className={s.block} style={style}
+                  aria-pressed={open === block.start || startsOf(block).some((at) => chosen.includes(at) && !isSuggested(at))} onClick={() => choose(block)} suppressHydrationWarning
                   // The part after midnight belongs to the same block, so it is announced once.
                   {...(n > 0 ? { "aria-hidden": true, tabIndex: -1 } : { "aria-label": `${formatDay(block.start, zone)}, free ${text(block, true)}` })}>
                   {style.height >= 30 && !covered(day, style.top) && <span aria-hidden="true" suppressHydrationWarning>{shortLabel(block)}</span>}
@@ -277,8 +303,8 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
               )))}
               {suggested.flatMap((time) => on(day, interview(time.start)).map(({ n, style }) => (
                 <button key={`${time.id}-${n}`} type="button" className={s.suggested} style={style} suppressHydrationWarning
-                  aria-pressed={slotOnly && chosen?.start === time.start}
-                  onClick={() => choose(holder(time.start, first)!, time.start)}
+                  aria-pressed={chosen.includes(time.start)}
+                  onClick={() => { setOpen(null); toggle(time.start); }}
                   {...(n > 0 ? { "aria-hidden": true, tabIndex: -1 } : { "aria-label": `Suggested time, ${formatDay(time.start, zone)}, ${text(interview(time.start), true)}` })}>
                   {style.height >= 30 && <span aria-hidden="true" suppressHydrationWarning>{shortLabel(interview(time.start))}</span>}
                 </button>
@@ -288,19 +314,18 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
                   {n === 0 && <span><span className="sr-only">Your current time, </span>{shortLabel(interview(booked.start))}</span>}
                 </div>
               ))}
-              {chosen && on(day, chosen).map(({ n, style }) => (
-                <div key={n} className={s.chosen} style={style} aria-hidden="true" suppressHydrationWarning>
-                  {n === 0 && <span>{shortLabel(chosen)}</span>}
+              {chosen.flatMap((at) => on(day, interview(at)).map(({ n, style }) => (
+                <div key={`${at}-${n}`} className={s.chosen} style={style} aria-hidden="true" suppressHydrationWarning>
+                  {n === 0 && <span>{shortLabel(interview(at))}</span>}
                 </div>
-              ))}
+              )))}
             </div>
           ))}
         </div>
         <ul className={s.key}>
           {booked && shown(interview(booked.start)) && <li className={s.keyCurrent}>Your current time</li>}
           {suggested.some((time) => shown(interview(time.start))) && <li className={s.keySuggested}>Suggested times</li>}
-          {first.some(shown) && <li className={s.keyFree}>{booked ? "Available times" : "Other available times"}</li>}
-          {visible.some((block) => block.kind === "later" && shown(block)) && <li className={s.keyLater}>{interviewer.name} has to confirm</li>}
+          {visible.some(shown) && <li className={s.keyFree}>{suggested.length ? "Other available times" : mode === "offer" ? "Free on your calendar" : "Available times"}</li>}
         </ul>
         {(hasMore || noneFits) && (
           <div className={s.later}>
@@ -308,12 +333,12 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
               <input type="checkbox" checked={showLater} onChange={(event) => {
                 setShowLater(event.target.checked);
                 if (event.target.checked) setWeek(extra[0].week);
-                else if (asks) setOpen(null);
+                else setOpen(null);
               }} />
-              Couldn’t find a time that works for you?
+              {single ? "Couldn’t find a time that works for you?" : "Couldn’t find enough times that work for you?"}
             </label>}
-            {showLater && <p>Pick a time from the additional 2 weeks. {interviewer.name} has to confirm a time there before it is booked.</p>}
-            {noneFits && (
+            {showLater && <p>The calendar now also shows the 2 weeks after that.</p>}
+            {noneFits && mode !== "offer" && (
               <div className={s.caution}>
                 <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M12 3 2 20h20ZM12 10v4m0 3v.01" />
@@ -331,18 +356,17 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
       <form action={submit} className={s.foot}>
         <input type="hidden" name="timezone" value={zone} />
         <input type="hidden" name="message" value={message} />
-        {booked && <input type="hidden" name="move" value="1" />}
-        {/* A suggested time has an id because it is held. The others are sent as their start. */}
-        <input type="hidden" name="slot" value={chosen ? (suggested.find((time) => time.start === chosen.start)?.id ?? chosen.start) : ""} />
-        {!slotOnly && possible.length > 1 && chosenBlock && (
+        {mode === "move" && <input type="hidden" name="move" value="1" />}
+        {chosen.map((at) => <input key={at} type="hidden" name="slot" value={at} />)}
+        {possible.length > 1 && openBlock && (
           <fieldset ref={starts} tabIndex={-1} className={s.starts} suppressHydrationWarning>
             <legend>
-              <strong>{formatDay(chosenBlock.start, zone)}</strong>. Choose when your {minutes}-minute interview starts:
+              <strong>{formatDay(openBlock.start, zone)}</strong>. {single ? `Choose when your ${minutes}-minute interview starts:` : `Choose one or more starts for the ${minutes}-minute interview:`}
             </legend>
             <div>
               {possible.map((at) => (
                 <label key={at} className={isSuggested(at) ? s.startSuggested : undefined}>
-                  <input type="radio" name="start" checked={start === at} onChange={() => setStart(at)}
+                  <input type={single ? "radio" : "checkbox"} name="start" checked={chosen.includes(at)} onChange={() => toggle(at)}
                     aria-label={`${text(interview(at))}${isSuggested(at) ? ", suggested" : ""}`} />
                   <span aria-hidden="true">{formatHour(at, zone)}</span>
                 </label>
@@ -350,19 +374,27 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
             </div>
           </fieldset>
         )}
+        {chosen.length > 0 && (
+          <ul className={s.picks} aria-label={single ? "Your new time" : "Times you chose"}>
+            {chosen.map((at) => (
+              <li key={at} suppressHydrationWarning>
+                <span>{formatDay(at, zone)} <strong>{text(interview(at), true)}</strong></span>
+                <button type="button" onClick={() => toggle(at)} aria-label={`Remove ${formatDay(at, zone)}, ${text(interview(at))}`}><Icon name="x" size={13} /></button>
+              </li>
+            ))}
+          </ul>
+        )}
         <p aria-live="polite">
           {state.error && !pending ? <span role="alert" className={s.footError}>{state.error}</span>
-            : chosen ? (
-              <span className={s.summary} suppressHydrationWarning>
-                <Icon name="calendar" size={22} />
-                <span>{formatDay(chosen.start, zone)} <strong>{text(chosen, true)}</strong></span>
-              </span>
-            )
-            : chosenBlock ? "No start time chosen yet" : "Choose a free block in the calendar, then a start time."}
+            : full ? <span className={s.footError}>You can choose at most {most} times. Remove one first.</span>
+            : !chosen.length && openBlock ? "Now choose when it starts."
+            : single ? (chosen.length ? `${other.name} has to confirm it. Your current time stays booked until then.` : "Choose a free block in the calendar, then a start time.")
+            : chosen.length < least ? <><strong>{chosen.length} of {least} chosen.</strong> {chosen.length ? `Choose ${least - chosen.length} more.` : `Choose ${least === most ? least : `${least} to ${most}`} times in the calendar.`}</>
+            : mode === "offer" ? `${firstName} chooses one of these, and it is booked at once.` : `${other.name} confirms one of these, and you get the invite.`}
         </p>
-        <button type="button" className={s.secondary} disabled={!chosenBlock || pending} onClick={() => setOpen(null)}>Clear</button>
-        <button type="submit" className={s.primary} disabled={!chosen || pending}>
-          {pending ? "Saving..." : asks ? `Ask ${interviewer.name.split(" ")[0]} to confirm` : booked ? "Move to this time" : "Confirm this time"}
+        <button type="button" className={s.secondary} disabled={(!chosen.length && !openBlock) || pending} onClick={() => { setOpen(null); setPicked([]); setFull(false); }}>Clear</button>
+        <button type="submit" className={s.primary} disabled={chosen.length < least || pending}>
+          {pending ? "Sending..." : single ? `Ask ${firstName} to confirm` : `Send ${chosen.length > 1 ? `${chosen.length} times` : chosen.length ? "this time" : "times"} to ${firstName}`}
         </button>
       </form>
     </div>
