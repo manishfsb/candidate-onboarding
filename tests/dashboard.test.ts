@@ -151,6 +151,27 @@ describe("dashboard navigation", () => {
     expect(await state()).toEqual([]);
   });
 
+  it("gives each interviewer one color, on the blocks and in the legend, that a new interviewer does not change", async () => {
+    const numbers = async () => new Map((await calendarEvents()).map((event) => [event.interviewer, event.interviewer_no]));
+    const before = await numbers();
+    expect(before.size).toBeGreaterThan(1);
+    expect(new Set(before.values()).size).toBe(before.size);
+    await db.query("insert into interviewers (name, email, created_at) values ('Aaron New', 'aaron.new@example.com', now() + interval '1 minute')");
+    expect(await numbers()).toEqual(before);
+
+    // Two interviewers with a time at the same moment.
+    const [first] = (await calendarEvents()).filter((event) => event.state === "held");
+    const [other] = await db.query<{ id: string }>("select id from interviews where interviewer_id <> $1 limit 1", [first.interviewer_id]);
+    await db.query("update interview_slots set status = 'released' where interviewer_id = (select interviewer_id from interviews where id = $1)", [other.id]);
+    await db.query("insert into interview_slots (interview_id, interviewer_id, starts_at, ends_at, status) select id, interviewer_id, $2, $3, 'held' from interviews where id = $1", [other.id, first.starts_at, first.ends_at]);
+    query.set("week", first.starts_at.toISOString().slice(0, 10));
+    const html = renderToStaticMarkup(await Events());
+    const colors = (tag: string) => new Set([...html.matchAll(new RegExp(`<${tag} [^>]*data-color="(\\d)"[^>]*><b[^>]*>([A-Z]+)</b>`, "g"))].map(([, color, initials]) => `${initials} ${color}`));
+    expect(colors("li").size).toBeGreaterThan(1);
+    expect(colors("a")).toEqual(colors("li"));
+    expect(new Set([...colors("li")].map((entry) => entry.split(" ")[1])).size).toBe(colors("li").size);
+  });
+
   it("offers a call on the profile without showing the number", async () => {
     expect(await profile(205)).not.toContain("tel:");
     await db.query("update applications set phone = '+1 (555) 010-0142' where id = $1", [id(205)]);
