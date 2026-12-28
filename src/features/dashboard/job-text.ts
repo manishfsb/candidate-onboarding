@@ -1,18 +1,14 @@
 import { z } from "zod";
 import { untrusted } from "@/features/screening/prompt";
 import { generateObject } from "@/lib/adapters/ai";
+import type { JobText } from "./job-limits";
 
 /** Far longer than any posting. The longest one on the careers page has about 9,000 characters. */
 export const MAX_JOB_TEXT = 20_000;
 /** Longer lines are split into sentences, for text that lost its line breaks. */
 const LONG_LINE = 300;
-
-/** The fields that Claude can fill in, with the limits of the form. */
-export const JOB_TEXT_FIELDS = {
-  title: 150, team: 80, location: 250, experience_level: 120, summary: 5000, responsibilities: 12000, requirements: 12000,
-} as const;
-export type JobTextField = keyof typeof JOB_TEXT_FIELDS;
-export type JobText = Record<JobTextField, string>;
+/** A longer line is a sentence that mentions the job, not its title. */
+const TITLE_LINE = 150;
 
 export interface ReadJob {
   /** Empty means that the text does not say it. */
@@ -71,17 +67,37 @@ export function jobLines(text: string): Line[] {
 
 const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
-const isHeading = (line: string) => words(line).length <= 6 && !/[.!?…]$/.test(line);
+/** Headings that people put above the introduction. Any other short line can be a real summary. */
+const isHeading = (line: string) =>
+  /^(about (the|this|your) \p{L}+|(the |your |our )?(job|role|position|opportunity|mission)|(job |role |position )?(overview|summary|description|purpose)|introduction)\s*[:?]?$/iu.test(line);
+
+/** The same words as they are in the text. Claude's own spelling is never used, because "C++" and "C#" have the same words. */
+function inSource(value: string | null, lines: string[]): string {
+  const wanted = words(value ?? "");
+  if (!wanted.length) return "";
+  // The symbols after the last word belong to it: "C#", "5+", "(Night Shift)".
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${wanted.join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])[+#%]*`, "iu");
+  for (const line of lines) {
+    const found = pattern.exec(line);
+    if (!found) continue;
+    const closes = found[0].split("(").length > found[0].split(")").length && line[found.index + found[0].length] === ")";
+    return found[0] + (closes ? ")" : "");
+  }
+  return "";
+}
+
+/** Words that only name a field, as in "Department: Finance". */
+const LABELS = new Set(["title", "job", "position", "role", "team", "department", "location", "locations", "based", "in", "or", "and", "experience", "level"]);
 
 /** Only what the text really says gets into the form. */
 export function checkReading(reading: Reading, lines: string[]): Omit<ReadJob, "isMock"> {
-  const all = words(lines.join("\n"));
-  const together = ` ${all.join(" ")} `;
-  const copied = (value: string | null, max: number) =>
-    value && words(value).length && value.trim().length <= max && together.includes(` ${words(value).join(" ")} `) ? value.trim() : "";
+  const all = new Set(words(lines.join("\n")));
   // A location can combine two places in the text, such as "Berlin" and "Hybrid". Every word still has to be there.
   const place = reading.location?.trim() ?? "";
-  const location = words(place).length && place.length <= JOB_TEXT_FIELDS.location && words(place).every((word) => all.includes(word)) ? place : "";
+  const location = inSource(place, lines) || (words(place).every((word) => all.has(word)) ? place : "");
+  // Claude sometimes leaves out the middle of a long title. The line it comes from is then the title.
+  const named = words(reading.title ?? "");
+  const titleLine = (named.length && lines.find((line) => line.length <= TITLE_LINE && named.every((word) => words(line).includes(word)))) || "";
 
   const used = new Set<number>();
   /** In the order of the text. A line can be in one field only. */
@@ -92,19 +108,21 @@ export function checkReading(reading: Reading, lines: string[]): Omit<ReadJob, "
   const niceToHave = take(reading.nice_to_have);
   const requirements = take(reading.requirements).join("\n");
   const responsibilities = take(reading.responsibilities).join("\n");
-  // A heading such as "About the role" is not part of the text below it.
   const summary = take(reading.summary.filter((n) => !isHeading(lines[n - 1] ?? ""))).join("\n");
-  // Claude sometimes leaves out the middle of a long title. The line it comes from is then the title.
-  const named = words(reading.title ?? "");
-  const titleLine = (named.length && lines.find((line) => line.length <= JOB_TEXT_FIELDS.title && named.every((word) => words(line).includes(word)))) || "";
-  const fields: JobText = {
-    title: copied(reading.title, JOB_TEXT_FIELDS.title) || titleLine,
-    team: copied(reading.team, JOB_TEXT_FIELDS.team),
+  const short = {
+    title: inSource(reading.title, lines) || titleLine,
+    team: inSource(reading.team, lines),
     location,
-    experience_level: copied(reading.experience, JOB_TEXT_FIELDS.experience_level),
-    summary, responsibilities, requirements,
+    experience_level: inSource(reading.experience, lines),
   };
-  return { fields, niceToHave, unused: lines.filter((line, i) => !used.has(i + 1) && line !== fields.title) };
+  // A line such as "Finance team | Chicago" is used up when nothing is left of it but the name of a field.
+  const inShort = new Set(Object.values(short).flatMap(words));
+  const usedUp = (line: string) => words(line).every((word) => inShort.has(word) || LABELS.has(word));
+  return {
+    fields: { ...short, summary, responsibilities, requirements },
+    niceToHave,
+    unused: lines.filter((line, i) => !used.has(i + 1) && !usedUp(line)),
+  };
 }
 
 export async function readJobText(text: string): Promise<ReadJob> {
@@ -135,12 +153,18 @@ function mockReading(lines: string[]): Reading {
     [/about|why|offer|benefit|compensation/i, null],
   ] as const;
   const reading: Reading = { jobs: 0, title: lines[0] ?? null, team: null, location: null, experience: null, summary: [], responsibilities: [], requirements: [], nice_to_have: [] };
+  const seen = new Set<string>();
   let into: "summary" | "responsibilities" | "requirements" | "nice_to_have" | null = null;
   for (const [i, line] of lines.entries()) {
     const label = /^(team|department|location|experience):\s*(.+)$/i.exec(line);
     const heading = line.length < 45 && !/[.;]$/.test(line) && HEADINGS.find(([pattern]) => pattern.test(line));
     if (label) reading[label[1].toLowerCase() === "location" ? "location" : label[1].toLowerCase() === "experience" ? "experience" : "team"] = label[2];
-    else if (heading) into = heading[1];
+    else if (heading) {
+      into = heading[1];
+      // The same heading twice is probably a second job.
+      if (seen.has(line.toLowerCase())) return { ...reading, jobs: 2 };
+      seen.add(line.toLowerCase());
+    }
     else if (i && into) reading[into].push(i + 1);
   }
   if (reading.responsibilities.length || reading.requirements.length) reading.jobs = 1;

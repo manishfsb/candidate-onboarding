@@ -9,6 +9,7 @@ import { beginResearch } from "@/features/screening";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { STATUS_LABELS, STATUSES, transition, type Status } from "@/lib/status";
+import { JOB_LABELS, JOB_LIMITS, type JobTextField } from "./job-limits";
 import { JobTextError, readJobText, type ReadJob } from "./job-text";
 import { dashboardChoices, MAX_NOTE } from "./overrides";
 
@@ -76,17 +77,17 @@ export async function readJob(text: string): Promise<ReadJob | { error: string }
 
 const posting = z.object({
   requestId: z.uuid(),
-  title: z.string().trim().min(1).max(150),
-  team: z.string().trim().min(1).max(80),
-  location: z.string().trim().min(1).max(250),
-  experience_level: z.string().trim().min(1).max(120),
+  title: z.string().trim().min(1).max(JOB_LIMITS.title),
+  team: z.string().trim().min(1).max(JOB_LIMITS.team),
+  location: z.string().trim().min(1).max(JOB_LIMITS.location),
+  experience_level: z.string().trim().min(1).max(JOB_LIMITS.experience_level),
   interview_rounds: z.enum(["1", "2", "3"]),
   interviewer_1: z.uuid(),
   interviewer_2: z.uuid().or(z.literal("")),
   interviewer_3: z.uuid().or(z.literal("")),
-  summary: z.string().trim().min(1).max(5000),
-  responsibilities: z.string().trim().min(1).max(12000),
-  requirements: z.string().trim().min(1).max(12000),
+  summary: z.string().trim().min(1).max(JOB_LIMITS.summary),
+  responsibilities: z.string().trim().min(1).max(JOB_LIMITS.responsibilities),
+  requirements: z.string().trim().min(1).max(JOB_LIMITS.requirements),
 });
 
 type PublishError = { error: string; fields: Record<string, string> };
@@ -95,7 +96,11 @@ export async function publishJob(_: PublishError | null, form: FormData): Promis
   await requireAdmin();
   const fields = Object.fromEntries(Object.keys(posting.shape).map(key => [key, String(form.get(key) ?? "")]));
   const input = posting.safeParse(fields);
-  if (!input.success) return { error: "Complete every field with a valid value.", fields };
+  if (!input.success) {
+    const long = (Object.keys(JOB_LIMITS) as JobTextField[]).find((name) => fields[name].trim().length > JOB_LIMITS[name]);
+    if (long) return { error: `${JOB_LABELS[long]} is too long. Shorten it to ${JOB_LIMITS[long].toLocaleString("en-US")} characters.`, fields };
+    return { error: "Complete every field with a valid value.", fields };
+  }
   const job = input.data;
   // Fields of rounds that were switched off again are ignored.
   const interviewers = [job.interviewer_1, job.interviewer_2, job.interviewer_3].slice(0, Number(job.interview_rounds));

@@ -439,6 +439,9 @@ describe("job creation", () => {
       interviewer_3: id(2),
     })) form.set(key,value);
     expect(await publishJob(null, form)).toMatchObject({ error: "Choose an interviewer for every round." });
+    form.set("summary", "a".repeat(5001));
+    expect(await publishJob(null, form)).toMatchObject({ error: "Summary is too long. Shorten it to 5,000 characters." });
+    form.set("summary", "Build tools");
     form.set("interviewer_2", id(1));
     for (let i=0;i<2;i++) await expect(publishJob(null,form)).rejects.toThrow("redirect /admin/candidates");
     expect(await db.query("select title, responsibilities, interview_rounds from jobs where id = $1",[id(800)]))

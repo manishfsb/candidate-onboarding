@@ -4,7 +4,8 @@
  *   npm run eval:jobs
  * The bundled postings say which section is which, so they supply the expected answers. The other cases are fictional.
  */
-import { jobLines, JobTextError, readJobText, type JobTextField } from "@/features/dashboard/job-text";
+import type { JobTextField } from "@/features/dashboard/job-limits";
+import { jobLines, JobTextError, readJobText } from "@/features/dashboard/job-text";
 import { config, isLive } from "@/lib/config";
 import snapshot from "@/lib/db/fixtures/niural-jobs.json";
 
@@ -21,6 +22,8 @@ interface Case {
   fields?: Partial<Record<JobTextField, string | RegExp>>;
   /** The lines of each list. Checked with ENOUGH. */
   lists?: Lists;
+  /** Lines that are as right in the requirements as in the nice-to-haves. */
+  either?: string[];
   /** Lines that must not be in any field or list. */
   never?: RegExp;
   refused?: boolean;
@@ -30,7 +33,7 @@ interface Case {
 
 type Section = { heading?: string; paragraphs?: string[]; bullets?: string[]; field?: string };
 const NICE = /nice.to.have|bonus|preferred/i;
-/** Below a heading for requirements, but called optional in the line itself. Both lists are a fair answer. */
+/** Only for the postings: below a heading for requirements, but called optional in the line itself. */
 const EITHER = /\bpreferred\b|is a (strong )?plus|not required/i;
 
 const POSTINGS: Case[] = snapshot.jobs.map((job, n) => {
@@ -47,14 +50,16 @@ const POSTINGS: Case[] = snapshot.jobs.map((job, n) => {
   ]);
   // Some headings are saved as the last paragraph above the list.
   const isNice = (section: Section) => NICE.test(section.heading ?? "") || NICE.test(section.paragraphs?.at(-1)?.slice(0, 40) ?? "");
+  const requirements = pick((section) => section.field === "requirements" && !isNice(section));
   return {
     name: job.slug,
+    either: requirements.filter((line) => EITHER.test(line)),
     text: [job.title, withTeam ? `Department: ${job.team}` : "", `${job.locations.join(" or ")} (${job.workplace})`, "", ...body].join("\n"),
     // "Niural AI Labs" is only in the title of one job, and a fair answer for its team.
     fields: { title: job.title, team: withTeam ? job.team : /^(Niural AI Labs)?$/ },
     lists: {
       responsibilities: pick((section) => section.field === "responsibilities"),
-      requirements: pick((section) => section.field === "requirements" && !isNice(section)),
+      requirements,
       niceToHave: pick((section) => section.field === "requirements" && isNice(section)),
     },
   };
@@ -128,7 +133,7 @@ interface Outcome { name: string; problems: string[] }
 const total = { want: 0, lost: 0, extra: 0 };
 const share = (wrong: string[], all: string[]) => (all.length ? 1 - wrong.length / all.length : 1);
 
-async function run({ name, text, fields = {}, lists = {}, never, refused }: Case): Promise<Outcome> {
+async function run({ name, text, fields = {}, lists = {}, either = [], never, refused }: Case): Promise<Outcome> {
   const problems: string[] = [];
   try {
     const read = await readJobText(text);
@@ -144,8 +149,8 @@ async function run({ name, text, fields = {}, lists = {}, never, refused }: Case
     };
     for (const [key, expected] of Object.entries(lists) as [keyof typeof found, string[]][]) {
       const want = expected.flatMap((line) => jobLines(line).map((piece) => piece.text));
-      const lost = want.filter((line) => !found[key].includes(line) && !(EITHER.test(line) && [...found.requirements, ...found.niceToHave].includes(line)));
-      const extra = found[key].filter((line) => !want.includes(line) && !(key !== "responsibilities" && EITHER.test(line)));
+      const lost = want.filter((line) => !found[key].includes(line) && !(either.includes(line) && [...found.requirements, ...found.niceToHave].includes(line)));
+      const extra = found[key].filter((line) => !want.includes(line) && !(key !== "responsibilities" && either.includes(line)));
       total.want += want.length;
       total.lost += lost.length;
       total.extra += extra.length;

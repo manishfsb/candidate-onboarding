@@ -60,7 +60,7 @@ describe("what gets into the form", () => {
       summary: [at("About the role"), at("You will")], responsibilities: [at("Answer"), at("Run"), at("Run")], requirements: [at("3+")], nice_to_have: [at("Knowledge")],
     }, lines);
     expect(fields).toEqual({
-      title: "Payroll Analyst (Night Shift)", team: "Finance", location: "Chicago, IL (Hybrid)", experience_level: "3+ years",
+      title: "Payroll Analyst (Night Shift)", team: "Finance", location: "Chicago, IL - Hybrid", experience_level: "3+ years",
       summary: "You will keep payroll correct for 2,000 people.",
       responsibilities: "Run payroll twice a month.\nAnswer questions from managers.", requirements: "3+ years in payroll",
     });
@@ -74,6 +74,32 @@ describe("what gets into the form", () => {
       ...nothing, title: "Chief Executive Officer", team: "Engineering", location: "Boston (Hybrid)", experience: "5+ years", requirements: [0, -1, 99],
     }, lines);
     expect(Object.values(fields).join("")).toBe("");
+  });
+
+  it("copies symbols from the text and never from Claude", () => {
+    const text = ["C++ Developer (Core)", "Berlin or Remote", "5+ years with C#", "R&D team"];
+    const read = (answer: object) => checkReading({ ...nothing, ...answer }, text).fields;
+    expect(read({ title: "C# Developer", experience: "5 years", team: "R/D" })).toMatchObject({ title: "C++ Developer", experience_level: "5+ years", team: "R&D" });
+    expect(read({ title: "c developer core", experience: "years with C" })).toMatchObject({ title: "C++ Developer (Core)", experience_level: "years with C#" });
+    // "15 years" does not say "5 years".
+    expect(checkReading({ ...nothing, experience: "5 years" }, ["15 years in sales"]).fields.experience_level).toBe("");
+  });
+
+  it("keeps a short summary and drops only the heading above it", () => {
+    const text = ["Payroll Lead", "About the role", "You will lead payroll operations"];
+    const { fields, unused } = checkReading({ ...nothing, title: "Payroll Lead", summary: [2, 3] }, text);
+    expect(fields.summary).toBe("You will lead payroll operations");
+    expect(unused).toEqual(["About the role"]);
+  });
+
+  it("does not list a line as unused when a short field already has all of it", () => {
+    const text = ["Analyst", "Team: Finance", "Location: Chicago", "Finance has a dog"];
+    expect(checkReading({ ...nothing, title: "Analyst", team: "Finance", location: "Chicago" }, text).unused).toEqual(["Finance has a dog"]);
+  });
+
+  it("keeps a text that is too long, so that the recruiter can shorten it", () => {
+    const text = Array.from({ length: 30 }, (_, n) => `${n} ${"word ".repeat(40)}end.`);
+    expect(checkReading({ ...nothing, summary: text.map((_, n) => n + 1) }, text).fields.summary.length).toBeGreaterThan(5000);
   });
 
   it("uses the whole line when Claude shortens the title", () => {
@@ -93,6 +119,10 @@ describe("reading a pasted job description", () => {
       isMock: true, niceToHave: ["Knowledge of Python"],
       fields: { title: "Payroll Analyst (Night Shift)", team: "Finance", location: "", requirements: "3+ years in payroll" },
     });
+  });
+
+  it("does not mix two jobs without a Claude key", async () => {
+    expect(await readJob("Analyst\nRequirements\nSQL\nDesigner\nRequirements\nFigma")).toEqual({ error: expect.stringContaining("more than one job") });
   });
 
   it("keeps the text inside its tag", async () => {

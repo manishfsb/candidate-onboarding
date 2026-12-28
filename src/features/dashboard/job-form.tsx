@@ -7,7 +7,8 @@ import type { Job } from "@/features/portal/jobs";
 import { publishJob, readJob } from "./actions";
 import { Icon } from "./icons";
 import j from "./job-form.module.css";
-import type { JobText, JobTextField } from "./job-text";
+import { JOB_LABELS, JOB_LIMITS, type JobText, type JobTextField } from "./job-limits";
+import type { ReadJob } from "./job-text";
 import s from "./workspace.module.css";
 
 export type JobFields = Omit<Job, "id" | "slug" | "status"> & {
@@ -23,8 +24,16 @@ interface Props {
   requestId: string;
 }
 
-const SHORT = [["title", "Job title", 150], ["team", "Team", 80], ["location", "Location", 250], ["experience_level", "Experience", 120]] as const;
-const LISTS = [["responsibilities", "Responsibilities"], ["requirements", "Requirements"]] as const;
+const SHORT = ["title", "team", "location", "experience_level"] as const;
+const LISTS = ["responsibilities", "requirements"] as const;
+
+interface Draft {
+  text: JobText;
+  /** What Claude found, if it filled in this text. */
+  read: ReadJob | null;
+  /** The form before that, for Undo. */
+  previous: Draft | null;
+}
 
 const textOf = (defaults?: JobFields): JobText => ({
   title: defaults?.title ?? "", team: defaults?.team ?? "", location: defaults?.location ?? "",
@@ -36,13 +45,14 @@ export function JobForm({ people, defaults, requestId }: Props) {
   const [state, action, pending] = useActionState(publishJob, null);
   const [rounds, setRounds] = useState(Number(defaults?.interview_rounds ?? 1));
   const [interviewers, setInterviewers] = useState(ROUNDS.map((_, i) => defaults?.interviewers[i] ?? ""));
-  /** `before` is what the form held until Claude filled it in. */
-  const [{ text, before }, setForm] = useState<{ text: JobText; before: JobText | null }>({ text: textOf(defaults), before: null });
+  const [draft, setDraft] = useState<Draft>({ text: textOf(defaults), read: null, previous: null });
+  const { text, read, previous } = draft;
   const [pasted, setPasted] = useState("");
-  const [read, fill, reading] = useActionState(async () => {
+  const [failed, fill, reading] = useActionState(async () => {
     const result = await readJob(pasted).catch(() => ({ error: "Could not reach the server. Check your connection and try again." }));
-    if ("fields" in result) setForm((current) => ({ text: result.fields, before: current.text }));
-    return result;
+    if ("error" in result) return result.error;
+    setDraft((current) => ({ text: result.fields, read: result, previous: current }));
+    return null;
   }, null);
 
   /** React empties the dropdowns after an action, also when publishing failed. Sending the form this way keeps them. */
@@ -53,45 +63,50 @@ export function JobForm({ people, defaults, requestId }: Props) {
   };
 
   const field = (name: JobTextField) => ({
-    name, required: true, value: text[name],
+    name, required: true, maxLength: JOB_LIMITS[name], value: text[name],
+    // Claude's answer replaces the text, so nothing can be typed that would be lost.
+    readOnly: reading,
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       const { value } = e.target;
-      setForm((current) => ({ ...current, text: { ...current.text, [name]: value } }));
+      setDraft((current) => ({ ...current, text: { ...current.text, [name]: value } }));
     },
   });
-  const missing = (name: JobTextField) => before && !text[name].trim() && <em className={j.missing}>Missing in your text</em>;
-  const filled = before && read && "fields" in read ? read : null;
+  const missing = <em className={j.missing}>Missing in your text</em>;
+  const label = (name: JobTextField, hint = "") => <span>{JOB_LABELS[name]}{hint} {read && !text[name].trim() && missing}
+    {text[name].length > JOB_LIMITS[name] && <em className={j.missing}>
+      Too long: {text[name].length.toLocaleString("en-US")} of {JOB_LIMITS[name].toLocaleString("en-US")} characters</em>}
+  </span>;
 
   return <>
     <form className={`${s.editor} ${j.paste}`} action={fill}>
       <label>Paste a job description
-        <textarea rows={6} required value={pasted} onChange={e => setPasted(e.target.value)} aria-describedby="paste-hint"/>
+        <textarea rows={6} required readOnly={reading} value={pasted} onChange={e => setPasted(e.target.value)} aria-describedby="paste-hint"/>
       </label>
       <div className={j.row}>
         <button className={s.blue} disabled={reading}><Icon name="spark" size={16}/>{reading ? "Reading…" : "Fill in the form"}</button>
         <p id="paste-hint">Claude sorts your text into the fields below, word for word. Nothing is published yet.</p>
       </div>
-      {read && "error" in read && !reading && <p role="alert">{read.error}</p>}
+      {failed && !reading && <p role="alert">{failed}</p>}
       <div role="status">
-        {filled && !reading && <p className={j.row}>
-          <Icon name="check" size={16}/>The form is filled in. {filled.isMock && <MockLabel/>}
-          <button type="button" className={s.outline} onClick={() => setForm({ text: before!, before: null })}>Undo</button>
+        {read && !reading && <p className={j.row}>
+          <Icon name="check" size={16}/>The form is filled in. {read.isMock && <MockLabel/>}
+          <button type="button" className={s.outline} onClick={() => previous && setDraft(previous)}>Undo</button>
         </p>}
       </div>
-      {filled && !reading && filled.niceToHave.length > 0 && <details open>
-        <summary>Nice-to-haves ({filled.niceToHave.length}). The form has no field for these yet</summary>
-        <ul>{filled.niceToHave.map((line, n) => <li key={n}>{line}</li>)}</ul>
-      </details>}
-      {filled && !reading && filled.unused.length > 0 && <details>
-        <summary>Not used in the form ({filled.unused.length} {filled.unused.length === 1 ? "line" : "lines"})</summary>
-        <ul>{filled.unused.map((line, n) => <li key={n}>{line}</li>)}</ul>
+      {read && (read.niceToHave.length > 0 ? <details open>
+        <summary>Nice-to-haves ({read.niceToHave.length}). The form has no field for these yet</summary>
+        <ul>{read.niceToHave.map((line, n) => <li key={n}>{line}</li>)}</ul>
+      </details> : <p className={j.none}>Nice-to-haves {missing}</p>)}
+      {read && read.unused.length > 0 && <details>
+        <summary>Not used in the form ({read.unused.length} {read.unused.length === 1 ? "line" : "lines"})</summary>
+        <ul>{read.unused.map((line, n) => <li key={n}>{line}</li>)}</ul>
       </details>}
     </form>
 
     <form className={s.editor} action={action} onSubmit={submit}>
       <input type="hidden" name="requestId" value={requestId} />
       <div className={s.pair}>
-        {SHORT.map(([name, label, max]) => <label key={name}><span>{label} {missing(name)}</span><input maxLength={max} {...field(name)}/></label>)}
+        {SHORT.map(name => <label key={name}>{label(name)}<input {...field(name)}/></label>)}
         <label>Interview rounds<select name="interview_rounds" value={rounds}
           onChange={e => setRounds(Number(e.target.value))}>
           {ROUNDS.map((_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
@@ -104,9 +119,9 @@ export function JobForm({ people, defaults, requestId }: Props) {
           </select>
         </label>)}
       </div>
-      <label><span>Summary {missing("summary")}</span><textarea rows={3} maxLength={5000} {...field("summary")}/></label>
-      {LISTS.map(([name, label]) => <label key={name}><span>{label} (one per line) {missing(name)}</span>
-        <textarea rows={before ? 10 : 5} maxLength={12000} {...field(name)}/>
+      <label>{label("summary")}<textarea rows={3} {...field("summary")}/></label>
+      {LISTS.map(name => <label key={name}>{label(name, " (one per line)")}
+        <textarea rows={read ? 10 : 5} {...field(name)}/>
       </label>)}
       {state && <p role="alert">{state.error}</p>}
       <div className={s.inline}>
