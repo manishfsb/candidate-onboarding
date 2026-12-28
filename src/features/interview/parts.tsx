@@ -1,3 +1,4 @@
+import { MockLabel } from "@/components/panel";
 import { Avatar, Icon } from "@/features/dashboard/icons";
 import type { Analysis } from "./analysis";
 import type { Flag, FlagKind } from "./check";
@@ -122,7 +123,7 @@ export function EarlierRound({ past }: { past: Earlier }) {
             ))}
           </ul>
         )}
-        {past.feedback && <><h4>What {past.interviewer} wrote</h4><p className={s.filled}>{past.feedback}</p></>}
+        {past.feedback && <><h4>What {past.interviewer} wrote {past.is_mock && <MockLabel />}</h4><p className={s.filled}>{past.feedback}</p></>}
       </div>
     </details>
   );

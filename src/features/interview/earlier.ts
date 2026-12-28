@@ -1,6 +1,6 @@
 import { interviewType } from "@/features/scheduling/store";
 import { contains, passage } from "./quotes";
-import { realAnalysis, type Round } from "./store";
+import { isSampleReview, realAnalysis, type Round } from "./store";
 
 /** What the rounds before this one asked, heard and thought. The next plan builds on it, and the next interviewer can read it. */
 
@@ -25,6 +25,8 @@ export interface Earlier {
   open_questions: string[];
   /** Null until the wording check is settled. Personal remarks are cut out. */
   feedback: string | null;
+  /** Shown to the interviewer. Claude is not told, because it would doubt everything else too. */
+  is_mock?: boolean;
 }
 
 /** Feedback without the passages that must not count. The original stays on the profile. */
@@ -61,7 +63,7 @@ export function earlierThan(rounds: Round[], round: number): Earlier[] {
     });
     const open_questions = analysis?.open_questions ?? [];
     if (!topics.length && !open_questions.length && !feedback) return [];
-    return [{ round: past.i.round, name: interviewType(past.i.round), interviewer: past.i.interviewer_name, topics, open_questions, feedback: feedback && fairNotes(past) }];
+    return [{ round: past.i.round, name: interviewType(past.i.round), interviewer: past.i.interviewer_name, topics, open_questions, feedback: feedback && fairNotes(past), ...(feedback && isSampleReview(feedback) && { is_mock: true }) }];
   });
 }
 
