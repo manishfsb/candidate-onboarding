@@ -15,6 +15,7 @@ import { StatusForm } from "./status-form";
 import { buildTimeline } from "./timeline";
 import { TimelineList } from "./timeline-list";
 import s from "./dashboard.module.css";
+import { callLink } from "./phone";
 import stageStyles from "./hiring-stages.module.css";
 
 interface Profile {
@@ -137,7 +138,7 @@ function ContactLinks({ profile, applicationId }: { profile: Profile; applicatio
     <a className={s.email} href={`mailto:${encodeURIComponent(profile.email).replace("%40", "@")}`}>
       <Icon name="mail"/>Email
     </a>
-    {profile.phone && <a href={`tel:${profile.phone.replace(/\s*(x|ext).*$/i, "").replace(/[^\d+]/g, "")}`} aria-label={`Call ${profile.phone}`}>
+    {profile.phone && <a href={callLink(profile.phone)} aria-label={`Call ${profile.phone}`}>
       <Icon name="phone"/>{profile.phone}
     </a>}
     <a href={`/api/admin/resumes/${applicationId}`} target="_blank" rel="noopener noreferrer"

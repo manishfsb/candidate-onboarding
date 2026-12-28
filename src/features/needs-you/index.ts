@@ -10,6 +10,7 @@ export type { Need } from "./rules";
 export interface Waiting {
   id: string;
   name: string;
+  phone: string | null;
   job: string;
   /** The column on the job board. */
   stage: string;
@@ -25,7 +26,7 @@ export async function needsYou(db: Db, now = new Date()): Promise<Waiting[]> {
   return people.flatMap((p): Waiting[] => {
     const [first, ...rest] = findNeeds(p, now);
     const round = p.interviews.at(-1)?.round ?? null;
-    return first ? [{ id: p.id, name: p.name, job: p.job, stage: stages[boardStage(p.status, round, p.cleared)], stageSince: p.stage_since, needs: [first, ...rest] }] : [];
+    return first ? [{ id: p.id, name: p.name, phone: p.phone, job: p.job, stage: stages[boardStage(p.status, round, p.cleared)], stageSince: p.stage_since, needs: [first, ...rest] }] : [];
   }).sort((a, b) => byImportance(a.needs[0], b.needs[0]));
 }
 
@@ -75,11 +76,4 @@ export function foldRows(list: Waiting[]): ListRow[] {
     rows.push(canInviteAll(row) ? { ...row, suggestion: "Press “Invite all” on the homepage." } : row);
   }
   return rows;
-}
-
-/** "5 hours", "1 day", "3 days" */
-export function ageOf(since: Date, now: Date): string {
-  const hours = Math.max(0, Math.floor((now.getTime() - since.getTime()) / 3_600_000));
-  const [n, unit] = hours < 24 ? [hours, "hour"] : [Math.floor(hours / 24), "day"];
-  return n ? `${n} ${unit}${n === 1 ? "" : "s"}` : "less than an hour";
 }
