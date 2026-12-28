@@ -1,13 +1,11 @@
-import { addDays, clock, gridHours, isWeekend, piecesOf, type Piece } from "@/features/scheduling/clock";
-import type { UpcomingEvent } from "./activity";
+import { addDays, clock, gridHours, isWeekend, piecesOf, weekdayOf, WEEKDAYS, type Piece } from "@/features/scheduling/clock";
+import type { CalendarEvent } from "./activity";
 
-/** The calendar shows this many weeks, counted from today. */
-export const WEEKS = 2;
 /** The hours that are always drawn, on the recruiters' clock. An interview outside them adds its own. */
 const WORKDAY = { zone: "America/New_York", from: 9, to: 17 };
 
 export interface Placed extends Piece {
-  event: UpcomingEvent;
+  event: CalendarEvent;
   /** False for the rest of an interview that already has a part on an earlier day. */
   first: boolean;
   /** Interviews at the same time share the column. */
@@ -36,24 +34,38 @@ function inLanes(pieces: Omit<Placed, "lane" | "lanes">[]): Placed[] {
   return placed;
 }
 
-/** The two weeks from today as this viewer's clock shows them, and the interviews that come after. */
-export function eventCalendar(events: UpcomingEvent[], now: Date, zone: string) {
+/** The Monday of the week that this day is in. */
+const mondayOf = (day: string) => addDays(day, -((WEEKDAYS.indexOf(weekdayOf(day)) + 6) % 7));
+const isDay = (text: string) => /^20\d{2}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(Date.parse(text)) && addDays(text, 0) === text;
+
+/** One week as this viewer's clock shows it, from Monday. `asked` is any day of that week. Without it, this is the current week. */
+export function eventCalendar(all: CalendarEvent[], now: Date, zone: string, asked: string | null = null) {
   const today = clock(now, zone).day;
-  const range = Array.from({ length: WEEKS * 7 }, (_, n) => addDays(today, n));
-  const later: UpcomingEvent[] = [];
-  const pieces = events.filter((event) => event.ends_at > now).flatMap((event) => {
-    const visible = piecesOf(event.starts_at, event.ends_at, zone).filter((piece) => range.includes(piece.day));
-    if (!visible.length) later.push(event);
-    return visible.map((piece, n) => ({ ...piece, event, first: n === 0 }));
-  });
-  const weeks = Array.from({ length: WEEKS }, (_, week) => range.slice(week * 7, week * 7 + 7)
-    .map((day) => ({ day, pieces: inLanes(pieces.filter((piece) => piece.day === day)) }))
+  // A held time that has passed blocks nothing.
+  const events = all.filter((event) => event.state === "booked" || event.ends_at > now);
+  const piecesIn = (from: string, count: number) => {
+    const range = Array.from({ length: count }, (_, n) => addDays(from, n));
+    return events.flatMap((event) => piecesOf(event.starts_at, event.ends_at, zone).filter((piece) => range.includes(piece.day))
+      .map((piece, n) => ({ ...piece, event, first: n === 0 })));
+  };
+  // On a weekend with nothing left on it, the week that matters is the next one.
+  const over = isWeekend(today) && !piecesIn(today, 2).some((piece) => mondayOf(piece.day) === mondayOf(today) && piece.event.ends_at > now);
+  const current = addDays(mondayOf(today), over ? 7 : 0);
+  const week = asked && isDay(asked) ? mondayOf(asked) : current;
+  const range = Array.from({ length: 7 }, (_, n) => addDays(week, n));
+  const pieces = piecesIn(week, 7);
+  const days = range.map((day) => ({ day, pieces: inLanes(pieces.filter((piece) => piece.day === day)) }))
     // Weekends take up space only when something happens on them.
-    .filter(({ day, pieces }) => pieces.length > 0 || !isWeekend(day)));
-  return { today, weeks, later, hours: gridHours([...pieces, ...range.flatMap((day) => workday(day, zone))]), count: pieces.filter((piece) => piece.first).length };
+    .filter(({ day, pieces }) => pieces.length > 0 || !isWeekend(day));
+  return {
+    today, days, week, isCurrent: week === current, previous: addDays(week, -7), next: addDays(week, 7),
+    hours: gridHours([...pieces, ...range.flatMap((day) => workday(day, zone))]),
+    upcoming: events.filter((event) => event.state === "booked" && event.ends_at > now).length,
+    blocked: events.filter((event) => event.state !== "booked").length,
+  };
 }
 
-/** The recruiters' working day on this viewer's clock. Clocks can change during the two weeks, so every date counts. */
+/** The recruiters' working day on this viewer's clock. Clocks can change during a week, so every date counts. */
 function workday(day: string, zone: string) {
   // Noon in UTC is the morning of the same day for the recruiters, after any clock change.
   const noon = new Date(`${day}T12:00:00Z`);

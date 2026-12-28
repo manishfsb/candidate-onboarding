@@ -3,7 +3,7 @@ import type { Status } from "@/lib/status";
 
 export interface UpcomingEvent { id: string; title: string; full_name: string; round: number; starts_at: Date; ends_at: Date }
 
-/** Booked interviews that are not over. Home and the Events page both show these. */
+/** Booked interviews that are not over. */
 export async function upcomingEvents() {
   const db = await getDb();
   return db.query<UpcomingEvent>(
@@ -13,6 +13,31 @@ export async function upcomingEvents() {
      join jobs j on j.id = a.job_id
      where i.status = 'confirmed' and s.status = 'confirmed' and s.ends_at > now()
        and a.status in ('in_interview', 'shortlisted')
+     order by s.starts_at`,
+  );
+}
+
+export interface CalendarEvent extends UpcomingEvent {
+  interviewer: string;
+  /** Held: the candidate can still choose it. Asked: the candidate chose it, and the interviewer has to confirm. */
+  state: "booked" | "held" | "asked";
+}
+
+/**
+ * For the calendar: the same upcoming interviews as on Home, the ones that took place in the last year, and every time
+ * that is blocked for a candidate. The scheduler does not offer blocked times to anyone else, so none is left out here.
+ */
+export async function calendarEvents() {
+  const db = await getDb();
+  return db.query<CalendarEvent>(
+    `select a.id, j.title, c.full_name, i.round, s.starts_at, s.ends_at, v.name as interviewer,
+            case s.status when 'confirmed' then 'booked' when 'held' then 'held' else 'asked' end as state
+     from interviews i join interview_slots s on i.id = s.interview_id
+     join applications a on a.id = i.application_id join candidates c on c.id = a.candidate_id
+     join jobs j on j.id = a.job_id join interviewers v on v.id = s.interviewer_id
+     where case when s.status <> 'confirmed' then s.status <> 'released' and s.ends_at > now()
+         when s.ends_at > now() then i.status = 'confirmed' and a.status in ('in_interview', 'shortlisted')
+         else i.status in ('confirmed', 'completed') and i.not_held_at is null and s.ends_at > now() - interval '1 year' end
      order by s.starts_at`,
   );
 }

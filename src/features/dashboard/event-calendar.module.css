@@ -1,13 +1,23 @@
 /* The grid itself comes from the candidate's scheduling page. */
 .board { --gutter: 52px; overflow: clip; border: 1px solid #e1deec; border-radius: 16px; background: white; box-shadow: 0 12px 34px rgb(23 22 49 / 7%); }
-.board + .board, .later { margin-top: 26px; }
-.board > h2 { display: block; margin: 0; padding: 14px 18px; font-size: 15px; font-weight: 600; }
-.board > h2 small { display: block; color: #64627a; font-size: 12px; font-weight: 400; letter-spacing: 0; }
+.board .bar h2 { display: block; margin: 0; font-size: 15px; font-weight: 600; }
+.bar .now { width: auto; padding-inline: 14px; font-size: 13px; font-weight: 550; }
 .board .today { background: #ece9fd; color: #2f2399; font-weight: 600; }
 .board .today span { color: inherit; }
 .board .day { cursor: default; }
 .day .event { position: absolute; display: block; overflow: hidden; border-radius: 6px; padding: 5px 7px; background: #dcd7fb; color: #2f2399; font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums; }
 .day .event:hover { background: #c5bdf7; }
+/* Blocked times look open, because nothing is booked yet. */
+.day .event:is([data-state=held], [data-state=asked]) { border: 1px dashed #8d80dc; padding: 4px 6px; background: white; }
+.day .event[data-state=asked] { border: 1px solid #d3a745; background: #fffaf0; color: #7a4f00; }
+.day .event[data-state=held]:hover { background: #f4f2ff; }
+.day .event[data-state=asked]:hover { background: #fff3d9; }
+.key [data-state=booked]::before { border-color: transparent; background: #dcd7fb; }
+.key [data-state=held]::before { border: 1px dashed #8d80dc; }
+.key [data-state=asked]::before { border-color: #d3a745; background: #fffaf0; }
+.key [data-past]::before { border-color: transparent; background: #e2e0ea; }
+.day .event[data-past] { background: #e2e0ea; color: #64627a; }
+.day .event[data-past]:hover { background: #d6d3e1; }
 .day .event:focus-visible { z-index: 1; outline: 2px solid #4b3bd1; }
 .event strong, .event span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .event strong { font-weight: 650; }
@@ -31,4 +41,5 @@
 @media (max-width: 700px) {
   .board { --gutter: 44px; }
   .day .event { padding-inline: 4px; font-size: 11px; }
+  .day .event:is([data-state=held], [data-state=asked]) { padding-inline: 3px; }
 }
