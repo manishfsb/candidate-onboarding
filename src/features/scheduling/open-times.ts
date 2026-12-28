@@ -4,7 +4,8 @@ import type { Db } from "@/lib/db";
 import { addDays, businessDays, clock, freeBlocks, HOURS, hoursFromNow, rangeOf, startsIn, subtract, timeAt } from "./availability";
 import { takenTimes } from "./holds";
 import { googleId, idOf } from "./events";
-import { refusedTimes, slotsOf, type Interview, type Slot } from "./store";
+import { sentAt } from "./deliver";
+import { offerOf, refusedTimes, slotsOf, type Interview, type Slot } from "./store";
 
 /** Stretches of free time. The candidate can start anywhere in one, if the whole interview fits. */
 export interface OpenTimes {
@@ -34,7 +35,12 @@ export async function reviewOf(db: Db, i: Interview, other: boolean) {
   const taken = (asked.length && (await clashingSlots(i, asked, slots).catch(failed))) || new Set<string>();
   const options = asked.filter((s) => !taken.has(s.id));
   const choosing = asking && (other || !options.length);
-  return { interview: i, slots, options, taken: taken.size, choosing, open: choosing ? await openTimes(db, i, "interviewer").catch(failed) : null };
+  const offer = offerOf(i);
+  return {
+    interview: i, slots, options, taken: taken.size, choosing,
+    offerSent: Boolean(offer && (await sentAt(db, `offered:${offer.id}`))),
+    open: choosing ? await openTimes(db, i, "interviewer").catch(failed) : null,
+  };
 }
 
 /** True when an interview that starts now fits one of these blocks. */

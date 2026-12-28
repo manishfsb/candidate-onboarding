@@ -2646,7 +2646,18 @@ describe("several times from the candidate, then from the interviewer", () => {
     const starts = startsIn(soon.at(-1)!, 45).filter((_, n) => n % 3 === 0).slice(0, 3).map((at) => at.toISOString());
     await offerTimes(db, other.interviewer_token, starts, (await current(4)).requests[0].id);
     expect(await review(other)).toMatch(/We are sending/);
+    // The app stopped while sending, so nobody knows whether it arrived.
+    const { requests } = await current(4);
+    await db.query(
+      `insert into messages (channel, recipient, subject, body, dedupe_key, status, attempted_at)
+       values ('email', 'x@example.com', 'x', 'x', $1, 'sending', now() - interval '1 hour')`,
+      [`offered:${requests.at(-1)!.id}`],
+    );
     await settle(other.id);
+    expect((await current(4)).attention).toMatch(/may not have arrived/);
+    expect(await review(other)).toMatch(/may not have arrived. A recruiter is checking/);
+    expect(await review(other)).not.toMatch(/We sent|refreshing/);
+    await db.query("update messages set status = 'sent', sent_at = now() where dedupe_key like 'offered:%'");
     expect(await review(other)).toMatch(/We sent/);
   });
 });

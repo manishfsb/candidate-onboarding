@@ -20,7 +20,7 @@ const WORDS = {
 };
 
 /** The interviewer confirms one of the candidate's times, or gives times of their own. */
-export function InterviewerView({ interview: i, slots, options, taken, choosing, open: free }: {
+export function InterviewerView({ interview: i, slots, options, taken, choosing, offerSent, open: free }: {
   interview: Interview; slots: Slot[];
   /** The times they can still confirm. */
   options: Slot[];
@@ -28,6 +28,8 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
   taken: number;
   /** They are choosing times of their own. */
   choosing: boolean;
+  /** The email with their own times really went out to the candidate. */
+  offerSent: boolean;
   /** Null when they are not choosing, or when Google did not answer. */
   open: OpenTimes | null;
 }) {
@@ -64,15 +66,20 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
 
   const sent = slots.filter((slot) => slot.status === "held");
   const offer = offerOf(i);
-  if (inPipeline && i.status === "awaiting_candidate" && offer && sent.length)
+  if (inPipeline && i.status === "awaiting_candidate" && offer && sent.length) {
+    // `told` without a sent email: the app stopped while sending, and a recruiter was asked to check.
+    const news = offerSent ? `We sent ${i.candidate_name} these times.`
+      : offer.told ? `Our email to ${i.candidate_name} may not have arrived. A recruiter is checking it, and you do not have to do anything.`
+      : retrying ? delayed : `We are sending ${i.candidate_name} these times.`;
     return (
       <div className={s.page}>
-        {!offer.told && !retrying && <AutoRefresh />}
+        {!offerSent && !offer.told && !retrying && <AutoRefresh />}
         <h1>Waiting for {i.candidate_name}</h1>
-        <p role="status" className={s.notice}>{offer.told ? `We sent ${i.candidate_name} these times.` : retrying ? delayed : `We are sending ${i.candidate_name} these times.`} They choose one, and you then get the invite.</p>
+        <p role="status" className={s.notice}>{news} They choose one, and you then get the invite.</p>
         <ul className={s.asked}>{sent.map((slot) => <li key={slot.id}>{range(slot)}</li>)}</ul>
       </div>
     );
+  }
 
   if (!inPipeline || i.status !== "awaiting_interviewer" || !question)
     return (
