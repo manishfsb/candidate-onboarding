@@ -59,7 +59,7 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
           {events.map(event => <Link className={s.event} key={event.id + event.starts_at.toISOString()} href={`/admin/candidates/${event.id}`}>
             <span className={s.video}><Icon name="video" /></span>
             <div><strong>{stages[boardStage("in_interview", event.round)]} · {event.full_name}</strong>
-              <small>{event.title}</small><small><LocalTime at={event.starts_at}/> · <RelativeTime at={event.starts_at} now={now} as="until"/></small>
+              <small>{event.title}</small><small><LocalTime at={event.starts_at}/> · <RelativeTime at={event.starts_at} end={event.ends_at} now={now} as="until"/></small>
             </div><Icon name="right" size={16}/>
           </Link>)}
         </div>

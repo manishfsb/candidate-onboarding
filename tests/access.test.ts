@@ -159,7 +159,7 @@ describe("navigation", () => {
     const html = renderToStaticMarkup(createElement(AdminNavigation, { roles: [] }));
     expect(html).toContain('href="/admin"');
     expect(html).toContain('href="/admin/candidates"');
-    expect(html).not.toContain("Notifications");
+    expect(html).not.toMatch(/notifications/i);
     expect(html).not.toContain('href="/careers"');
   });
 });

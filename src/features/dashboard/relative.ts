@@ -20,8 +20,9 @@ export function agoText(at: Date, now: Date): string {
   return `${minutes < 60 ? count(minutes, "minute") : ageOf(at, now)} ago`;
 }
 
-/** "in 2 days, 4 hours", "in 3 hours, 10 minutes", "in 20 minutes", "now" */
-export function untilText(at: Date, now: Date): string {
+/** "in 2 days, 4 hours", "in 3 hours, 10 minutes", "in 20 minutes", "now", and "ended" after `end` */
+export function untilText(at: Date, now: Date, end?: Date): string {
+  if (end && end <= now) return "ended";
   const left = Math.ceil((at.getTime() - now.getTime()) / MINUTE) * MINUTE;
   if (left <= 0) return "now";
   const [big, bigUnit, small, smallUnit] = left >= DAY

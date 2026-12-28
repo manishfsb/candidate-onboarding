@@ -3,8 +3,8 @@ import type { Status } from "@/lib/status";
 
 export async function upcomingEvents() {
   const db = await getDb();
-  return db.query<{ id: string; title: string; full_name: string; round: number; starts_at: Date }>(
-    `select a.id, j.title, c.full_name, i.round, s.starts_at
+  return db.query<{ id: string; title: string; full_name: string; round: number; starts_at: Date; ends_at: Date }>(
+    `select a.id, j.title, c.full_name, i.round, s.starts_at, s.ends_at
      from interviews i join interview_slots s on i.id = s.interview_id
      join applications a on a.id = i.application_id join candidates c on c.id = a.candidate_id
      join jobs j on j.id = a.job_id
@@ -14,14 +14,17 @@ export async function upcomingEvents() {
   );
 }
 
-/** Every status change, the newest first. */
+/** The latest status changes, the newest first. */
+export const HISTORY = 100;
+
 export async function activity() {
   const db = await getDb();
   return db.query<{ id: string; title: string; full_name: string; to_status: Status; created_at: Date }>(
     `select a.id, j.title, c.full_name, h.to_status, h.created_at
      from status_history h join applications a on a.id = h.application_id
      join candidates c on c.id = a.candidate_id join jobs j on j.id = a.job_id
-     order by h.created_at desc, h.id desc limit 100`,
+     order by h.created_at desc, h.id desc limit $1`,
+    [HISTORY],
   );
 }
 

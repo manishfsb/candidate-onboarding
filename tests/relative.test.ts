@@ -11,6 +11,11 @@ describe("times in words", () => {
 
   it.each([[-5, "now"], [0, "now"], [1, "in 1 minute"], [60, "in 1 hour"], [190, "in 3 hours, 10 minutes"], [24 * 60, "in 1 day"], [24 * 60 + 30, "in 1 day"], [52 * 60, "in 2 days, 4 hours"]])(
     "%i minutes ahead: %s", (minutes, text) => expect(untilText(at(minutes), now)).toBe(text));
+
+  it("says when an interview is over", () => {
+    expect(untilText(at(-10), now, at(35))).toBe("now");
+    expect(untilText(at(-45), now, at(0))).toBe("ended");
+  });
 });
 
 it.each([["+1 (555) 010-0199 x12", "tel:+15550100199"], ["555.010.0199 ext. 4", "tel:5550100199"], ["+977 980-555-0142", "tel:+9779805550142"]])(
