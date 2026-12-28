@@ -111,6 +111,9 @@ export const realAnalysis = (round: Pick<Round, "transcript">) => {
   return analysis && !analysis.is_mock ? analysis : null;
 };
 
+/** A made-up review of a demo candidate. A real review that was checked without an AI key is not one. */
+export const isSampleReview = (feedback: Pick<Feedback, "bias_check">) => feedback.bias_check?.model === "sample";
+
 /** The interviewer ignored the reminder too, so a recruiter has to step in. */
 export function isLate({ steps, feedback }: Round): boolean {
   const reminded = steps.remind?.done_at;

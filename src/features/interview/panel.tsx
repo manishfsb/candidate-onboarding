@@ -12,7 +12,7 @@ import { limits } from "./config";
 import { canRecord } from "./notes";
 import { AnswerPill, Chat, countEvidence, Evidence, Face, Flags, GuideList, Overview, ReviewView } from "./parts";
 import { givenUp, type StepName } from "./steps";
-import { backgroundOf, isLate, jobOf, roundsOf, topicsOf, type Job, type Round } from "./store";
+import { backgroundOf, isLate, isSampleReview, jobOf, roundsOf, topicsOf, type Job, type Round } from "./store";
 import { actionLabel, plainDisagreements, whyPaused, withoutIds, type Disagreement, type Summary } from "./summary";
 import { Glyph } from "./symbols";
 import { Wide } from "./wide";
@@ -223,7 +223,7 @@ function FeedbackView({ round, job }: { round: Round; job: Job }) {
   const { author, bias_check: check, original_notes, kept_reason, created_at } = round.feedback!;
   return (
     <>
-      <h4 className={s.byline}>Review by {author}<span><LocalTime at={created_at} /></span></h4>
+      <h4 className={s.byline}><span>Review by {author} {isSampleReview(round.feedback!) && <MockLabel />}</span><span><LocalTime at={created_at} /></span></h4>
       <ReviewView feedback={{ ...round.feedback!, topics: topicsOf(round, job).map((topic) => topic.title) }} />
       {check && (check.flags.length === 0
         ? check.words_only && !check.is_mock && <p className={s.sub}>Claude was not available. A word list found nothing personal.</p>
