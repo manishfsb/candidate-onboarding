@@ -34,12 +34,9 @@ export function RelativeTime({ at, end, now, as }: { at: Date; end?: Date; now: 
 export function RefreshOnReturn() {
   const router = useRouter();
   useEffect(() => {
-    let last = 0;
+    // Coming back to a tab can send both events. A second refresh does no harm.
     const refresh = () => {
-      // Coming back to a tab can send both events at once.
-      if (document.visibilityState !== "visible" || Date.now() - last < 1000) return;
-      last = Date.now();
-      router.refresh();
+      if (document.visibilityState === "visible") router.refresh();
     };
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
