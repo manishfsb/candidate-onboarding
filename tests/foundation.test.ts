@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { calendar } from "@/lib/adapters/calendar";
 import { buildEmail, sendEmail } from "@/lib/adapters/messages";
+import { config } from "@/lib/config";
 import { hmacSha256 } from "@/lib/crypto";
 import { isDuplicate, isOverlap, migrate, openLocal, splitSql, type Db } from "@/lib/db";
 import { seed } from "@/lib/db/seed";
@@ -224,6 +225,16 @@ describe("status changes", () => {
       expect((await jobOf(t, 7)).status).toBe("paused");
       await finish(t);
       expect((await jobOf(t, 7)).status).toBe("closed");
+    }));
+
+    it("stays open when the settings say so", () => undone(async (t) => {
+      const job = await alone(t);
+      await t.query("update jobs set slug = slug || '-old' where slug = $1", [config.keepOpenJobs[0]]);
+      await t.query("update jobs set slug = $2 where id = $1", [job, config.keepOpenJobs[0]]);
+      await sign(t);
+      expect((await jobOf(t, 7)).status).toBe("open");
+      await finish(t);
+      expect((await jobOf(t, 7)).status).toBe("open");
     }));
 
     it("stays paused while a check is missing", () => undone(async (t) => {
