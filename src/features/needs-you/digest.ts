@@ -5,8 +5,9 @@ import { requestJson } from "@/lib/adapters/http";
 import { sendEmail } from "@/lib/adapters/messages";
 import { config, isLive } from "@/lib/config";
 import { getDb } from "@/lib/db";
+import { ageOf, agoText } from "@/features/dashboard/relative";
 import { limits } from "./config";
-import { ageOf, foldRows, needsYou, pathOf, type ListRow, type Waiting } from "./index";
+import { foldRows, needsYou, pathOf, type ListRow, type Need, type Waiting } from "./index";
 
 /** The daily email to the recruiting inbox. Rules decide who is on it. Claude only says where to start, and why. */
 
@@ -29,7 +30,8 @@ const Answer = z.object({
 });
 
 const needOf = (row: ListRow) => row.people[0].needs[0];
-const textOf = (row: ListRow) => row.text ?? needOf(row).text;
+const sayNeed = (need: Need, now: Date) => need.text + (need.reminded ? ` A reminder email was sent ${agoText(need.reminded, now)}.` : "");
+export const textOf = (row: ListRow, now: Date) => row.text ?? sayNeed(needOf(row), now);
 const titleOf = ({ people, text }: ListRow, now: Date) => {
   const [first] = people;
   const age = ageOf(first.needs[0].since, now);
@@ -44,7 +46,7 @@ const entryOf = ({ people: [p], text, suggestion }: ListRow, now: Date) => (text
   needs: [{ urgent: false, longest_wait: ageOf(p.needs[0].since, now), next_step_by: p.needs[0].group === "you" ? "recruiter" : "someone else", what: text, next: suggestion }],
 } : {
   job: p.job, stage: p.stage,
-  needs: p.needs.map((n) => ({ urgent: n.urgent, waiting: ageOf(n.since, now), next_step_by: n.group === "you" ? "recruiter" : "someone else", what: n.text, next: n.suggestion })),
+  needs: p.needs.map((n) => ({ urgent: n.urgent, waiting: ageOf(n.since, now), next_step_by: n.group === "you" ? "recruiter" : "someone else", what: sayNeed(n, now), next: n.suggestion })),
 });
 
 const NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
@@ -71,12 +73,12 @@ export function problemWith(why: string, row: ListRow, everyone: Waiting[], now:
 }
 
 /** The list's own order, for when Claude is not there or none of its sentences can be used. */
-const byRule = (rows: ListRow[]): Pick[] => rows.slice(0, limits.digestPicks).map((row) => ({ row, why: textOf(row) }));
+const byRule = (rows: ListRow[], now: Date): Pick[] => rows.slice(0, limits.digestPicks).map((row) => ({ row, why: textOf(row, now) }));
 
 /** Chooses between rows, so one problem that many people share takes one place and not all of them. */
 export async function whereToStart(list: Waiting[], now: Date): Promise<{ picks: Pick[]; by: "claude" | "rule" }> {
   const rows = foldRows(list);
-  if (rows.length <= limits.digestPicks || !isLive.ai()) return { picks: byRule(rows), by: "rule" };
+  if (rows.length <= limits.digestPicks || !isLive.ai()) return { picks: byRule(rows, now), by: "rule" };
   // The list is already in order, so anyone further down cannot be among the first few.
   const shown = rows.slice(0, 20);
   try {
@@ -91,15 +93,15 @@ export async function whereToStart(list: Waiting[], now: Date): Promise<{ picks:
       if (!row || picks.some((p) => p.row === row) || picks.length === limits.digestPicks) continue;
       const problem = problemWith(why, row, list, now);
       if (problem) console.warn(`Needs you: a sentence from Claude was replaced, because it ${problem}.`);
-      picks.push({ row, why: problem ? textOf(row) : why.trim() });
+      picks.push({ row, why: problem ? textOf(row, now) : why.trim() });
     }
     // Something urgent always comes first, also when Claude did not choose it.
-    const urgent = byRule(rows.filter((row) => needOf(row).urgent)).filter(({ row }) => !picks.some((p) => p.row === row));
+    const urgent = byRule(rows.filter((row) => needOf(row).urgent), now).filter(({ row }) => !picks.some((p) => p.row === row));
     const first = [...picks.filter((p) => needOf(p.row).urgent), ...urgent, ...picks.filter((p) => !needOf(p.row).urgent)].slice(0, limits.digestPicks);
-    return picks.length ? { picks: first, by: "claude" } : { picks: byRule(rows), by: "rule" };
+    return picks.length ? { picks: first, by: "claude" } : { picks: byRule(rows, now), by: "rule" };
   } catch (error) {
     console.error("Needs you: Claude could not write the opening:", error instanceof Error ? error.message : error);
-    return { picks: byRule(rows), by: "rule" };
+    return { picks: byRule(rows, now), by: "rule" };
   }
 }
 
@@ -112,7 +114,7 @@ const namesOf = ({ people, text }: ListRow) =>
 function lineOf(row: ListRow, now: Date): string {
   const need = needOf(row);
   const more = row.people[0].needs.length - 1;
-  return `• ${need.urgent ? "Urgent: " : ""}${headed(row, textOf(row), now)}${!row.text && more ? ` And ${more} more.` : ""}${namesOf(row)}\n   Next: ${row.suggestion ?? need.suggestion}\n   ${link(row)}`;
+  return `• ${need.urgent ? "Urgent: " : ""}${headed(row, textOf(row, now), now)}${!row.text && more ? ` And ${more} more.` : ""}${namesOf(row)}\n   Next: ${row.suggestion ?? need.suggestion}\n   ${link(row)}`;
 }
 
 const subjectOf = (list: Waiting[]) => `Needs you today: ${list.length} ${list.length === 1 ? "candidate is" : "candidates are"} held up`;

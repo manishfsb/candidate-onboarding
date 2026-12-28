@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { MockLabel } from "@/components/panel";
 import { Icon, JobInfo } from "./job-ui";
 import styles from "./portal.module.css";
-import { keepResume, resumeSession, sendResume } from "./resume-session";
+import { keepResume, newResume, resumeSession, sendResume } from "./resume-session";
 import type { Fit, MatchResult, RoleMatch } from "./role-matches";
 
 const FIT: Record<Fit, { label: string; color: string }> = {
@@ -46,12 +46,17 @@ export function RoleMatcher({ maxBytes }: { maxBytes: number }) {
   const request = useRef<AbortController>(null);
   const limit = `${maxBytes / 1024 ** 2} MB`;
 
-  async function match(file: File) {
+  async function match(file: File | undefined) {
     request.current?.abort();
+    const mine = newResume();
     const current = (request.current = new AbortController());
     setResult(undefined);
     setError(undefined);
-    setFileName(file.name);
+    setFileName(file?.name);
+    if (!file) {
+      setReading(false);
+      return;
+    }
     if (file.size > maxBytes) {
       setReading(false);
       setError(`Choose a resume no larger than ${limit}.`);
@@ -65,7 +70,7 @@ export function RoleMatcher({ maxBytes }: { maxBytes: number }) {
       setError(`${error} You can still browse the roles below.`);
       return;
     }
-    keepResume({ file, contact: data.contact, result: data });
+    keepResume(mine, { file, contact: data.contact, result: data });
     setResult(data);
   }
 
@@ -81,10 +86,7 @@ export function RoleMatcher({ maxBytes }: { maxBytes: number }) {
         Resume <span className="text-sm font-normal text-slate-600">PDF or DOCX, up to {limit}</span>
       </label>
       <input id="match-resume" type="file" accept=".pdf,.docx" className={`${styles.field} max-w-md`}
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          if (file) match(file);
-        }} />
+        onChange={(event) => match(event.target.files?.[0])} />
       <div aria-live="polite">
         {reading && <p className="mt-4 text-slate-700">Comparing your resume with our open roles. This takes 10 to 20 seconds…</p>}
         {error && <p className="mt-4 text-red-800">{error}</p>}

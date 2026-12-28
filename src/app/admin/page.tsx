@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { activity, upcomingEvents } from "@/features/dashboard/activity";
+import { recentActivity, upcomingEvents } from "@/features/dashboard/activity";
 import { listRoles, type SearchParams } from "@/features/dashboard/candidates";
-import { Avatar, Icon } from "@/features/dashboard/icons";
+import { EventRow, eventKey } from "@/features/dashboard/event-row";
+import { Icon } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
-import { boardStage, stages } from "@/features/dashboard/stages";
+import { RecentActivity } from "@/features/dashboard/recent-activity";
+import { RefreshAt, RefreshOnReturn } from "@/features/dashboard/relative-time";
 import s from "@/features/dashboard/workspace.module.css";
 import { WaitingLists, waitingRows } from "@/features/needs-you/waiting-lists";
 
@@ -25,14 +27,18 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
   }
   if (saved.size) redirect("/admin/candidates?" + saved);
   const now = new Date();
-  const [roles, events, recent, waiting] = await Promise.all([listRoles(), upcomingEvents(), activity(true), waitingRows(now)]);
+  const [roles, events, news, waiting] = await Promise.all([listRoles(), upcomingEvents(), recentActivity(), waitingRows(now)]);
   const open = roles.filter(job => job.status === "open");
   const templates = Object.entries(templateTitles).map(([team, title]) =>
     open.find(job => job.team === team && job.title === title) ?? open.find(job => job.team === team)
   ).filter(job => !!job);
   const count = roles.reduce((sum, role) => sum + role.applications, 0);
 
+  const firstEnd = events.map(event => event.ends_at).sort((a, b) => a.getTime() - b.getTime())[0];
+
   return <div className={s.page}>
+    <RefreshOnReturn/>
+    {firstEnd && <RefreshAt at={firstEnd}/>}
     <header className={s.greeting}>
       <div><h1>Hi, admin</h1><p>{open.length} open {open.length === 1 ? "job" : "jobs"} · {count} {count === 1 ? "application" : "applications"}</p></div>
       <div className={s.today}><Icon name="calendar" size={17}/><LocalTime at={now} dateOnly/></div>
@@ -54,23 +60,13 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
         <h2>Upcoming events <span>{events.length}</span></h2>
         <div className={s.paper}>
           {events.length === 0 && <p className={s.empty}>No upcoming interviews.</p>}
-          {events.map(event => <Link className={s.event} key={event.id + event.starts_at.toISOString()} href={`/admin/candidates/${event.id}`}>
-            <span className={s.video}><Icon name="video" /></span>
-            <div><strong>{stages[boardStage("in_interview", event.round)]} · {event.full_name}</strong>
-              <small>{event.title}</small><small><LocalTime at={event.starts_at}/></small>
-            </div><Icon name="right" size={16}/>
-          </Link>)}
+          {events.map(event => <EventRow key={eventKey(event)} event={event} now={now}/>)}
+          {events.length > 0 && <Link className={s.all} href="/admin/events">Show calendar <Icon name="right" size={14}/></Link>}
         </div>
       </section>
       <section>
-        <h2>Recent applications</h2>
-        <div className={s.paper}>
-          {recent.length === 0 && <p className={s.empty}>No applications yet.</p>}
-          {recent.map(entry => <Link className={s.event} key={entry.id} href={`/admin/candidates/${entry.id}`}>
-            <Avatar id={entry.id}/><div><strong>{entry.full_name}</strong><small>{entry.title}</small></div>
-            <LocalTime at={entry.created_at} dateOnly/>
-          </Link>)}
-        </div>
+        <h2>Recent activity</h2>
+        <RecentActivity news={news} now={now}/>
       </section>
     </div>
   </div>;

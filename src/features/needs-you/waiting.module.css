@@ -6,6 +6,7 @@
 .what p { margin-top: 3px; font-size: 13px; color: #46536b; }
 .what small { display: flex; align-items: baseline; gap: 5px; }
 .what small svg { position: relative; top: 2px; }
+.open { display: flex; align-items: center; gap: 13px; flex: 1; min-width: 0; }
 .age { display: flex; align-items: center; gap: 5px; flex: none; color: var(--sub); font-size: 12px; white-space: nowrap; }
 .age[data-urgent=true] { color: #b3263e; font-weight: 600; }
 .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

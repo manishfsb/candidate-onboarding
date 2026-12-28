@@ -1,0 +1,34 @@
+/* The grid itself comes from the candidate's scheduling page. */
+.board { --gutter: 52px; overflow: clip; border: 1px solid #e1deec; border-radius: 16px; background: white; box-shadow: 0 12px 34px rgb(23 22 49 / 7%); }
+.board + .board, .later { margin-top: 26px; }
+.board > h2 { display: block; margin: 0; padding: 14px 18px; font-size: 15px; font-weight: 600; }
+.board > h2 small { display: block; color: #64627a; font-size: 12px; font-weight: 400; letter-spacing: 0; }
+.board .today { background: #ece9fd; color: #2f2399; font-weight: 600; }
+.board .today span { color: inherit; }
+.board .day { cursor: default; }
+.day .event { position: absolute; display: block; overflow: hidden; border-radius: 6px; padding: 5px 7px; background: #dcd7fb; color: #2f2399; font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.day .event:hover { background: #c5bdf7; }
+.day .event:focus-visible { z-index: 1; outline: 2px solid #4b3bd1; }
+.event strong, .event span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.event strong { font-weight: 650; }
+.event i { font-style: normal; }
+/* A quarter of an hour before or after midnight has room for a name only. */
+.day .event[data-short] { padding-block: 0; line-height: 15px; }
+.event[data-short] span { display: none; }
+.day .event { container-type: inline-size; }
+@container (max-width: 128px) {
+  .event i { display: none; }
+}
+/* The hour is next to the calendar, so a narrow block gives its room to the name. */
+@container (max-width: 72px) {
+  .event strong { white-space: normal; }
+  .event span { display: none; }
+}
+/* Two interviews at the same time on a phone */
+@container (max-width: 36px) {
+  .event strong { writing-mode: vertical-rl; max-height: 100%; white-space: nowrap; }
+}
+@media (max-width: 700px) {
+  .board { --gutter: 44px; }
+  .day .event { padding-inline: 4px; font-size: 11px; }
+}

@@ -14,9 +14,14 @@ interface ResumeSession {
 let session: ResumeSession = {};
 
 export const resumeSession = () => session;
-export const keepResume = (next: ResumeSession) => {
-  session = next;
-};
+
+/** Call this as soon as a file is chosen or removed. Forgets the last resume, so its details cannot come back. */
+export const newResume = () => (session = {});
+
+/** Keeps what was read, unless another file was chosen since `mine` was started, also on another page. */
+export function keepResume(mine: ResumeSession, read: ResumeSession) {
+  if (mine === session) Object.assign(mine, read);
+}
 
 type Reply<T> = { data: T; error?: undefined } | { data?: undefined; error: string };
 

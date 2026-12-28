@@ -149,6 +149,8 @@
 .event strong, .rank strong, .person strong { font-weight: 610; }
 .event > :last-child { margin-left: auto; }
 .event > time { color: var(--sub); font-size: 12px; text-align: right; }
+.all { display:flex; justify-content:center; align-items:center; gap:6px; padding:12px; border-top:1px solid #e9edf3; font-size:13px; font-weight:550; color:var(--blue); }
+.all:hover { background:#f8faff; }
 a.event:hover, a.rank:hover { background:#f8faff; }
 .video { width: 40px; height: 40px; border-radius: 12px; }
 .avatar { width: 38px; height: 38px; border-radius: 12px; }

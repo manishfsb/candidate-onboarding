@@ -11,7 +11,7 @@ const VISIBLE_JOB_COUNT = 4;
 
 const pages = [
   ["/admin", "home", "Home"],
-  ["/admin/notifications", "bell", "Notifications"],
+  ["/admin/events", "calendar", "Events"],
   ["/admin/jobs/new", "create", "Create job"],
   ["/admin/insights", "chart", "Insights"],
   ["/admin/settings", "settings", "Settings"],

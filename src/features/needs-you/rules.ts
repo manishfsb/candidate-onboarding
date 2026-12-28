@@ -1,6 +1,6 @@
 import { actionLabel } from "@/features/interview/summary";
 import { deadlines, longDate, offerConfig } from "@/features/offer/config";
-import { interviewType, RETRYING } from "@/features/scheduling/store";
+import { interviewType, NO_ANSWER, RETRYING } from "@/features/scheduling/store";
 import { ONBOARDING_CHECKS } from "@/lib/status";
 import { limits } from "./config";
 import type { Facts, InterviewFacts } from "./facts";
@@ -28,13 +28,19 @@ export interface Need {
   since: Date;
   /** What is going on, in one sentence. */
   text: string;
+  /** When the reminder email about it went out. */
+  reminded?: Date;
   /** What to do about it. */
   suggestion: string;
+  /** The next step is to call the candidate. */
+  call?: boolean;
   /** The part of the profile where it is done. */
   section?: "scheduling" | "offer" | "onboarding";
 }
 
 const HOUR = 3_600_000;
+/** The usual reasons for silence. New times would go out in one more email that may not be seen. */
+const CALL = { call: true, suggestion: "Call them to check that the email arrived and the link opens." };
 const VOTES = { hire: "Yes", unsure: "Not sure", no_hire: "No" } as const;
 const voteOf = (i: InterviewFacts) => (i.recommendation ? (i.strong && i.recommendation !== "unsure" ? `Strong ${VOTES[i.recommendation].toLowerCase()}` : VOTES[i.recommendation]) : "no feedback");
 const sentence = (text: string) => { const t = text.trim(); return t && t[0].toUpperCase() + t.slice(1) + (/[.?!]”?$/.test(t) ? "" : "."); };
@@ -79,6 +85,11 @@ export function findNeeds(p: Facts, now: Date): Need[] {
       const notices = open ? noticesOf(i) : [];
       for (const { text, at } of notices) {
         if (text.startsWith(RETRYING) && !overdue(at)) continue;
+        if (i.nudge_sent_at && text.includes(NO_ANSWER)) {
+          add({ kind: "notice", group: "you", since: at, section: "scheduling", reminded: i.nudge_sent_at, ...CALL,
+            text: `${p.name} has not chosen a time for the ${type}. Their times are still held.` });
+          continue;
+        }
         const [what, todo] = text.split(/\s*Suggested:\s*/);
         add({ kind: i.not_held_at ? "not_held" : "notice", urgent: Boolean(i.not_held_at), group: "you", since: at, section: "scheduling",
           text: sentence(what), suggestion: sentence(todo ?? "It is tried again by itself. If this stays, contact them directly") });
@@ -89,8 +100,8 @@ export function findNeeds(p: Facts, now: Date): Need[] {
         if (!i.offered_at) { if (overdue(since)) add({
           kind: "not_invited", group: "you", since, section: "scheduling", text: `No times for the ${type} have been sent yet.`, suggestion: "Open the profile and press “Send new times”." }); }
         else if (waited(since)) add({
-          kind: "choose_time", group: "others", since, section: "scheduling", text: `${p.name} has not chosen a time for the ${type}.${i.nudge_sent_at ? " A reminder was sent." : ""}`,
-          suggestion: i.nudge_sent_at ? "Call them, or send new times." : "Nothing yet. A reminder goes out by itself.",
+          kind: "choose_time", group: "others", since, section: "scheduling", text: `${p.name} has not chosen a time for the ${type}.`,
+          ...(i.nudge_sent_at ? { reminded: i.nudge_sent_at, ...CALL } : { suggestion: "Nothing yet. A reminder goes out by itself." }),
         });
       }
       const asked = i.requests.findLast((r) => r.proposed?.length)?.at ?? i.offered_at ?? i.created_at;
@@ -100,7 +111,7 @@ export function findNeeds(p: Facts, now: Date): Need[] {
       if (i.status === "confirmed" && !over && !notices.length && i.starts_at && -hours(i.starts_at) <= limits.inviteHours && i.starts_at > now && i.candidate_rsvp !== "accepted") add({
         kind: "invite", group: "others", urgent: true, since: i.offered_at ?? i.created_at, section: "scheduling",
         text: `The ${type} starts within ${limits.inviteHours} hours, and ${p.name} has ${i.candidate_rsvp === "declined" ? "declined" : i.candidate_rsvp === "tentative" ? "only said maybe to" : "not answered"} the calendar invite.`,
-        suggestion: "Call them to make sure they are coming.",
+        suggestion: "Call them to make sure they are coming.", call: true,
       });
 
       if (i.not_held_at && !notices.length && open) add({
@@ -108,14 +119,14 @@ export function findNeeds(p: Facts, now: Date): Need[] {
       });
       if (over && !i.not_held_at && !i.feedback_at && waited(i.ends_at!)) {
         const ignored = i.reminded_at && waited(i.reminded_at);
-        add({ kind: "feedback", group: ignored ? "you" : "others", since: i.ends_at!,
-          text: `${i.interviewer} has not sent feedback for the ${type}.${i.reminded_at ? " A reminder was sent." : ""}`,
+        add({ kind: "feedback", group: ignored ? "you" : "others", since: i.ends_at!, reminded: i.reminded_at ?? undefined,
+          text: `${i.interviewer} has not sent feedback for the ${type}.`,
           suggestion: ignored ? `Message ${i.interviewer} directly. The reminder did not help.` : i.reminded_at ? "Give them today to answer the reminder." : "Nothing yet. A reminder goes out by itself." });
       }
       if (i.feedback_at && !i.settled_at) {
         const ignored = i.reminded_at && waited(i.reminded_at);
         if (i.checked && waited(i.feedback_at)) add({
-          kind: "wording", group: ignored ? "you" : "others", since: i.feedback_at, text: `${i.interviewer} has not answered the wording check on their feedback.${i.reminded_at ? " A reminder was sent." : ""}`,
+          kind: "wording", group: ignored ? "you" : "others", since: i.feedback_at, reminded: i.reminded_at ?? undefined, text: `${i.interviewer} has not answered the wording check on their feedback.`,
           suggestion: `Ask ${i.interviewer} to edit the flagged words or say why they stay.` });
       }
       // The emails among them are reported by `messages`.
@@ -178,7 +189,7 @@ export function findNeeds(p: Facts, now: Date): Need[] {
       if (left <= 0) add({ kind: "offer_expired", group: "you", urgent: true, since: new Date(signBy), section: "offer", text: "The offer was not signed in time, so the link has stopped working.", suggestion: "Talk to them, then withdraw it or prepare a new one." });
       else if (hours(sent_at) >= limits.offerDays * 24 || left <= limits.signingHours) add({
         kind: "offer_unsigned", group: "others", urgent: left <= limits.signingHours, since: sent_at, section: "offer",
-        text: `${p.name} has not signed the offer. It closes on ${longDate(new Date(signBy).toISOString().slice(0, 10))}.`, suggestion: "Call them and ask if they have questions." });
+        text: `${p.name} has not signed the offer. It closes on ${longDate(new Date(signBy).toISOString().slice(0, 10))}.`, suggestion: "Call them and ask if they have questions.", call: true });
     }
   }
 

@@ -149,6 +149,8 @@ export async function recordAction(t: Db, i: Interview, text: string, outcome: s
 }
 
 /** Starts the notice for a failed step that is retried. It goes away by itself. */
+/** Starts the notice about a candidate who ignored the reminder too. */
+export const NO_ANSWER = "has not answered the invitation or the reminder";
 export const RETRYING = "The app could not finish a step and will try again";
 
 /**

@@ -4,6 +4,7 @@ import { POST as findMatches } from "@/app/api/resume/matches/route";
 import { checkContact } from "@/features/portal/contact";
 import { openJobDetails } from "@/features/portal/jobs";
 import { checkMatches, matchRoles, type Fit } from "@/features/portal/role-matches";
+import { keepResume, newResume, resumeSession } from "@/features/portal/resume-session";
 import { submissionLimits } from "@/features/portal/submission-limits";
 import type { Resume } from "@/features/screening/resume";
 import * as aiAdapter from "@/lib/adapters/ai";
@@ -70,13 +71,43 @@ describe("checking contact details", () => {
     expect(linkedin("https://www.linkedin.com/company/niural")).toBeUndefined();
   });
 
-  it("uses links hidden behind words, but never takes an unknown site as the portfolio", () => {
-    const links = ["https://employer.example.com/about", "https://github.com/taylor/project", "https://github.com/taylor", "https://www.linkedin.com/in/taylor"];
-    expect(checkContact(nothing, asText("x", links))).toEqual({
+  it("needs the phone number in one piece", () => {
+    const phone = (text: string) => checkContact({ ...nothing, phone: "+1 415-555-0142" }, asText(text)).phone;
+    expect(phone("Call +1 (415) 555 0142.")).toBe("+1 415-555-0142");
+    expect(phone("Born 1. Room 415, 555 people, code 0142")).toBeUndefined();
+    expect(phone("Order 914155550142")).toBeUndefined();
+    const extension = (text: string, number: string) => checkContact({ ...nothing, phone: number }, asText(text)).phone;
+    for (const number of ["(555) 010-0142 x12", "(555) 010-0142 ext. 12"]) expect(extension(`Phone: ${number}`, number)).toBe(number);
+  });
+
+  it("takes only links that Claude read as the candidate's own", () => {
+    const links = ["https://www.linkedin.com/in/pat-reference", "https://github.com/employer", "https://github.com/taylor"];
+    expect(checkContact(nothing, asText("x", links))).toEqual({});
+    const own = [{ site: "linkedin" as const, address: "https://www.linkedin.com/in/taylor" }, { site: "github" as const, address: "https://github.com/taylor" }];
+    expect(checkContact({ ...nothing, links: own }, asText("x", links))).toEqual({
       linkedin: "https://www.linkedin.com/in/taylor", portfolio: "https://github.com/taylor",
     });
-    expect(checkContact({ ...nothing, links: [{ site: "other", address: "taylor.example.com" }] }, asText("x", links)).portfolio)
+    expect(checkContact({ ...nothing, links: [...own, { site: "other", address: "taylor.example.com" }] }, asText("x", links)).portfolio)
       .toBe("https://taylor.example.com");
+  });
+});
+
+describe("the resume that is carried along", () => {
+  const file = (name: string) => new File(["x"], name);
+
+  it("is forgotten as soon as another file is chosen, also when that one cannot be read", () => {
+    keepResume(newResume(), { file: file("taylor.pdf"), contact: { fullName: "Taylor" } });
+    expect(resumeSession().contact).toEqual({ fullName: "Taylor" });
+    newResume();
+    expect(resumeSession()).toEqual({});
+  });
+
+  it("ignores a slow answer about an earlier file", () => {
+    const first = newResume();
+    const second = newResume();
+    keepResume(second, { file: file("casey.pdf"), contact: { fullName: "Casey" } });
+    keepResume(first, { file: file("taylor.pdf"), contact: { fullName: "Taylor" } });
+    expect(resumeSession()).toMatchObject({ file: { name: "casey.pdf" }, contact: { fullName: "Casey" } });
   });
 });
 
@@ -115,7 +146,7 @@ describe("filling in the form", () => {
 
 describe("matching roles", () => {
   const facts = { Y1: "2 years of work in total, from the job dates", R1: "Analyst at Brightwater (2 years)", S1: "Lists the skill: SQL" };
-  const match = (role: number, evidence: string[], fit: Fit = "strong") => ({ role, fit, gap: null, reasons: [{ text: `Reason ${role}`, evidence }] });
+  const match = (role: number, evidence: string[], fit: Fit = "strong") => ({ role, fit, gap: null, reasons: [{ text: "You did this work.", evidence }] });
 
   it("compares the closest ten roles in full, without the name or contact details", async () => {
     const response = await findMatches(upload(pdf));
@@ -157,6 +188,13 @@ describe("matching roles", () => {
       [jobs[3].id, "strong", [facts.R1]],
       [jobs[0].id, "good", [facts.R1]],
     ]);
+  });
+
+  it("drops a reason with a number that is in neither the resume nor the role", async () => {
+    const [job] = (await openJobDetails()).map((row) => ({ ...row, experience_level: "Any", summary: "Pays 1,200 people." }));
+    const texts = ["You managed a team of 20 engineers.", "Your 2 years at Brightwater fit a role that pays 1200 people."];
+    const answer = { matches: [{ role: 1, fit: "strong" as const, gap: null, reasons: texts.map((text) => ({ text, evidence: ["R1"] })) }] };
+    expect(checkMatches(answer, [job], facts, 2)[0].reasons.map((reason) => reason.text)).toEqual([texts[1]]);
   });
 
   it("lowers a role that asks for more years than the job dates show", async () => {

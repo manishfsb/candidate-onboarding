@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { Avatar, Icon } from "@/features/dashboard/icons";
+import { callLink } from "@/features/dashboard/phone";
+import { RelativeTime } from "@/features/dashboard/relative-time";
 import w from "@/features/dashboard/workspace.module.css";
 import { getDb } from "@/lib/db";
-import { ageOf, canInviteAll, foldRows, needsYou, pathOf, type ListRow, type Need } from "./index";
+import { canInviteAll, foldRows, needsYou, pathOf, type ListRow, type Need } from "./index";
 import { limits } from "./config";
 import { InviteButton, Invites } from "./invite-all";
 import s from "./waiting.module.css";
@@ -46,19 +48,26 @@ function Row({ row, now }: { row: ListRow; now: Date }) {
   const [person] = row.people;
   const [need, ...rest] = person.needs;
   const many = row.text !== undefined;
-  const age = ageOf(need.since, now);
   const invite = canInviteAll(row);
+  const call = !many && need.call;
+  const suggestion = row.suggestion ?? need.suggestion;
   const content = <>
     {many ? <span className={s.group}><Icon name="users" /></span> : <Avatar id={person.id} />}
     <div className={s.what}>
       <strong>{many ? `${row.people.length} people` : person.name}</strong> <span>{many ? person.stage : `${person.job} · ${person.stage}`}</span>
-      <p>{row.detail ?? need.text}{rest.length > 0 && ` And ${rest.length} more.`}</p>
-      {!invite && <small><Icon name="arrow" size={13} /> {row.suggestion ?? need.suggestion}</small>}
+      <p>{row.detail ?? need.text}
+        {!many && need.reminded && <> A reminder email was sent <RelativeTime at={need.reminded} now={now} as="ago" />.</>}
+        {rest.length > 0 && ` And ${rest.length} more.`}</p>
+      {!invite && <small><Icon name="arrow" size={13} /> {suggestion}{call && !person.phone && " There is no phone number for them."}</small>}
     </div>
-    <span className={s.age} data-urgent={need.urgent} title={`${need.urgent ? "Urgent. " : ""}Waiting for ${age}`}>
-      <Icon name={need.urgent ? "bell" : "clock"} size={14} />{need.urgent && <span className={s.hidden}>Urgent, </span>}{age}
+    <span className={s.age} data-urgent={need.urgent} title={need.urgent ? "Urgent. Waiting this long" : "Waiting this long"}>
+      <Icon name={need.urgent ? "bell" : "clock"} size={14} />{need.urgent && <span className={s.hidden}>Urgent, </span>}<RelativeTime at={need.since} now={now} as="age" />
     </span>
   </>;
   if (invite) return <div className={w.event}>{content}<InviteButton /></div>;
+  if (call && person.phone) return <div className={w.event}>
+    <Link className={s.open} href={pathOf(row)}>{content}</Link>
+    <a className={w.outline} href={callLink(person.phone)} aria-label={`Call ${person.name}`}><Icon name="phone" size={15} />Call</a>
+  </div>;
   return <Link className={w.event} href={pathOf(row)}>{content}<Icon name="right" size={16} /></Link>;
 }
