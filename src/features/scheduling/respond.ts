@@ -10,6 +10,7 @@ import { canStart, clashingSlots, openTimes, type OpenTimes } from "./open-times
 import { giveUpProblem, leaveBooked, moveProblem } from "./move";
 import { makeOffer } from "./offered";
 import { MAX_MESSAGE } from "./reading";
+import { AFTER_OFFER } from "./requests";
 import { ACTIVE, findInterview, lockInterview, needPerson, offerOf, questionOf, recordAction, releaseSlots, saveRequests, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
 
 /**
@@ -299,6 +300,10 @@ export async function withdrawApplication(db: Db, token: string, text: string): 
   });
 }
 
+/** The call settled messages about when they can meet. A question, an adjustment or a note stays open until a recruiter marks it as handled. */
+const aboutTimes = (r: TimeRequest) =>
+  !r.with_booking && (["times", "busy", "place"].includes(r.reading?.kind ?? "") || Boolean(r.needs_person?.includes(AFTER_OFFER)));
+
 /** A recruiter called the candidate and they agreed this time. `day` and `time` are on the interviewer's clock. */
 export async function bookByPhone(db: Db, interviewId: string, day: string, time: string): Promise<string> {
   const found = await findInterview(db, "id", interviewId);
@@ -320,7 +325,7 @@ export async function bookByPhone(db: Db, interviewId: string, day: string, time
     await releaseSlots(t, i.id, ["held", "awaiting_interviewer"]);
     await reserve(t, i, [agreed], "held", i.interviewer_timezone);
     const slot = (await slotsOf(t, i.id)).find((s) => s.status === "held")!;
-    await recordAction(t, i, "", `Booked ${formatTime(agreed.start, i.interviewer_timezone)}, as agreed by phone.`, { by_phone: agreed.start.toISOString() });
+    await recordAction(t, i, "", `Booked ${formatTime(agreed.start, i.interviewer_timezone)}, as agreed by phone.`, { by_phone: agreed.start.toISOString() }, (r) => !aboutTimes(r));
     await book(t, (await findInterview(t, "id", i.id))!, slot.id, null);
     return i.id;
   });

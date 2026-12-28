@@ -2,7 +2,6 @@ import { stepsOf } from "@/features/interview/steps";
 import { calendar } from "@/lib/adapters/calendar";
 import { recruitingInbox } from "@/features/needs-you/digest";
 import { config } from "@/lib/config";
-import { deliverTo, withoutTag } from "@/lib/demo-inbox";
 import { getDb, type Db } from "@/lib/db";
 import { deliver, sentAt, unsure } from "./deliver";
 import { formatTime, hoursFromNow } from "./availability";
@@ -10,6 +9,7 @@ import { approvalEmail, bothClocks, movingEmail, notetakerNotice, offeredEmail, 
 import { canForget, googleId, homeOf, idOf, interviewKey, inviteKey, isInterview, isInvited, isPlaced, pendingId } from "./events";
 import { holdOptions } from "./holds";
 import { clashingSlots } from "./open-times";
+import { isRecruiter, mayReadAdjustments } from "./recruiter";
 import { answerRequests } from "./requests";
 import { askedWith, findInterview, flagQuestion, lockInterview, needPerson, offerOf, questionOf, releaseSlots, RETRYING, saveRequests, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
 
@@ -105,21 +105,33 @@ async function advance(db: Db, id: string): Promise<boolean> {
     // An invite is answered in Google Calendar. `addHolds` sends it.
     if (asked.length && question && !question.invite) {
       const result = await deliver(db, {
-        ...approvalEmail(i, asked.map((s) => s.starts_at), quote),
+        ...approvalEmail(i, asked.map((s) => s.starts_at), quote, await mayReadAdjustments(i)),
         to: i.interviewer_email, dedupeKey: `approve:${question.id}`, applicationId: i.application_id,
       });
       if (result === "stuck") await flagQuestion(db, id, question.id, unsure(i.interviewer_name));
     }
   }
-  await tellAboutRefusal(db, i);
-  await tellAboutOffer(db, i);
-  await tellRecruiter(db, i);
-  await tellAboutWithdrawal(db, i);
-  if (i.status === "confirmed" && !isPlaced(i.calendar_event_id)) await sendInvite(db, i);
-  if (i.status === "cancelled" && i.calendar_event_id) await removeEvent(db, i);
-  // Last, so a time is never free on the calendar before the invite is on it.
-  await removeHolds(db, i);
+  const now = i;
+  await everyStep([
+    async () => {
+      if (now.status === "confirmed" && !isPlaced(now.calendar_event_id)) await sendInvite(db, now);
+      if (now.status === "cancelled" && now.calendar_event_id) await removeEvent(db, now);
+      // Last, so a time is never free on the calendar before the invite is on it.
+      await removeHolds(db, now);
+    },
+    () => tellAboutRefusal(db, now),
+    () => tellAboutOffer(db, now),
+    () => tellRecruiter(db, now),
+    () => tellAboutWithdrawal(db, now),
+  ]);
   return true;
+}
+
+/** Runs all of them, so an email that fails cannot keep a cancelled interview on the calendar. The first failure is then reported, and tried again later. */
+async function everyStep(steps: (() => Promise<void>)[]) {
+  const failures: unknown[] = [];
+  for (const step of steps) await step().catch((error) => failures.push(error));
+  if (failures.length) throw failures[0];
 }
 
 /**
@@ -143,9 +155,6 @@ export async function dropTaken(db: Db, i: Interview, slots: Slot[]): Promise<Sl
     return [];
   });
 }
-
-/** Whether the recruiting inbox is also where this interviewer's mail goes, as with a recruiter who interviews. */
-const isRecruiter = (i: Interview, inbox: string) => withoutTag(deliverTo(i.interviewer_email)) === withoutTag(inbox);
 
 /** Marks these messages once their emails are out. */
 async function mark(db: Db, i: Interview, id: string, changes: Partial<TimeRequest>) {
@@ -180,9 +189,18 @@ async function tellAboutWithdrawal(db: Db, i: Interview) {
       : [{ reader: "recruiter", to: inbox } as const, ...(involved ? [{ reader: "interviewer", to: i.interviewer_email } as const] : [])]),
   ] as const;
   let waiting = false;
-  for (const { reader, to } of readers)
-    if ((await deliver(db, { ...withdrawnEmail(i, request, reader), to, dedupeKey: `withdrawn:${request.id}:${reader}`, applicationId: i.application_id })) === "sending") waiting = true;
-  if (!waiting) await mark(db, i, request.id, { told: true });
+  const uncertain: string[] = [];
+  await everyStep(readers.map(({ reader, to }) => async () => {
+    const result = await deliver(db, { ...withdrawnEmail(i, request, reader), to, dedupeKey: `withdrawn:${request.id}:${reader}`, applicationId: i.application_id });
+    if (result === "sending") waiting = true;
+    if (result === "stuck") uncertain.push({ candidate: i.candidate_name, interviewer: i.interviewer_name, recruiter: "the recruiting inbox" }[reader]);
+  }));
+  if (waiting) return;
+  await mark(db, i, request.id, {
+    told: true,
+    ...(uncertain.length && { needs_person: `${i.candidate_name} withdrew. The email about it to ${uncertain.join(" and ")} may not have arrived, because the app stopped while sending it. Suggested: check the outbox, then tell them yourself.` }),
+  });
+  if (uncertain.length) await needPerson(db, i.id, null);
 }
 
 /** The interviewer said no in the calendar invite, or their calendar filled up before they were asked. */
@@ -273,7 +291,9 @@ async function removeHolds(db: Db, i: Interview) {
 async function sendInvite(db: Db, i: Interview) {
   const slot = (await slotsOf(db, i.id)).find((s) => s.status === "confirmed");
   if (!slot) return;
-  const movedFrom = i.requests.findLast((r) => r.moved_from)?.moved_from;
+  // The last booking before this one: the candidate moved it, or the interviewer gave it up.
+  const last = i.requests.findLast((r) => r.moved_from || r.gave_up);
+  const movedFrom = last?.moved_from ?? last?.gave_up;
   // They may have refused before they moved the interview to this time.
   const refused = Boolean((await stepsOf(db, i.id)).no_recording);
   const text = {

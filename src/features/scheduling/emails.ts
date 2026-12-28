@@ -108,8 +108,8 @@ export function nudgeEmail(i: Interview) {
   });
 }
 
-/** `quote` = what the candidate wrote, when the times come from their message. `reminder` = they did not answer the first email. */
-export function approvalEmail(i: Interview, times: Date[], quote: string | null, reminder = false) {
+/** `quote` = what the candidate wrote, when the times come from their message. `toRecruiter` = see `adjustmentLines`. `reminder` = they did not answer the first email. */
+export function approvalEmail(i: Interview, times: Date[], quote: string | null, toRecruiter: boolean, reminder = false) {
   const one = times.length === 1;
   return compose({
     subject: `${reminder ? "Reminder: c" : "C"}hoose a time to interview ${i.candidate_name}`,
@@ -123,7 +123,7 @@ export function approvalEmail(i: Interview, times: Date[], quote: string | null,
     times: times.map((t) => formatTime(t, i.interviewer_timezone)),
     button: { label: one ? "Confirm or suggest others" : "Confirm one or suggest others", url: interviewerLink(i) },
     after: [
-      ...adjustmentLines(i),
+      ...adjustmentLines(i, toRecruiter),
       ...(times.some((t) => outsideHours(t, i.interviewer_timezone))
         ? [`Some of these are outside 9 AM to 5 PM, because of the time difference with ${zonePlace(i.candidate_timezone ?? i.interviewer_timezone)}. Suggest others if that does not suit you.`] : []),
       `${one ? "It is" : "They are"} held on your calendar until you answer. Confirming one sends the invite to both of you${one ? "" : " and frees the rest"}. If none work, choose times that do on the same page.`,
@@ -132,14 +132,14 @@ export function approvalEmail(i: Interview, times: Date[], quote: string | null,
 }
 
 /**
- * What an interviewer is told about a request such as captions. The first interview is with the recruiter,
- * who arranges it and reads the candidate's own words. Later interviewers only hear that there is something to
- * prepare, because the message can be about someone's health.
+ * What an interviewer is told about a request such as captions. A recruiter who interviews arranges it and reads
+ * the candidate's own words. Other interviewers only hear that there is something to prepare, because the message
+ * can be about someone's health.
  */
-export function adjustmentLines(i: Interview): string[] {
+export function adjustmentLines(i: Interview, toRecruiter: boolean): string[] {
   const asked = adjustmentsOf(i);
   if (!asked.length) return [];
-  return i.round === 1
+  return toRecruiter
     ? [`${strong("Please prepare:")} ${i.candidate_name} asked for an adjustment for the interview. They wrote: ${asked.map((text) => `“${text}”`).join(" ")}`]
     : [`${strong("Please prepare:")} ${i.candidate_name} asked for an adjustment for the interview. The recruiting team will tell you what to arrange.`];
 }

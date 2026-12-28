@@ -21,7 +21,7 @@ const WORDS = {
 };
 
 /** The interviewer confirms one of the candidate's times, or gives times of their own. */
-export function InterviewerView({ interview: i, slots, options, taken, choosing, moving, offerSent, open: free }: {
+export function InterviewerView({ interview: i, slots, options, taken, choosing, moving, toRecruiter, offerSent, open: free }: {
   interview: Interview; slots: Slot[];
   /** The times they can still confirm. */
   options: Slot[];
@@ -31,6 +31,8 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
   choosing: boolean;
   /** They cannot make the booked interview any more and choose other times. */
   moving: boolean;
+  /** This interviewer is a recruiter, who may read what the candidate wrote about an adjustment. */
+  toRecruiter: boolean;
   /** The email with their own times really went out to the candidate. */
   offerSent: boolean;
   /** Null when they are not choosing, or when Google did not answer. */
@@ -47,7 +49,7 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
   const prepare = adjustments.length > 0 && (
     <div role="note" className={s.notice}>
       <strong>Please prepare:</strong> {i.candidate_name} asked for an adjustment.{" "}
-      {i.round === 1 ? <q>{adjustments.join(" ")}</q> : "The recruiting team will tell you what to arrange."}
+      {toRecruiter ? <q>{adjustments.join(" ")}</q> : "The recruiting team will tell you what to arrange."}
     </div>
   );
   const now = new Date();

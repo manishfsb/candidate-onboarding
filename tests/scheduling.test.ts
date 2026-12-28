@@ -2,6 +2,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as aiAdapter from "@/lib/adapters/ai";
+import * as messageAdapter from "@/lib/adapters/messages";
+import { loadFacts } from "@/features/needs-you/facts";
+import { findNeeds } from "@/features/needs-you/rules";
 import type { Calendar, Rsvp, TimeRange } from "@/lib/adapters/calendar";
 import { POST } from "@/app/api/cron/scheduling/route";
 import { chooseRecording } from "@/features/interview/actions";
@@ -40,6 +43,11 @@ vi.mock("next/headers", () => ({ headers: async () => auth }));
 vi.mock("@/lib/adapters/storage", () => ({ saveFile: vi.fn(), prepareStorage: vi.fn(), readStoredFile: vi.fn() }));
 vi.mock("@/lib/adapters/ai", async (original) => ({ ...(await original<object>()), generateObject: vi.fn() }));
 const generateObject = vi.mocked(aiAdapter.generateObject);
+vi.mock("@/lib/adapters/messages", async (original) => {
+  const real = await original<typeof messageAdapter>();
+  return { ...real, sendEmail: vi.fn(real.sendEmail) };
+});
+const sendEmail = vi.mocked(messageAdapter.sendEmail);
 
 /** Behaves like Google: holds and interviews make the time busy, and any call can fail. */
 const google = vi.hoisted(() => ({
@@ -56,6 +64,8 @@ const google = vi.hoisted(() => ({
   /** The interviewer's answer to an interview that they confirmed on our page. */
   host: "accepted" as string,
   fail: null as null | ((call: string) => boolean),
+  /** Runs while Google looks up someone's answer. */
+  onRsvp: null as null | ((email: string) => Promise<void>),
   /** Runs while a hold is being created. */
   onHold: null as null | (() => Promise<void>),
   /** Google does the work, but the answer never arrives. */
@@ -116,6 +126,7 @@ vi.mock("@/lib/adapters/calendar", async () => {
     async rsvp(calendarId, eventId, email) {
       step("rsvp");
       const event = google.events.get(eventId);
+      await google.onRsvp?.(email);
       if (!event || event.calendarId !== calendarId || !event.attendees.includes(email)) throw new Error("Asked about the wrong event or guest");
       if (event.accepted?.includes(email)) return google.host as Rsvp;
       return (/^(rachel|marcus|dana)/.test(email) ? google.interviewer : google.answer) as Rsvp;
@@ -146,7 +157,7 @@ beforeEach(async () => {
   auth.set("cookie", `${SESSION_COOKIE}=${newSession().value}`);
   vi.spyOn(console, "error").mockImplementation(() => {});
   google.events.clear();
-  Object.assign(google, { meetings: [], notified: [], created: [], invites: [], answer: "needs_action", interviewer: "needs_action", host: "accepted", fail: null, loseAnswer: null, onHold: null });
+  Object.assign(google, { meetings: [], notified: [], created: [], invites: [], answer: "needs_action", interviewer: "needs_action", host: "accepted", fail: null, loseAnswer: null, onHold: null, onRsvp: null });
   vi.stubEnv("GOOGLE_CALENDAR_ID", "");
   generateObject.mockReset();
   await db.query("truncate interviewers, candidates cascade");
@@ -1801,9 +1812,9 @@ describe("the text box", () => {
     await settle(i.id);
     expect(await current(3)).toMatchObject({ status: "awaiting_interviewer", attention: expect.stringMatching(/adjustment/) });
     expect((await active(i, "awaiting_interviewer")).map((s) => s.starts_at)).toContainEqual(start);
-    // Not the interviewer either: it can be about someone's health.
-    // The first interview is with the recruiter, who has to arrange it. The shared calendar event never says it.
-    expect((await mails("approve:%"))[0].body).toContain("captions please");
+    // The interviewer is not the recruiter here, and it can be about someone's health. The shared calendar event never says it either.
+    expect((await mails("approve:%"))[0].body).toMatch(/Please prepare/);
+    expect((await mails("approve:%"))[0].body).not.toContain("captions");
     expect(JSON.stringify([...google.events.values(), google.invites])).not.toContain("captions");
     await approveTime(db, i.interviewer_token, (await active(i, "awaiting_interviewer"))[0].id);
     await settle(i.id);
@@ -2760,6 +2771,36 @@ describe("when plans change", () => {
       expect(google.events.size).toBe(0);
     });
 
+    it("frees the calendar and writes to the others when one email fails, and sends that one later", async () => {
+      const { i, event } = await booked();
+      const { id } = i;
+      await withdrawApplication(db, i.candidate_token, "");
+      sendEmail.mockImplementationOnce(async () => { throw new Error("Gmail returned 500"); });
+      await expect(settle(id)).resolves.toBe(false);
+      expect(google.events.size).toBe(0);
+      expect(google.notified).toEqual([event]);
+      expect((await mails("withdrawn:%")).map((m) => m.recipient).sort()).toEqual(["rachel.stone@example.com", "recruiting@example.com"]);
+      await runSchedulingJobs();
+      expect(await mails("withdrawn:%")).toHaveLength(3);
+      expect((await current(3)).attention).toBeNull();
+    });
+
+    it("tells the recruiter when an email about it may not have arrived, until they handle it", async () => {
+      const { i } = await booked();
+      await withdrawApplication(db, i.candidate_token, "");
+      const { id: request } = (await current(3)).requests.findLast((r) => r.withdrew)!;
+      await db.query("insert into messages (dedupe_key, channel, recipient, body, attempted_at) values ($1, 'email', 'x@example.com', 'x', now() - interval '1 hour')", [`withdrawn:${request}:interviewer`]);
+      await settle(i.id);
+      const listed = async () => (await loadFacts(db, new Date())).filter((p) => p.id === app(3)).flatMap((p) => findNeeds(p, new Date())).map((n) => n.text);
+      expect((await current(3)).attention).toMatch(/withdrew\. The email about it to Rachel Stone may not have arrived/);
+      expect(await listed()).toEqual([expect.stringMatching(/Rachel Stone may not have arrived/)]);
+      expect(await scheduling(3)).toMatch(/Needs you\.[\s\S]*may not have arrived[\s\S]*Mark as handled/);
+      await runSchedulingJobs();
+      await markHandled(i.id);
+      expect(await listed()).toEqual([]);
+      expect(await scheduling(3)).not.toContain("Needs you.");
+    });
+
     it("refuses once the interview has started, and from the link of someone who was rejected", async () => {
       const { i } = await booked();
       await db.query("update interview_slots set starts_at = now() - interval '5 minutes', ends_at = now() + interval '40 minutes' where interview_id = $1 and status = 'confirmed'", [i.id]);
@@ -2816,6 +2857,25 @@ describe("when plans change", () => {
       expect(await mails("offered:%")).toHaveLength(2);
     });
 
+    it("names the time it replaces in the new invite, also after an earlier move by the candidate", async () => {
+      const { i, slot } = await booked();
+      const { soon } = await openTimes(db, await current(3));
+      const at = soon.flatMap((b) => startsIn(b, 45)).find((s) => s.getTime() - slot.starts_at.getTime() > 24 * HOUR)
+        ?? soon.flatMap((b) => startsIn(b, 45)).find((s) => Math.abs(s.getTime() - slot.starts_at.getTime()) > HOUR)!;
+      await moveTime(db, i.candidate_token, at.toISOString(), NY);
+      await settle(i.id);
+      google.interviewer = "accepted";
+      await runSchedulingJobs();
+      const [moved] = await active(i, "confirmed");
+      expect(moved.starts_at).toEqual(at);
+      await giveUpTime(db, i.interviewer_token, await others(), moved.id);
+      await settle(i.id);
+      await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
+      await settle(i.id);
+      expect(google.invites.at(-1)).toContain(`It replaces ${formatTime(at, NY)}`);
+      expect(google.invites.at(-1)).not.toContain(formatTime(slot.starts_at, NY));
+    });
+
     it("answers the candidate's own wish to move with those times", async () => {
       const { i, slot } = await booked();
       const { soon } = await openTimes(db, await current(3));
@@ -2837,6 +2897,10 @@ describe("when plans change", () => {
       await expect(giveUpTime(db, i.interviewer_token, starts, app(9))).rejects.toThrow(/have changed/);
       await expect(giveUpTime(db, i.interviewer_token, starts.slice(0, 1), slot.id)).rejects.toThrow(/at least 3/);
       expect((await current(3)).status).toBe("confirmed");
+      const [before] = await db.query<{ starts_at: Date; ends_at: Date }>("select starts_at, ends_at from interview_slots where id = $1", [slot.id]);
+      await db.query("update interview_slots set starts_at = now() - interval '5 minutes', ends_at = now() + interval '40 minutes' where id = $1", [slot.id]);
+      await expect(giveUpTime(db, i.interviewer_token, starts, slot.id)).rejects.toThrow(/already started/);
+      await db.query("update interview_slots set starts_at = $2, ends_at = $3 where id = $1", [slot.id, before.starts_at, before.ends_at]);
       await withdrawApplication(db, i.candidate_token, "");
       await expect(giveUpTime(db, i.interviewer_token, starts, slot.id)).rejects.toThrow(/nothing waiting/);
     });
@@ -2865,8 +2929,56 @@ describe("when plans change", () => {
     });
   });
 
+  describe("an answer that arrives after the booking changed", () => {
+    /** Runs while Google answers about this person. */
+    const during = (who: "priya" | "rachel", change: () => Promise<unknown>) => {
+      google.onRsvp = async (email) => {
+        if (!email.startsWith(who)) return;
+        google.onRsvp = null;
+        await change();
+      };
+    };
+
+    it.each(["priya", "rachel"] as const)("ignores a No from %s to an invite that was replaced", async (who) => {
+      const { i, slot } = await booked();
+      [google.answer, google.host] = who === "priya" ? ["declined", "accepted"] : ["needs_action", "declined"];
+      during(who, async () => {
+        await giveUpTime(db, i.interviewer_token, await others(), slot.id);
+        await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
+      });
+      await runSchedulingJobs();
+      expect(await current(3)).toMatchObject({ status: "confirmed", candidate_rsvp: "needs_action", attention: null });
+      expect(await mails("said-no:%")).toEqual([]);
+    });
+
+    it("sends no link to someone who withdrew meanwhile", async () => {
+      const { i } = await booked();
+      google.answer = "declined";
+      during("priya", () => withdrawApplication(db, i.candidate_token, ""));
+      await runSchedulingJobs();
+      expect(await mails("said-no:%")).toEqual([]);
+      expect((await current(3)).attention).toBeNull();
+    });
+  });
+
   describe("a calendar that filled up meanwhile", () => {
     const meetingAt = (s: { starts_at: Date; ends_at: Date }) => ({ start: s.starts_at, end: s.ends_at });
+
+    it("keeps the booked time when a meeting took the new one before the interviewer said Yes", async () => {
+      const { i, slot, event } = await booked();
+      const { soon } = await openTimes(db, await current(3));
+      const at = soon.flatMap((b) => startsIn(b, 45)).find((s) => Math.abs(s.getTime() - slot.starts_at.getTime()) > HOUR)!;
+      await moveTime(db, i.candidate_token, at.toISOString(), NY);
+      await settle(i.id);
+      google.meetings = [{ start: at, end: new Date(at.getTime() + HOUR / 2) }];
+      google.interviewer = "accepted";
+      await runSchedulingJobs();
+      expect(await current(3)).toMatchObject({ status: "confirmed", calendar_event_id: event });
+      expect((await active(i, "confirmed")).map((s) => s.id)).toEqual([slot.id]);
+      expect(await active(i, "awaiting_interviewer")).toEqual([]);
+      expect(await mails("refused:%")).toMatchObject([{ recipient: "priya.nair@example.com" }]);
+      expect(await page()).toMatch(/is no longer free at that time/);
+    });
 
     it("no longer suggests or accepts a time that something else took", async () => {
       const i = await offered();
@@ -2921,7 +3033,11 @@ describe("when plans change", () => {
   });
 
   describe("a request for an adjustment", () => {
-    it("reaches the recruiter who interviews first, in the candidate's words, with times or without", async () => {
+    /** The first interviewer is now the recruiter: their mail goes to the recruiting inbox. */
+    const byRecruiter = () => db.query("update interviewers set email = 'recruiting@example.com' where name = 'Rachel Stone'");
+
+    it("reaches a recruiter who interviews in the candidate's words, with times or without", async () => {
+      await byRecruiter();
       const i = await offered();
       claudeSays({ kind: "accommodation", quote: "hard of hearing" });
       await asks(i, "I'm a bit hard of hearing");
@@ -2934,15 +3050,24 @@ describe("when plans change", () => {
       expect((await current(3)).attention).toMatch(/needs an adjustment/);
     });
 
-    it("tells a later interviewer only that something has to be arranged", async () => {
+    it("tells any other interviewer only that something has to be arranged, also in the first round", async () => {
       const i = await offered();
-      await db.query("update interviews set round = 2 where id = $1", [i.id]);
       claudeSays({ kind: "accommodation", quote: "hard of hearing" });
       await send(i, undefined, NY, "I'm a bit hard of hearing");
       await settle(i.id);
       const [mail] = await mails("approve:%");
       expect(mail.body).toMatch(/recruiting team will tell you what to arrange/);
       expect(mail.body + (await review(i))).not.toContain("hard of hearing");
+    });
+
+    it("shares nothing when Claude was not sure, and a recruiter reads the note", async () => {
+      await byRecruiter();
+      const i = await offered();
+      claudeSays({ kind: "accommodation", quote: "a rough month", confidence: "low" });
+      await send(i, undefined, NY, "It has been a rough month for my family");
+      await settle(i.id);
+      expect((await mails("approve:%"))[0].body + (await review(i))).not.toMatch(/rough month|Please prepare/);
+      expect((await current(3)).attention).toMatch(/Priya Nair/);
     });
 
     it("keeps a private note that is not a request for an adjustment away from the interviewer", async () => {
@@ -2968,6 +3093,21 @@ describe("when plans change", () => {
       expect((await active(i, "confirmed")).map((s) => s.starts_at)).toEqual([atClock(on, 18 * 60 + 30, NY)]);
       expect([...google.events.values()]).toMatchObject([{ accepted: [] }]);
       expect(await statusOf(3)).toBe("in_interview");
+    });
+
+    it("keeps a request for an adjustment and a question open, and settles a message about times", async () => {
+      const i = await offered();
+      claudeSays({ kind: "accommodation", quote: "captions" });
+      await asks(i, "I need captions");
+      claudeSays({ kind: "times", quote: "Sunday", ok: [w({ weekdays: ["sun"] })] });
+      await asks(i, "Only on Sunday");
+      const { on, at } = agreed();
+      await bookByPhone(db, i.id, on, at);
+      await settle(i.id);
+      expect(await current(3)).toMatchObject({ status: "confirmed", attention: expect.stringMatching(/needs an adjustment/) });
+      expect((await current(3)).requests.filter((r) => r.needs_person)).toHaveLength(1);
+      await markHandled(i.id);
+      expect((await current(3)).attention).toBeNull();
     });
 
     it("refuses a busy, past or invalid time and changes nothing", async () => {

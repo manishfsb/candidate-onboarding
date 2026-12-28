@@ -12,7 +12,7 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
 6. If none work, the interviewer chooses 3 to 5 of their own on the same page, or writes when they can ("any morning next week"). A message that only says when they cannot ("away on Thursday") is no yes to other days, so they are asked to choose on the calendar and a recruiter is told. Those are at least 48 hours away, so the candidate has a day to choose. The candidate gets one email with them. Their choice is **booked at once**, because the interviewer already said yes to it.
 7. If none of those fit either, the candidate says so on the page. A recruiter is told to call them, and automatic emails stop.
 8. For anything else there is a text box.
-   - **With chosen times**, the text is sent together with them. A recruiter always sees it, and it never changes the booking. The interviewer does not see it, with one exception: a request for an adjustment, such as captions. In the first interview, which is with the recruiter, they read the candidate's words. Later interviewers only hear that the recruiting team will tell them what to arrange, because it can be about someone's health.
+   - **With chosen times**, the text is sent together with them. A recruiter always sees it, and it never changes the booking. The interviewer does not see it, with one exception: a request for an adjustment, such as captions. Then an interviewer whose mail goes to the recruiting inbox reads the candidate's words. Any other interviewer only hears that the recruiting team will tell them what to arrange, because it can be about someone's health. If Claude is not sure that it is such a request, only the recruiter sees it.
    - **When no time suits**, Claude reads the message, code finds up to 5 matching free times, and the interviewer is asked about them in the same way. If the message says only where they are, the page asks for hours and keeps their text in the box.
    - **Time differences:** the calendar only shows the interviewer's working hours. For a message from another time zone, 7 AM to 10 PM is searched too when nothing in working hours matches. The email tells the interviewer. Nights on the candidate's clock are never proposed unless they named that hour.
 9. A booked candidate can ask to move the interview from the same link, up to 24 hours before it and at most 3 times.
@@ -27,7 +27,7 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
 12. The candidate can withdraw from the same link, until the interview starts. They move to Withdrawn, which is separate from Rejected. Everything held is freed. The candidate, the recruiter and an interviewer who was asked before get an email. Only the recruiter sees the reason.
 13. A No in the invite of a booked interview sends that person a link to choose another time. The booking stays until then.
 14. A recruiter gets a short email when a booked interview may move. Nothing waits for them.
-15. The last resort is a phone call between the recruiter and the candidate. When the app says "Needs you", the recruiter can enter the time they agreed. Any free time works, also in the evening.
+15. The last resort is a phone call between the recruiter and the candidate. When the app says "Needs you", the recruiter can enter the time they agreed. Any free time works, also in the evening. Open questions and requests for an adjustment stay open until the recruiter marks them as handled.
 
 ## What the recruiter sees
 

@@ -21,7 +21,8 @@ const FOR_A_PERSON: Record<Exclude<Kind, "times" | "busy" | "place">, string> = 
 const AFTER_BOOKING = "wrote after the interview was booked. Suggested: reply, and cancel the interview if they need another time";
 const NOTE = "added a note when choosing a time. Suggested: read it, and reply if they need something";
 const UNSURE_LIMIT = "cannot make the times, and the app was not sure when they can. Suggested: ask which times suit them. They can still pick times on the page from their email";
-const AFTER_OFFER = "wrote about the times the interviewer offered. Suggested: read it, then call them to agree a time";
+/** Exported, because a time agreed by phone settles it. */
+export const AFTER_OFFER = "wrote about the times the interviewer offered. Suggested: read it, then call them to agree a time";
 export const PERSON_WILL_ANSWER = "Thanks. A recruiter will read your message and get back to you.";
 
 type Changes = Partial<Omit<TimeRequest, "id">>;

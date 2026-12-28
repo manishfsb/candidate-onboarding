@@ -155,9 +155,12 @@ export async function flagQuestion(db: Db, interviewId: string, requestId: strin
 }
 
 /** Keeps recruiter actions and reasons next to the messages they belong to. */
-export async function recordAction(t: Db, i: Interview, text: string, outcome: string, more: Partial<TimeRequest> = {}) {
-  // Whatever was waiting for a recruiter has now been dealt with.
-  const settled = i.requests.map((r) => ({ ...r, needs_person: null }));
+export async function recordAction(
+  t: Db, i: Interview, text: string, outcome: string, more: Partial<TimeRequest> = {},
+  /** Messages that still wait for a recruiter after this. By default, everything has now been dealt with. */
+  stillOpen: (r: TimeRequest) => boolean = () => false,
+) {
+  const settled = i.requests.map((r) => (stillOpen(r) ? r : { ...r, needs_person: null }));
   await saveRequests(t, i.id, [...settled, {
     id: randomUUID(), from: "recruiter", text, at: new Date().toISOString(),
     done: true, reading: null, model: null, is_mock: false, outcome, proposed: [], ...more,
@@ -200,9 +203,9 @@ export function questionOf(i: Pick<Interview, "requests">): { question?: TimeReq
 /** What the candidate wrote, when the times come from their message. Notes for the recruiter are not shown to the interviewer. */
 export const askedWith = (i: Interview) => questionOf(i).question?.text || null;
 
-/** Requests such as captions or a break, in the candidate's words. Claude recognized them. */
+/** Requests such as captions or a break, in the candidate's words. Only when Claude was sure: otherwise a recruiter reads the note first. */
 export const adjustmentsOf = (i: Pick<Interview, "requests">) =>
-  i.requests.filter((r) => r.from === "candidate" && r.text && r.reading?.kind === "accommodation" && !r.reading.problem).map((r) => r.text);
+  i.requests.filter((r) => r.from === "candidate" && r.text && r.reading?.kind === "accommodation" && r.reading.confidence === "high" && !r.reading.problem).map((r) => r.text);
 
 /** Times the interviewer said no to. They are still free on the calendar, so they must be left out. */
 export const refusedTimes = (requests: TimeRequest[]) =>

@@ -6,6 +6,7 @@ import { takenTimes } from "./holds";
 import { googleId, idOf } from "./events";
 import { sentAt } from "./deliver";
 import { giveUpProblem } from "./move";
+import { mayReadAdjustments } from "./recruiter";
 import { offerOf, refusedTimes, slotsOf, type Interview, type Slot } from "./store";
 
 /** Stretches of free time. The candidate can start anywhere in one, if the whole interview fits. */
@@ -43,7 +44,7 @@ export async function reviewOf(db: Db, i: Interview, other: boolean) {
   const choosing = moving || (asking && (other || !options.length));
   const offer = offerOf(i);
   return {
-    interview: i, slots, options, taken: taken.size, choosing, moving,
+    interview: i, slots, options, taken: taken.size, choosing, moving, toRecruiter: await mayReadAdjustments(i),
     offerSent: Boolean(offer && (await sentAt(db, `offered:${offer.id}`))),
     open: choosing ? await openTimes(db, i, "interviewer").catch(failed) : null,
   };

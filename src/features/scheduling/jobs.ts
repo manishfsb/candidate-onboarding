@@ -6,6 +6,8 @@ import { deliver, sentAt, unsure } from "./deliver";
 import { hoursFromNow } from "./availability";
 import { approvalEmail, nudgeEmail, saidNoEmail } from "./emails";
 import { homeOf, isInvited, isPlaced } from "./events";
+import { clashingSlots } from "./open-times";
+import { mayReadAdjustments } from "./recruiter";
 import { confirmFromInvite } from "./respond";
 import { dropTaken, settle } from "./settle";
 import {
@@ -60,15 +62,18 @@ const MAX_REFUSED = 3;
 async function readConfirmation(db: Db, id: string): Promise<boolean> {
   const i = await findInterview(db, "id", id);
   if (!i || !["awaiting_interviewer", "confirmed"].includes(i.status)) return false;
-  const slot = (await slotsOf(db, id)).find((s) => s.status === "awaiting_interviewer" && isInvited(i, s.id));
+  const slots = await slotsOf(db, id);
+  const slot = slots.find((s) => s.status === "awaiting_interviewer" && isInvited(i, s.id));
   if (!slot || !isPlaced(slot.hold_event_id) || slot.starts_at <= new Date()) return false;
   const answer = await calendar().rsvp(homeOf(i, slot.hold_event_id), slot.hold_event_id, i.interviewer_email);
-  if (answer === "accepted") {
+  // Something else can be on their calendar by now. Then the booked time stays, as after a No.
+  const busy = answer === "accepted" && (await clashingSlots(i, [slot], slots)).size > 0;
+  if (answer === "accepted" && !busy) {
     await confirmFromInvite(db, id, slot.id);
     return true;
   }
   // Deleting the invite is also a no.
-  if (answer !== "declined" && answer !== "cancelled") return false;
+  if (!busy && answer !== "declined" && answer !== "cancelled") return false;
   return db.tx(async (t) => {
     const now = await lockInterview(t, id);
     const [open] = await t.query("select 1 from interview_slots where id = $1 and status = 'awaiting_interviewer'", [slot.id]);
@@ -76,7 +81,7 @@ async function readConfirmation(db: Db, id: string): Promise<boolean> {
     const booked = now.status === "confirmed";
     await releaseSlots(t, id, ["awaiting_interviewer"]);
     const requests = now.requests.map((r) =>
-      r.invite === slot.id ? { ...r, refused_at: new Date().toISOString(), outcome: `${i.interviewer_name} cannot make that time. ${booked ? "Your interview stays at the time below." : "Please choose another one."}` } : r);
+      r.invite === slot.id ? { ...r, refused_at: new Date().toISOString(), outcome: `${i.interviewer_name} ${busy ? "is no longer free at" : "cannot make"} that time. ${booked ? "Your interview stays at the time below." : "Please choose another one."}` } : r);
     await saveRequests(t, id, requests);
     if (!booked) await t.query("update interviews set status = 'awaiting_candidate' where id = $1", [id]);
     if (requests.filter((r) => r.refused_at).length >= MAX_REFUSED)
@@ -209,7 +214,7 @@ async function remindInterviewer(db: Db, i: Interview) {
   const left = await dropTaken(db, i, await slotsOf(db, i.id));
   if (!left.length) return void (await settle(i.id));
   const result = await deliver(db, {
-    ...approvalEmail(i, left.map((s) => s.starts_at), askedWith(i), true),
+    ...approvalEmail(i, left.map((s) => s.starts_at), askedWith(i), await mayReadAdjustments(i), true),
     to: i.interviewer_email, dedupeKey: `remind:${question.id}`, applicationId: i.application_id,
   });
   if (result === "stuck") await flagQuestion(db, i.id, question.id, unsure(i.interviewer_name));
@@ -235,20 +240,35 @@ async function checkInvite(db: Db, id: string) {
   if (!i || i.status !== "confirmed" || !isPlaced(i.calendar_event_id)) return;
   const slot = (await slotsOf(db, id)).find((s) => s.status === "confirmed");
   if (!slot || slot.ends_at < new Date()) return;
-  const answer = await calendar().rsvp(homeOf(i, i.calendar_event_id), i.calendar_event_id, i.candidate_email);
+  const event = i.calendar_event_id;
+  // The booking can change while Google answers. An answer about an earlier one is worth nothing then.
+  const ifSame = (change: (t: Db, now: Interview) => Promise<void>) => db.tx(async (t) => {
+    const now = await lockInterview(t, id);
+    const booked = (await slotsOf(t, id)).find((s) => s.status === "confirmed");
+    if (now.status !== "confirmed" || now.calendar_event_id !== event || booked?.id !== slot.id) return false;
+    await change(t, now);
+    return true;
+  });
+
+  const answer = await calendar().rsvp(homeOf(i, event), event, i.candidate_email);
   if (answer === "cancelled") {
-    await needPerson(db, id, "The interview was deleted in Google Calendar. Suggested: cancel it here, then send new times.");
+    await ifSame((t) => needPerson(t, id, "The interview was deleted in Google Calendar. Suggested: cancel it here, then send new times."));
     return;
   }
-  await db.query("update interviews set candidate_rsvp = $2, rsvp_checked_at = now() where id = $1", [id, answer]);
-  if (answer === "declined" && i.candidate_rsvp !== "declined")
-    await needPerson(db, id, `${i.candidate_name} ${DECLINED}. We sent them a link to choose another time. Suggested: call them if they do not.`);
+  const same = await ifSame(async (t, now) => {
+    await t.query("update interviews set candidate_rsvp = $2, rsvp_checked_at = now() where id = $1", [id, answer]);
+    if (answer === "declined" && now.candidate_rsvp !== "declined")
+      await needPerson(t, id, `${i.candidate_name} ${DECLINED}. We sent them a link to choose another time. Suggested: call them if they do not.`);
+    if (answer !== "declined" && now.attention?.includes(`${i.candidate_name} ${DECLINED}`)) await needPerson(t, id, null);
+  });
+  if (!same) return;
   if (answer === "declined") await helpAfterNo(db, i, slot, "candidate");
-  if (answer !== "declined" && i.attention?.includes(`${i.candidate_name} ${DECLINED}`)) await needPerson(db, id, null);
-  // The interviewer can say No after they confirmed. They choose other times on their page.
-  const theirs = await calendar().rsvp(homeOf(i, i.calendar_event_id), i.calendar_event_id, i.interviewer_email);
-  if (theirs === "declined" && (await helpAfterNo(db, i, slot, "interviewer")))
-    await needPerson(db, id, `${i.interviewer_name} ${DECLINED}. We asked them for other times. Suggested: ask them directly if they do not answer.`);
-  if (theirs !== "declined" && i.attention?.includes(`${i.interviewer_name} ${DECLINED}`)) await needPerson(db, id, null);
-}
 
+  // The interviewer can say No after they confirmed. They choose other times on their page.
+  const theirs = await calendar().rsvp(homeOf(i, event), event, i.interviewer_email);
+  const still = await ifSame(async (t, now) => {
+    if (theirs !== "declined" && now.attention?.includes(`${i.interviewer_name} ${DECLINED}`)) await needPerson(t, id, null);
+  });
+  if (still && theirs === "declined" && (await helpAfterNo(db, i, slot, "interviewer")))
+    await ifSame((t) => needPerson(t, id, `${i.interviewer_name} ${DECLINED}. We asked them for other times. Suggested: ask them directly if they do not answer.`));
+}

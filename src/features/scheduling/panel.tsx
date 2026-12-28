@@ -77,6 +77,16 @@ const isOpen = (i: Interview) => !["completed", "cancelled"].includes(i.status);
 function Past({ i }: { i: Interview }) {
   const title = i.status === "cancelled" ? `Cancelled: ${interviewType(i.round)} with ${i.interviewer_name}` : "Messages about the time";
   if (!i.requests.length) return <p className={s.cancel}>{title}</p>;
+  // Closing it cleared the old notices, so this is about the closing itself, such as an email that may not have arrived.
+  const notices = i.status === "cancelled" && i.attention ? openNotices(i) : [];
+  if (notices.length) return (
+    <div className={s.cancel}>
+      <p>{title}</p>
+      {notices.map((notice) => <div key={notice} role="alert" className={s.attention}><strong>Needs you.</strong> {notice}</div>)}
+      <form action={markHandled.bind(null, i.id)}><RunButton label="Mark as handled" busy="Saving..." /></form>
+      {i.requests.map((r) => <Message key={r.id} r={r} i={i} />)}
+    </div>
+  );
   return <details className={s.cancel}><summary>{title}</summary>{i.requests.map((r) => <Message key={r.id} r={r} i={i} />)}</details>;
 }
 

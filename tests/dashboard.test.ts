@@ -321,7 +321,9 @@ describe("candidate list", () => {
     const html = await page();
     for (const key of stageKeys) expect(html).toContain(`value="${key}">${stages[key]}</option>`);
     expect(stageKeys.slice(0, 6)).toEqual(["applied", "screened", "shortlisted", "first", "second", "third"]);
-    for (const status of STATUSES.filter(s => s !== "withdrawn")) {
+    // Nobody in the demo data withdrew.
+    await db.query("update applications set status = 'withdrawn' where id = (select id from applications where status = (select status from applications group by status having count(*) > 1 limit 1) limit 1)");
+    for (const status of STATUSES) {
       const { rows } = await listCandidates({ status });
       expect(rows.length).toBeGreaterThan(0);
       expect(rows.every((row) => row.status === status)).toBe(true);
