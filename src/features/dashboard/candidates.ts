@@ -16,6 +16,8 @@ export interface Role {
   status: "open" | "closed" | "paused";
   repeated: boolean;
   applications: number;
+  /** Who the job is paused or closed for. */
+  hire: { id: string; name: string } | null;
 }
 
 interface Application {
@@ -40,7 +42,12 @@ export const listRoles = cache(async () => {
   const db = await getDb();
   return db.query<Role>(
     `select j.id, j.slug, j.title, j.location, j.team, j.status, count(a.id)::int as applications,
-            count(*) over (partition by title) > 1 as repeated
+            count(*) over (partition by title) > 1 as repeated,
+            (select json_build_object('id', h.id, 'name', c.full_name)
+             from applications h join candidates c on c.id = h.candidate_id
+             where h.job_id = j.id and j.status <> 'open'
+               and h.status = case j.status when 'closed' then 'onboarded' else 'offer_signed' end
+             order by h.updated_at desc limit 1) as hire
      from jobs j left join applications a on a.job_id = j.id
      group by j.id having j.status = 'open' or count(a.id) > 0
      order by (j.slug = $1) desc, max(a.submitted_at) desc nulls last, j.created_at desc, j.title, j.location, j.id`,

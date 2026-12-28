@@ -155,7 +155,8 @@ How to search:
 - github_api already holds the facts from GitHub accounts. Do not open or search for those pages again.
 - You have at most 5 searches. Never repeat one, and stop when more would not change the report.
 - A handle often looks nothing like the candidate's name or email. That is normal: it is no reason to reject a profile and never a discrepancy. A handle that does look like the name proves nothing either.
-- If no link is given, search the name with an employer, job title, school or city, then distinctive project or product names from the resume. Try short forms of the name, name_on_resume, and spelling without accents.
+- LinkedIn by name: only if no LinkedIn link is given, or a search for the given one does not return it. Say in your notes which of the two it was. Never do it when the given profile was found.
+- If no link to a platform is given, search the name with an employer, job title, school or city, then distinctive project or product names from the resume. Try short forms of the name, name_on_resume, and spelling without accents.
 - Do not try out guessed handles.
 
 LinkedIn:
@@ -297,6 +298,12 @@ export function joinBrief(sentences: string[], { profiles, discrepancies }: Omit
   const differs = count ? `, with ${count} ${count === 1 ? "difference" : "differences"} from the resume to ask about` : "";
   const online = names ? `Confirmed online as the same person: ${names}${differs}.` : "Nothing on the resume was confirmed online.";
   return [...sentences.slice(0, -1), online, ...sentences.slice(-1)].join(" ");
+}
+
+/** The brief without the sentence about online research, for the screening section. Null while there is none. */
+export function resumeBrief(result: StoredResearch | undefined): string | null {
+  if (!result || result.state) return null;
+  return result.brief.replace(/\s*(?:Confirmed online as the same person: [^.]*\.|Nothing on the resume was confirmed online\.)/, "").trim() || null;
 }
 
 const unique = (urls: (string | null)[]) => [

@@ -22,7 +22,7 @@ export function LetterViewer({ src, signed, children }: { src: string; signed?: 
     {signed ? <DownloadButton href={src + "&download=1"}/>
       : !supported && <p className={s.tools}><a href={src} target="_blank" rel="noreferrer">Open PDF ↗</a></p>}
     {/* An error arrives as plain text. A PDF viewer does not expose its document. */}
-    {pdf && <iframe className={s.pages} src={src + (signed ? "#nameddest=signature&navpanes=0" : "#navpanes=0&view=FitH")} title="Offer letter PDF"
+    {pdf && <iframe loading="lazy" className={s.pages} src={src + (signed ? "#nameddest=signature&navpanes=0" : "#navpanes=0&view=FitH")} title="Offer letter PDF"
       onLoad={e => { if (e.currentTarget.contentDocument?.contentType === "text/plain") setFailed(true); }}/>}
     <div className={pdf ? s.printOnly : undefined}>{children}</div>
   </div>;

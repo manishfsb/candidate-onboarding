@@ -6,7 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { beginResearch, researchApplication, screenApplication } from "@/features/screening";
-import { ResearchPanel, ScreeningPanel } from "@/features/screening/panel";
+import { ResearchPanel, ScoreBlocks, ScreeningPanel } from "@/features/screening/panel";
 import { recalculate } from "@/features/screening/recalculate";
 import { asksForYears, experienceWarning, highestLevelForYears, measureExperience } from "@/features/screening/experience";
 import { BRIEF_SYSTEM, checkResearch, joinBrief, webUrl } from "@/features/screening/research";
@@ -968,7 +968,7 @@ describe("research", () => {
 
     answers(report());
     expect(await researchApplication(id)).toBe("done");
-    expect(await panel(id)).toContain("One. Two. Nothing on the resume was confirmed online. Three?");
+    expect(await panel(id)).toMatch(/One\. Two\. Three\?<[\s\S]*Online research[\s\S]*No search was run\./);
   });
 
   it.each([1, 5])("refuses a brief of %i sentences", async (count) => {
@@ -1286,19 +1286,40 @@ describe("panel", () => {
     );
     await startScreening(id);
     const html = await panel(id);
-    for (const text of ["90", "The candidate fits.", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "Found on LinkedIn", "Leads operations", "since 2022", `href="${url}"`, "UTC"])
+    for (const text of ["90", "One. Two. Three?", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "Found on LinkedIn", "Leads operations", "since 2022", `href="${url}"`, "UTC"])
       expect(html).toContain(text);
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("Mocked");
+    // The brief is about the resume, so it is not part of the online findings.
+    expect(html.split("Online research")[1]).not.toMatch(/One\. Two|Confirmed online/);
+  });
+
+  it.each([
+    [62, 60, [100, 100, 100, 100, 100, 100, 20, 0, 0, 0], 6, "62 of 100. Meets the threshold of 60."],
+    [60, 60, [100, 100, 100, 100, 100, 100, 0, 0, 0, 0], 6, "60 of 100. Meets the threshold of 60."],
+    [59, 60, [100, 100, 100, 100, 100, 90, 0, 0, 0, 0], 6, "59 of 100. 1 below the threshold of 60."],
+    [0, 75, Array(10).fill(0), -1, "0 of 100. 75 below the threshold of 75."],
+    [100, 100, Array(10).fill(100), -1, "100 of 100. Meets the threshold of 100."],
+  ])("fills ten blocks for %i against %i", (score, threshold, filled, gapAt, words) => {
+    const html = renderToStaticMarkup(ScoreBlocks({ score, threshold }));
+    const blocks = html.match(/<i [^>]*>/g)!;
+    expect(blocks.map((block) => Number(/--filled:(\d+)%/.exec(block)![1]))).toEqual(filled);
+    expect(blocks.findIndex((block) => block.includes("data-start"))).toBe(gapAt);
+    expect(html).toContain(`aria-label="${words}"`);
+    expect(html).toContain(`--at:${threshold}%`);
+    expect(html).toContain(`data-passed="${score >= threshold}"`);
   });
 
   it("leaves unconfirmed profiles to the icons at the top of the page", async () => {
     const id = await newApplication();
     answers(facts(), assessment(90), report());
     await startScreening(id);
+    // The test's search is a mock, and a mock must not claim that somebody looked.
+    expect(await panel(id)).toContain("No search was run.");
+    await db.query("update research_profiles set is_mock = false where application_id = $1", [id]);
     const html = await panel(id);
     expect(html).toContain("One. Two.");
-    expect(html).toContain("Researched");
+    expect(html).toContain("Nothing confirmed online.");
     expect(html).not.toMatch(/No match|Not confirmed|LinkedIn|GitHub|Nothing fits/);
   });
 

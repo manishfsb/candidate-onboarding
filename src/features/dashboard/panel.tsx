@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { MockLabel } from "@/components/panel";
+import { claimedYears } from "@/features/screening/experience";
 import { isConfirmed } from "@/features/screening/research";
+import type { OfferParts } from "@/features/offer/panel";
+import type { SchedulingParts } from "@/features/scheduling/panel";
 import { relevantSkills, StoredScreening } from "@/features/screening/score";
 import { ResearchResult, ScreeningResult } from "@/lib/contracts";
 import { getDb } from "@/lib/db";
@@ -41,7 +44,6 @@ interface Profile {
   next_id: string | null;
   position: number;
   total: number;
-  has_offer: boolean;
 }
 
 function Navigation({ profile }: { profile: Profile }) {
@@ -58,7 +60,7 @@ function Navigation({ profile }: { profile: Profile }) {
   </nav>;
 }
 
-/** Only the skills that matter for this job. The others are one click away. */
+/** The skills that matter for this job first, then the others in grey. */
 function Skills({ all, relevant }: { all: string[]; relevant: string[] | null }) {
   const tags = (skills: string[]) => <div className={s.skills}>{skills.map((skill, index) => <span key={index}>{skill}</span>)}</div>;
   if (!all.length) return "Not provided";
@@ -66,17 +68,20 @@ function Skills({ all, relevant }: { all: string[]; relevant: string[] | null })
   const others = all.filter(skill => !relevant.includes(skill));
   return <>
     {relevant.length ? tags(relevant) : "None that match this job"}
-    {others.length > 0 && <details className={s.others}>
-      <summary>{others.length} other{others.length === 1 ? "" : "s"}</summary>{tags(others)}
-    </details>}
+    {others.length > 0 && <div className={s.others}>{tags(others)}</div>}
   </>;
 }
+
+/** The score uses all of them. */
+const MAX_HIGHLIGHTS = 5;
 
 function Background({ profile }: { profile: Profile }) {
   const result = profile.screening_state === "done" ? ScreeningResult.safeParse(profile.result).data : undefined;
   const pending = profile.screening_state === "pending" || profile.screening_state === "running";
+  const experience = StoredScreening.shape.experience.safeParse((profile.result as { experience?: unknown } | null)?.experience).data;
   // The number is the candidate's own claim when no job has usable dates.
-  const confirmed = (profile.result as { experience?: { calculated: number | null } } | null)?.experience?.calculated !== null;
+  const confirmed = experience?.calculated !== null;
+  const claim = confirmed ? claimedYears(experience) : null;
   // Older screenings list employers only.
   const roles = StoredScreening.shape.roles.safeParse((profile.result as { roles?: unknown } | null)?.roles).data
     ?? result?.employers.map(employer => ({ employer, title: "", dates: null })) ?? [];
@@ -84,6 +89,7 @@ function Background({ profile }: { profile: Profile }) {
     <h2>Background {result && profile.is_mock && <MockLabel/>}
       {result && <span className={s.total}><Icon name="job" size={14}/>
         {confirmed ? `${result.years_experience} ${result.years_experience === 1 ? "year" : "years"}` : "Years not confirmed"}
+        {claim !== null && <span title="The first number is added up from the job dates. The second is what the resume says.">· resume says {claim}</span>}
       </span>}
     </h2>
     {result && <TimelineList items={buildTimeline(roles, result.education)}/>}
@@ -96,10 +102,10 @@ function Background({ profile }: { profile: Profile }) {
     </dl> : <p className={s.missing}>{pending
       ? "Experience, education and skills will appear after screening."
       : "Background details are unavailable for this application."}</p>}
-    {result && result.achievements.length > 0 && <details className={s.highlights}>
-      <summary><Icon name="spark" size={16}/>Highlights ({result.achievements.length})<Icon name="down" size={14}/></summary>
-      <ul>{result.achievements.map((text, index) => <li key={index}>{text}</li>)}</ul>
-    </details>}
+    {result && result.achievements.length > 0 && <div className={s.highlights}>
+      <h3><Icon name="spark" size={16}/>Highlights</h3>
+      <ul>{result.achievements.slice(0, MAX_HIGHLIGHTS).map((text, index) => <li key={index}>{text}</li>)}</ul>
+    </div>}
   </section>;
 }
 
@@ -187,23 +193,37 @@ function ContactLinks({ profile, applicationId }: { profile: Profile; applicatio
 }
 
 /** The parts of the profile that belong to each stage, in the order of the visits. */
-function stageContents(visits: StageVisit[], profile: Profile, { screening, research, interviews }: Omit<Slots, "applicationId">): StageContent[] {
-  const jump = (id: string, text: string) => <a className={stageStyles.more} href={`#${id}`}>{text}<Icon name="down" size={14}/></a>;
+function stageContents(visits: StageVisit[], profile: Profile, { screening, research, interviews, scheduling, offer, onboarding }: Omit<Slots, "applicationId">): StageContent[] {
   const review = <>{screening}{research}</>;
   const wasScreened = visits.some(({ stage }) => stage === "screened" || stage === "shortlisted");
-  return visits.map(({ stage, round }, index) => {
+  // Messages about a round belong to its latest visit. A first interview that was never booked has no stage of its own.
+  const homes = new Map(Object.keys(scheduling?.past ?? {}).map(Number).map(round => {
+    const own = visits.findIndex(visit => visit.round === round);
+    return [round, own >= 0 ? own : Math.max(0, visits.findIndex(({ stage }) => stage === "shortlisted"))];
+  }));
+  const ownOf = ({ stage, round }: StageVisit, index: number) => {
     const isCurrent = index === 0;
-    if (round !== undefined) return { own: interviews?.[round] ?? <>
-      <p className={stageStyles.empty}>{isCurrent ? "This interview is not booked yet." : "No feedback was recorded for this interview."}</p>
-      {isCurrent && jump("scheduling", "Scheduling")}
-    </> };
-    // Until there is a stage for the screening, its progress and its errors belong to Applied.
-    if (stage === "applied") return { cards: <>{!wasScreened && review}<Background profile={profile}/></> };
-    if (stage === "screened") return { cards: review };
-    if (stage === "shortlisted") return { own: isCurrent && jump("scheduling", "Scheduling"), cards: review };
-    if (stage === "offer" && (profile.has_offer || isCurrent)) return { own: jump("offer", "Offer letter") };
-    if ((stage === "offer_signed" || stage === "onboarded") && profile.has_offer) return { own: jump("onboarding", "Onboarding") };
-    return {};
+    if (round !== undefined) return interviews?.[round] ?? (isCurrent && scheduling?.now ? null
+      : <p className={stageStyles.empty}>{isCurrent ? "This interview is not booked yet." : "No feedback was recorded for this interview."}</p>);
+    // Someone can reach a stage twice. The latest visit has the letter.
+    if (index !== visits.findIndex(visit => visit.stage === stage)) return null;
+    if (stage === "offer") return offer?.sent || (index === 0 && offer?.draft);
+    if (stage === "offer_signed") return offer?.signed;
+    if (stage === "onboarding" || stage === "onboarded") return onboarding;
+    return null;
+  };
+  return visits.map((visit, index) => {
+    const own = ownOf(visit, index);
+    const now = index === 0 && scheduling?.now;
+    const past = [...homes].filter(([, home]) => home === index).map(([round]) => scheduling!.past[round]);
+    return {
+      own: (own || now || past.length > 0) && <>{own}{now}{past}</>,
+      // Until there is a stage for the screening, its progress and its errors belong to Applied.
+      cards: visit.stage === "applied" ? <>{!wasScreened && review}<Background profile={profile}/></>
+        : visit.stage === "screened" || visit.stage === "shortlisted" ? review
+        // Every interview is finished, but not everyone said a strong yes, so there is no Offer stage yet.
+        : index === 0 && visit.stage !== "offer" && offer?.draft ? <section><h2>Offer letter</h2>{offer.draft}</section> : undefined,
+    };
   });
 }
 
@@ -215,9 +235,15 @@ interface Slots {
   research?: React.ReactNode;
   /** Phase 4's feedback and notes for each interview round. */
   interviews?: Record<number, React.ReactNode>;
+  /** Phase 3's controls for the current stage, and the messages about earlier rounds. */
+  scheduling?: SchedulingParts;
+  /** Phase 5's letter: being written, sent and signed. */
+  offer?: OfferParts;
+  /** Phase 6's progress and checks. */
+  onboarding?: React.ReactNode;
 }
 
-export async function ProfilePanel({ applicationId, screening, research, interviews }: Slots) {
+export async function ProfilePanel({ applicationId, screening, research, interviews, scheduling, offer, onboarding }: Slots) {
   const db = await getDb();
   const [profile] = await db.query<Profile>(
     `with peers as (
@@ -232,7 +258,7 @@ export async function ProfilePanel({ applicationId, screening, research, intervi
              from research_profiles where application_id = a.id order by id desc limit 1) as research,
             a.screening_state, latest.result, latest.is_mock, p.previous_id, p.next_id, p.position, p.total,
             won.at as cleared_at,
-            exists (select 1 from offers where application_id = a.id) as has_offer, ${stageFields}
+            ${stageFields}
      from applications a join candidates c on c.id = a.candidate_id
      join jobs j on j.id = a.job_id join peers p on p.id = a.id
      ${stageJoins}
@@ -250,7 +276,7 @@ export async function ProfilePanel({ applicationId, screening, research, intervi
     db.query<Round>("select round, status, created_at from interviews where application_id = $1", [applicationId]),
   ]);
   const visits = buildHiringTimeline({
-    history, rounds, submitted: profile.submitted_at,
+    history, rounds, submitted: profile.submitted_at, onboarding: Boolean(onboarding),
     current: {
       status: profile.status, stage: boardStage(profile.status, profile.round, profile.cleared),
       days: profile.days, clearedAt: profile.cleared_at,
@@ -267,6 +293,6 @@ export async function ProfilePanel({ applicationId, screening, research, intervi
     <ContactLinks profile={profile} applicationId={applicationId}/>
     <StatusForm key={applicationId} applicationId={applicationId} status={profile.status}/>
     <HiringStages key={`stages-${applicationId}`} visits={visits}
-      contents={stageContents(visits, profile, { screening, research, interviews })}/>
+      contents={stageContents(visits, profile, { screening, research, interviews, scheduling, offer, onboarding })}/>
   </>;
 }

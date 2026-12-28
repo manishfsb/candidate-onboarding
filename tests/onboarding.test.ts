@@ -12,7 +12,7 @@ import { POST as cron } from "@/app/api/cron/onboarding/route";
 import OnboardingPage from "@/app/onboarding/[token]/page";
 import { manageOnboarding } from "@/features/onboarding/actions";
 import { advance, runOnboardingJobs } from "@/features/onboarding/flow";
-import { OnboardingPanel } from "@/features/onboarding/panel";
+import { onboardingDetails } from "@/features/onboarding/panel";
 import { findHire } from "@/features/onboarding/store";
 import { accept } from "@/features/offer/actions";
 import { plainWelcome, taskProblems, welcomeProblems, writeFirstTasks, writeWelcome, type WelcomeFacts } from "@/features/onboarding/welcome";
@@ -93,7 +93,7 @@ const act = (fields: Record<string, string>, target = id) => {
 const clearAll = async () => { for (const check of ONBOARDING_CHECKS) expect(await act({ set: `${check}:cleared` })).toBe(""); };
 const status = async (target = id) => (await db.query<{ status: string }>("select status from applications where id = $1", [target]))[0].status;
 const sent = (key: string) => db.query<{ body: string; recipient: string }>("select body, recipient from messages where dedupe_key like $1 and status = 'sent'", [key]);
-const panel = async () => renderToStaticMarkup(await OnboardingPanel({ applicationId: id }) as React.ReactElement);
+const panel = async () => renderToStaticMarkup(await onboardingDetails(id) as React.ReactElement);
 const page = async (token: string) => renderToStaticMarkup(await OnboardingPage({ params: Promise.resolve({ token }) }));
 
 describe("after signing", () => {

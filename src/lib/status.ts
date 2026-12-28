@@ -1,3 +1,4 @@
+import { config } from "./config";
 import type { Db } from "./db";
 
 export const STATUSES = [
@@ -69,6 +70,24 @@ export function humanChoices(from: Status): Status[] {
 
 export class TransitionError extends Error {}
 
+/**
+ * Pauses the job when an offer is signed and closes it when that person is onboarded. If they withdraw
+ * before that, and nobody else has signed, the job opens again. Only open jobs take applications.
+ * Jobs in `config.keepOpenJobs` are left alone.
+ */
+async function updateJob(t: Db, jobId: string, from: Status, to: Status) {
+  if (from !== "offer_signed" && to !== "offer_signed") return;
+  // One change at a time, so two people signing or withdrawing at once cannot leave the wrong status.
+  await t.query("select 1 from jobs where id = $1 for update", [jobId]);
+  const keepOpen = config.keepOpenJobs;
+  if (to === "offer_signed")
+    await t.query("update jobs set status = 'paused' where id = $1 and status = 'open' and slug <> all($2::text[])", [jobId, keepOpen]);
+  else if (to === "onboarded") await t.query("update jobs set status = 'closed' where id = $1 and slug <> all($2::text[])", [jobId, keepOpen]);
+  else await t.query(
+    `update jobs set status = 'open' where id = $1 and status = 'paused' and slug <> all($2::text[])
+       and not exists (select 1 from applications where job_id = $1 and status = 'offer_signed')`, [jobId, keepOpen]);
+}
+
 export interface TransitionResult {
   /** False when the candidate already had this status, e.g. a webhook arrived twice. */
   changed: boolean;
@@ -77,7 +96,7 @@ export interface TransitionResult {
 
 /**
  * The only way to change a candidate's status. Locks the application, checks the rules and
- * writes the history in one transaction. Pass a transaction to combine it with other writes.
+ * writes the history in one transaction. It also keeps the job's status up to date. Pass a transaction to combine it with other writes.
  */
 export async function transition(
   db: Db,
@@ -140,6 +159,7 @@ export async function transition(
        values ($1, $2, $3, $4, $5, $6)`,
       [applicationId, from, to, actor.type, actor.name, reason],
     );
+    await updateJob(t, application.job_id, from, to);
     return { changed: true, from };
   });
 }

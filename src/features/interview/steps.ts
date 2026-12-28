@@ -46,6 +46,13 @@ export async function dropSummary(db: Db, interviewId: string) {
     `update interviews i set decision_summary = null from interviews changed
      where changed.id = $1 and i.application_id = changed.application_id and i.round >= changed.round returning i.id`, [interviewId]);
   await db.query("delete from interview_steps where step = 'summary' and interview_id = any($1::uuid[])", [rows.map((row) => row.id)]);
+  // Later plans build on this round too. One that the interviewer changed or was already emailed stays as it is.
+  const later = await db.query<{ id: string }>(
+    `update interviews i set guide = i.guide || '{"outdated": true}' from interviews changed
+     where changed.id = $1 and i.application_id = changed.application_id and i.round > changed.round and i.status = 'confirmed'
+       and i.guide->>'edited_at' is null
+       and not exists (select 1 from interview_steps e where e.interview_id = i.id and e.step = 'guide_email') returning i.id`, [interviewId]);
+  await db.query("delete from interview_steps where step = 'guide' and interview_id = any($1::uuid[])", [later.map((row) => row.id)]);
 }
 
 /** Saves a result. It runs in the transaction that also marks the step as done. */

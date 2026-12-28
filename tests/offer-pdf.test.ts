@@ -135,6 +135,10 @@ test("each link opens only its own letter, and only while it works", async () =>
   expect(signed).toContain("SignedfromIPaddress:203.0.113.9");
   const recruiters = await read(await admin(newSession().value));
   expect(recruiters).toContain("SignedfromIPaddress:203.0.113.9");
+  // The Offer stage shows the letter as it was sent, without the signature and its record.
+  const asSent = await read(await adminLetter(new Request(url + "?view=sent", { headers: { cookie: `${SESSION_COOKIE}=${newSession().value}` } }), { params: Promise.resolve({ id }) }));
+  expect(asSent).toContain("USD98,000peryear");
+  expect(asSent).not.toMatch(/203\.0\.113\.9|AMUTCDatesigned|PMUTCDatesigned/);
 
   // The page shows the PDF. The download button saves the same file.
   const open = await candidateLetter(new Request(url), { params: Promise.resolve({ token: sign_token }) });

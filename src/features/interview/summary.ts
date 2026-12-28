@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { generateObject } from "@/lib/adapters/ai";
 import { untrustedJson } from "@/features/screening/prompt";
+import { purposeOf } from "./config";
+import { fairNotes } from "./earlier";
 import { sameTitle } from "./guide";
 import { contains } from "./quotes";
 import { interviewType } from "@/features/scheduling/store";
@@ -25,9 +27,15 @@ export interface Summary {
   open_questions: string[];
   action: SuggestedAction;
   action_reason: string;
+  /** The round it was written after, and how many the job has. Older summaries do not have it. */
+  stage?: { round: number; rounds: number };
   model: string;
   is_mock: boolean;
 }
+
+/** Between two rounds, another interview is the plan and not an extra one. */
+export const actionLabel = ({ action, stage }: Pick<Summary, "action" | "stage">): string =>
+  action === "another_interview" && stage && stage.round < stage.rounds ? `Go on to the ${interviewType(stage.round + 1).toLowerCase()}` : ACTIONS[action];
 
 export interface Source {
   id: string;
@@ -47,19 +55,6 @@ const Answer = z.object({
   action: z.enum(Object.keys(ACTIONS) as [SuggestedAction, ...SuggestedAction[]]),
   action_reason: z.string().describe("One sentence"),
 });
-
-/** Feedback without the passages that must not count. The original stays on the profile. */
-export function fairNotes(round: Round): string {
-  const { feedback } = round;
-  if (!feedback) return "";
-  // Longest first: a short quote inside a longer one would otherwise leave the rest of it behind.
-  return (feedback.bias_check?.flags ?? []).filter((flag) => flag.kind === "personal").sort((a, b) => b.quote.length - a.quote.length)
-    .reduce((notes, { quote }) => {
-      // A quote that differs in spacing or quotation marks cannot be cut out, so its whole sentence goes.
-      if (notes.includes(quote)) return notes.replace(quote, "[left out]");
-      return notes.split(/(?<=[.!?])\s+|\n+/).map((sentence) => (contains(sentence, quote) ? "[left out]" : sentence)).join(" ");
-    }, feedback.notes);
-}
 
 export function sourcesFor(rounds: Round[], { screening, research }: Background): Source[] {
   const sources: Omit<Source, "id">[] = [];
@@ -146,7 +141,7 @@ export const isUncompared = (round: Round) => Boolean(realTranscript(round) && r
 const SYSTEM = `You write a one-page summary for a hiring manager who decides about a job candidate. The manager decides. You make it easy to see what is known and where the evidence disagrees.
 
 Rules:
-- Every point names the ids of the sources that show it. A disagreement needs at least two sources that cannot both be true. One source that says less than another, or shows only part of it, is not a disagreement. Never invent a fact.
+- Every point names the ids of the sources that show it, in "sources". Never write an id in a sentence. A disagreement needs at least two sources that cannot both be true. One source that says less than another, or shows only part of it, is not a disagreement. Never invent a fact.
 - Disagreements in "already_listed" are shown separately. Do not repeat them in "disagreements".
 - Interviews are short. Something that was not asked, or that no source mentions, is never a point against the candidate. If it matters, make it an open question.
 - Notes, ratings and quotes from an interview are about the candidate, not about the interviewer.
@@ -163,13 +158,29 @@ const RESEARCH_RULE = `
 
 - "Research" sources are differences found on web pages. The page can be old, wrong or about someone else, so they are never a point against the candidate or a reason for the suggested action. Make one an open question if no interview settled it.`;
 
-export async function writeSummary(job: Job, sources: Source[], listed: string[], opinions: Recommendation[]): Promise<Summary> {
+/** Added only while more interviews are planned. */
+const MORE_ROUNDS_RULE = `
+
+- More interviews are planned after this one, as "Stage" says. Judge the candidate by what the rounds so far were meant to show. What a later round covers is not a point against them and not a reason to hold back.
+- Open questions are for the next interviewer: what they should find out, given what is already known.
+- Never suggest "offer". "another_interview" means going on to the next planned interview. Suggest it when the interviewers lean towards yes.`;
+
+function stageLine(round: number, rounds: number): string {
+  const past = Array.from({ length: round }, (_, n) => `${interviewType(n + 1)}: ${purposeOf(n + 1, rounds).aim}`);
+  const next = Array.from({ length: Math.max(rounds - round, 0) }, (_, n) => `${interviewType(round + n + 1)}: ${purposeOf(round + n + 1, rounds).aim}`);
+  return [`Stage: after interview ${round} of ${Math.max(rounds, round)}.`, "Held so far:", ...past.map((p) => `- ${p}`),
+    next.length ? "Still planned:" : "This was the last planned interview. One can still be added.", ...next.map((p) => `- ${p}`)].join("\n");
+}
+
+export async function writeSummary(job: Job, sources: Source[], listed: string[], opinions: Recommendation[], round = job.rounds): Promise<Summary> {
+  const more = round < job.rounds;
   const { data, model, isMock } = await generateObject({
     schema: Answer,
-    system: sources.some((s) => s.label === "Research") ? SYSTEM + RESEARCH_RULE : SYSTEM,
+    system: SYSTEM + (sources.some((s) => s.label === "Research") ? RESEARCH_RULE : "") + (more ? MORE_ROUNDS_RULE : ""),
     prompt: [
       `Role: ${job.title}`,
       `Today: ${new Date().toISOString().slice(0, 10)}`,
+      stageLine(round, job.rounds),
       `Requirements:\n${job.requirements.map((r) => `- ${r}`).join("\n")}`,
       untrustedJson("already_listed", listed),
       untrustedJson("sources", sources.map(({ id, label, text }) => ({ id, label, text }))),
@@ -181,7 +192,26 @@ export async function writeSummary(job: Job, sources: Source[], listed: string[]
       action: "discuss" as const, action_reason: "This is a sample, so a person has to read the sources.",
     }),
   });
-  return { ...checkSummary(data, sources, opinions), model, is_mock: isMock };
+  return { ...checkSummary(data, sources, opinions, more), stage: { round, rounds: job.rounds }, model, is_mock: isMock };
+}
+
+const ID = String.raw`S\d{1,3}\b`;
+const IDS = String.raw`\b${ID}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|\s*[-–]\s*)${ID})*`;
+
+/** Claude sometimes writes the ids of its sources into a sentence. In brackets they are dropped, elsewhere they become the source's name. */
+export function withoutIds(text: string, sources: (Pick<Source, "id" | "label"> & { text?: string })[] = []): string {
+  // "S3" is also Amazon's storage. It is an id only when there is such a source and none of them talks about the storage.
+  const isStorage = !sources.some(({ id }) => id === "S3") || sources.some((source) => /\bS3\b/.test(source.text ?? ""));
+  return text
+    .replace(new RegExp(String.raw`\s*[(\[]\s*(?:sources?:?\s+)?${IDS}\s*[)\]]`, "g"), "")
+    .replace(new RegExp(String.raw`(?:\b[Ss]ources?\s+)?${IDS}`, "g"), (ids, at: number, whole: string) => {
+      const named = ids.match(new RegExp(ID, "g"))!;
+      const labels = sources.filter(({ id }) => named.includes(id)).map(({ label }) => label);
+      if (ids === "S3" && (isStorage || /\b(?:AWS|Amazon)\s+$/i.test(whole.slice(0, at)))) return ids;
+      return labels.length ? new Intl.ListFormat("en").format(new Set(labels)) : named.length === 1 ? "an earlier note" : "earlier notes";
+    })
+    .trim()
+    .replace(/^(an )?earlier note/, (start) => start[0].toUpperCase() + start.slice(1));
 }
 
 /** The suggestion has to fit what the interviewers recommended. */
@@ -195,11 +225,12 @@ function fits(action: SuggestedAction, opinions: Recommendation[]): boolean {
  * Points without a real source are dropped. Ids become labels, which stay correct when sources change.
  * `opinions` is empty while the interviewer's feedback is missing.
  */
-export function checkSummary(data: z.infer<typeof Answer>, sources: Source[], opinions: Recommendation[]): Omit<Summary, "model" | "is_mock"> {
+export function checkSummary(data: z.infer<typeof Answer>, sources: Source[], opinions: Recommendation[], moreRounds = false): Omit<Summary, "model" | "is_mock"> {
+  const clean = (text: string) => withoutIds(text, sources);
   const cited = (points: z.infer<typeof Cited>[], atLeast: number, most: number): Point[] =>
     points.flatMap((point) => {
       const real = sources.filter((s) => point.sources.map((id) => id.trim()).includes(s.id));
-      return real.length >= atLeast ? [{ text: point.text, sources: [...new Set(real.map((s) => s.label))] }] : [];
+      return real.length >= atLeast ? [{ text: clean(point.text), sources: [...new Set(real.map((s) => s.label))] }] : [];
     }).slice(0, most);
   const onlyOpen = ({ sources: ids }: { sources: string[] }) => {
     const real = sources.filter((s) => ids.map((id) => id.trim()).includes(s.id));
@@ -208,13 +239,14 @@ export function checkSummary(data: z.infer<typeof Answer>, sources: Source[], op
   const problem = data.action === "discuss" ? null
     : !opinions.length ? "There is no feedback from the interviewer yet."
       : !fits(data.action, opinions) ? "Claude's suggestion did not match what the interviewers recommended." : null;
+  const early = !problem && moreRounds && data.action === "offer";
   return {
-    headline: data.headline,
+    headline: clean(data.headline),
     disagreements: cited(data.disagreements, 2, 4),
     for: cited(data.for, 1, 4),
     against: cited(data.against.filter((p) => !onlyOpen(p)), 1, 4),
-    open_questions: data.open_questions.slice(0, 3),
-    action: problem ? "discuss" : data.action,
-    action_reason: problem ?? data.action_reason,
+    open_questions: data.open_questions.slice(0, 3).map(clean),
+    action: problem ? "discuss" : early ? "another_interview" : data.action,
+    action_reason: problem ?? (early ? "Nothing speaks against going on, and not all planned interviews have taken place." : clean(data.action_reason)),
   };
 }

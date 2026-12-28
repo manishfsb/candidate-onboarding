@@ -29,6 +29,13 @@ export function contains(text: string, quote: string): boolean {
   return plain(quote).length > 0 && plain(text).includes(plain(quote));
 }
 
+/** Finds a quote everywhere in a text, as whole words. Ignores the same differences as `contains`. */
+export function passage(quote: string): RegExp {
+  const words = quote.trim().replace(/^["'“”‘’.… ]+|["'“”‘’.…, ]+$/g, "").split(/\s+/)
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['‘’]/g, "['‘’]").replace(/["“”]/g, '["“”]'));
+  return words[0] ? new RegExp(`(?<![\\p{L}\\p{N}])${words.join("\\s+")}(?![\\p{L}\\p{N}])${/[.!?]$/.test(quote.trim()) ? "[.!?]?" : ""}`, "giu") : /(?!)/g;
+}
+
 export interface People { candidate: string; interviewer: string }
 
 /** "Sam" and "Sam P." are Sam Park. "Sam Patel" is not. */
@@ -63,6 +70,17 @@ export function whoSaid(turns: Turn[], quote: string, people: People): "candidat
   const candidates = candidateSpeakers(turns, people);
   if (said.some((speaker) => candidates.includes(speaker))) return "candidate";
   return said.some((speaker) => !/^interviewer\b/i.test(speaker) && (!isNamed(speaker, people.interviewer) || isNamed(speaker, people.candidate))) ? "unclear" : "someone_else";
+}
+
+/** Who asked a question. Someone else with a name counts as an interviewer. "Speaker 2" can be anyone. */
+export function whoAsked(turns: Turn[], question: string, people: People): "interviewer" | "candidate" | "unclear" | "nobody" {
+  const said = turns.filter((turn) => contains(turn.text, question)).map((turn) => turn.speaker);
+  if (!said.length) return "nobody";
+  const candidates = candidateSpeakers(turns, people);
+  if (said.some((s) => /^interviewer\b/i.test(s) || (isNamed(s, people.interviewer) && !isNamed(s, people.candidate)))) return "interviewer";
+  const others = said.filter((s) => !candidates.includes(s));
+  if (!others.length) return "candidate";
+  return candidates.length && others.some((s) => !/^(unknown|speaker\b)/i.test(s)) ? "interviewer" : "unclear";
 }
 
 const PERSONAL: [RegExp, string][] = [

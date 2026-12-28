@@ -32,8 +32,7 @@ export async function runSchedulingJobs(): Promise<{ checked: number; failed: nu
   return { checked: rows.length, failed };
 }
 
-/** Also behind the "Check now" button on the profile. */
-export async function checkInterview(db: Db, id: string): Promise<boolean> {
+async function checkInterview(db: Db, id: string): Promise<boolean> {
   try {
     // The person was rejected, but the cleanup did not run.
     await closeInterview(db, id, { onlyIfLeft: true });

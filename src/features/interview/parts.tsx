@@ -1,6 +1,7 @@
 import { Avatar, Icon } from "@/features/dashboard/icons";
 import type { Analysis } from "./analysis";
 import type { Flag, FlagKind } from "./check";
+import type { Earlier } from "./earlier";
 import type { Guide } from "./guide";
 import { TOPIC_LABELS } from "./labels";
 import { turnsOf } from "./quotes";
@@ -85,8 +86,8 @@ export function Evidence({ analysis }: { analysis: Analysis }) {
           <li key={r.topic}>
             <div><div className={s.name}>{r.topic}</div><span className={s.level} data-level={levelOf(r)}>{EVIDENCE[levelOf(r)]}</span></div>
             <div>
-              {r.quote && <blockquote>“{r.quote}”</blockquote>}
               {r.asked && <blockquote data-asked>Asked: “{r.asked}”</blockquote>}
+              {r.quote && <blockquote>“{r.quote}”</blockquote>}
               <p>{r.note}</p>
             </div>
           </li>
@@ -99,6 +100,31 @@ export function Evidence({ analysis }: { analysis: Analysis }) {
         </div>
       )}
     </>
+  );
+}
+
+/** One earlier round for the next interviewer. The yes or no is left out, so that they form their own opinion. */
+export function EarlierRound({ past }: { past: Earlier }) {
+  return (
+    <details className={s.fold}>
+      <summary><Icon name="chat" size={16} />{past.name} with {past.interviewer}<Icon name="down" size={15} /></summary>
+      <div>
+        {past.topics.length > 0 && (
+          <ul className={s.earlier}>
+            {past.topics.map((t) => (
+              <li key={t.topic}>
+                <div className={s.name}>{t.topic}</div>
+                {t.question && <p>{t.planned && <b>Planned: </b>}{t.question}</p>}
+                {t.answer && <blockquote>“{t.answer}”</blockquote>}
+                {t.shown && <span className={s.level} data-level={t.shown}>{EVIDENCE[t.shown === "unclear" ? "unproven" : t.shown]}</span>}
+                {t.stars && <span className={s.level}>{t.stars} of 5</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {past.feedback && <><h4>What {past.interviewer} wrote</h4><p className={s.filled}>{past.feedback}</p></>}
+      </div>
+    </details>
   );
 }
 

@@ -1,11 +1,17 @@
 .score { display: flex; align-items: center; gap: 18px; margin-top: 14px; }
 .score > strong { font-size: 44px; line-height: 1; font-weight: 700; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
-.score > div { flex: 1; min-width: 0; color: var(--sub); font-size: 13px; }
-.score b { color: var(--ink); font-weight: 600; }
-.track { position: relative; height: 8px; margin-top: 8px; border-radius: 8px; background: #e9eef6; }
-.track i { position: absolute; inset: 0 auto 0 0; border-radius: 8px; background: #8a97ad; }
-.track[data-passed=true] i { background: #1f9d78; }
-.track u { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); }
+.score { --tone: #d17f1b; }
+.score[data-passed=true] { --tone: #1f9d78; }
+.score > div { flex: 1; min-width: 0; padding-top: 6px; }
+.score > svg { flex: none; color: var(--tone); }
+/* Every block is exactly a tenth wide and its gap is inside it, so the flag can use the same scale. */
+.blocks { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); }
+.blocks i { height: 16px; margin-left: 3px; border-radius: 3px; background: linear-gradient(to right, var(--tone) var(--filled), #dfe5ee var(--filled)); }
+.blocks i:first-child { margin-left: 0; }
+.blocks i[data-start] { margin-left: 8px; }
+/* The pole of the flag stands at the threshold. */
+.flag { display: flex; align-items: center; gap: 4px; width: max-content; margin: 5px 0 0 calc(var(--at) - 2px); color: var(--sub); font-size: 13px; line-height: 1; font-variant-numeric: tabular-nums; }
+.flag[data-end] { flex-direction: row-reverse; margin: 5px calc(100% - var(--at) - 11px) 0 auto; }
 .text { margin-top: 16px; line-height: 1.6; }
 .note { margin-top: 14px; color: var(--sub); font-size: 12px; }
 .warning, .problem { margin-top: 12px; border-radius: 9px; padding: 9px 12px; font-size: 13px; line-height: 1.5; }
@@ -32,8 +38,6 @@
 .ratings details[open] .name { color: var(--blue); }
 .lost { color: #a23b1c; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .reason { grid-column: 2 / -1; color: var(--sub); font-size: 12.5px; line-height: 1.4; }
-.extra { margin-top: 14px; font-size: 13px; }
-.extra > summary { cursor: pointer; font-weight: 650; }
 .mark { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; }
 .mark svg { stroke-width: 3; }
 .mark:is([data-level=strong],[data-level=solid]) { background: #dff5ec; color: #0d5f46; }

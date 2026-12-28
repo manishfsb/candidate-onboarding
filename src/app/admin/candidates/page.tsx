@@ -34,6 +34,11 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
         <div className={s.meta}>
           {job && <><Icon name="pin" size={14}/>{job.location} · {job.team} · </>}
           <Icon name="users" size={14}/>{total} {total === 1 ? "candidate" : "candidates"}
+          {job?.hire && <> · <Link href={`/admin/candidates/${job.hire.id}`} title={job.status === "closed"
+            ? `Closed because ${job.hire.name} finished onboarding`
+            : `Paused because ${job.hire.name} signed the offer. It closes when onboarding is finished.`}>
+            <Icon name="check" size={14}/>{job.hire.name}
+          </Link></>}
         </div>
       </div>
       {job && <nav aria-label="Job views" className={s.tabs}>

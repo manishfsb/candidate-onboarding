@@ -14,6 +14,9 @@ export const stages = {
 } as const;
 
 export type Stage = keyof typeof stages;
+/** The profile shows Onboarding between Signed and Onboarded. The board keeps those people under Signed. */
+export const profileStages = { ...stages, onboarding: "Onboarding" } as const;
+export type ProfileStage = keyof typeof profileStages;
 export const stageKeys = Object.keys(stages) as Stage[];
 export const scoreStatuses: readonly Status[] = ["applied", "screened", "shortlisted"];
 
