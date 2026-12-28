@@ -1,4 +1,4 @@
-import { ACTIONS } from "@/features/interview/summary";
+import { actionLabel, withoutIds } from "@/features/interview/summary";
 import { deadlines, longDate, offerConfig } from "@/features/offer/config";
 import { interviewType, NO_ANSWER, RETRYING } from "@/features/scheduling/store";
 import { ONBOARDING_CHECKS } from "@/lib/status";
@@ -92,13 +92,13 @@ export function findNeeds(p: Facts, now: Date): Need[] {
         }
         const [what, todo] = text.split(/\s*Suggested:\s*/);
         add({ kind: i.not_held_at ? "not_held" : "notice", urgent: Boolean(i.not_held_at), group: "you", since: at, section: "scheduling",
-          text: sentence(what), suggestion: sentence(todo ?? "Open the profile and press “Check now”") });
+          text: sentence(what), suggestion: sentence(todo ?? "It is tried again by itself. If this stays, contact them directly") });
       }
 
       if (i.status === "awaiting_candidate" && !notices.length) {
         const since = last([i.offered_at ?? i.created_at, ...i.requests.flatMap((r) => [r.at, r.refused_at])]);
         if (!i.offered_at) { if (overdue(since)) add({
-          kind: "not_invited", group: "you", since, section: "scheduling", text: `No times for the ${type} have been sent yet.`, suggestion: "Open the profile and press “Check now”." }); }
+          kind: "not_invited", group: "you", since, section: "scheduling", text: `No times for the ${type} have been sent yet.`, suggestion: "Open the profile and press “Send new times”." }); }
         else if (waited(since)) add({
           kind: "choose_time", group: "others", since, section: "scheduling", text: `${p.name} has not chosen a time for the ${type}.`,
           ...(i.nudge_sent_at ? { reminded: i.nudge_sent_at, ...CALL } : { suggestion: "Nothing yet. A reminder goes out by itself." }),
@@ -244,7 +244,7 @@ function noticesOf(i: InterviewFacts): { text: string; at: Date }[] {
 /** What Claude's decision summary suggested. A sample summary counts for nothing. */
 function adviceOf(i: InterviewFacts | undefined): string | null {
   const s = i?.decision_summary;
-  return s && !s.is_mock ? `Claude suggests: ${ACTIONS[s.action].toLowerCase()}. ${sentence(s.action_reason)}`.trim() : null;
+  return s && !s.is_mock ? `Claude suggests: ${actionLabel(s).toLowerCase()}. ${sentence(withoutIds(s.action_reason))}`.trim() : null;
 }
 
 /** Urgent first, then what only the recruiter can do, then the kind, then the longest wait. */

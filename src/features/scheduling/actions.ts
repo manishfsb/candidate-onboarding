@@ -6,7 +6,6 @@ import { after } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { getDb, type Db } from "@/lib/db";
 import { closeInterview, resetOptions, resolveNotice } from "./cancel";
-import { checkInterview } from "./jobs";
 import { beginScheduling } from "./offer";
 import { approveTime, askForTime, declineTimes, keepBooked, pickOpenTime, pickTime, ScheduleError } from "./respond";
 import { settle } from "./settle";
@@ -77,12 +76,6 @@ const showChanges = () => revalidatePath("/admin", "layout");
 export async function startNow(applicationId: string) {
   await requireAdmin();
   await beginScheduling(checkId(applicationId));
-  showChanges();
-}
-
-export async function checkNow(interviewId: string) {
-  await requireAdmin();
-  await checkInterview(await getDb(), checkId(interviewId));
   showChanges();
 }
 

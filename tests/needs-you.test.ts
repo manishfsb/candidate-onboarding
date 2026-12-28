@@ -42,6 +42,13 @@ describe("who is on the list", () => {
     expect(kinds({ interviews: [interview({ ...noFeedback, ends_at: ago(60), reminded_at: ago(25) })] })).toEqual(["you:feedback"]);
   });
 
+  it("shows Claude's reason without the codes of its sources", () => {
+    const decision_summary = { action: "another_interview", action_reason: "S10 leaves payroll open.", is_mock: false } as InterviewFacts["decision_summary"];
+    const shown = JSON.stringify(findNeeds(person({ interviews: [interview({ decision_summary })] }), now));
+    expect(shown).toContain("An earlier note leaves payroll open.");
+    expect(shown).not.toContain("S10");
+  });
+
   it("counts from the end of the interview, not from the start of the stage", () => {
     expect(findNeeds(person({ interviews: [interview({ ...noFeedback, ends_at: ago(30) })] }), now)[0].since).toEqual(ago(30));
   });

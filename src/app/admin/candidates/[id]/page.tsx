@@ -1,9 +1,9 @@
 import { notFound } from "next/navigation";
 import { ProfilePanel } from "@/features/dashboard/panel";
 import { InterviewPanel, roundCards } from "@/features/interview/panel";
-import { OfferPanel } from "@/features/offer/panel";
-import { OnboardingPanel } from "@/features/onboarding/panel";
-import { SchedulingPanel } from "@/features/scheduling/panel";
+import { offerParts } from "@/features/offer/panel";
+import { onboardingDetails } from "@/features/onboarding/panel";
+import { schedulingParts } from "@/features/scheduling/panel";
 import { ResearchPanel, ScreeningPanel } from "@/features/screening/panel";
 import { getDb } from "@/lib/db";
 
@@ -20,6 +20,9 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
     [id],
   );
   if (!candidate) notFound();
+  const [interviews, scheduling, offer, onboarding] = await Promise.all([
+    roundCards(id), schedulingParts(id), offerParts(id), onboardingDetails(id),
+  ]);
   return (
     <>
       <h1 className="text-2xl font-semibold">{candidate.full_name}</h1>
@@ -28,12 +31,12 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
         applicationId={id}
         screening={<ScreeningPanel applicationId={id} />}
         research={<ResearchPanel applicationId={id} />}
-        interviews={await roundCards(id)}
+        interviews={interviews}
+        scheduling={scheduling}
+        offer={offer}
+        onboarding={onboarding}
       />
-      <SchedulingPanel applicationId={id} />
       <InterviewPanel applicationId={id} />
-      <OfferPanel applicationId={id} />
-      <OnboardingPanel applicationId={id} />
     </>
   );
 }

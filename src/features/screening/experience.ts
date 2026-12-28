@@ -93,6 +93,11 @@ function lengthText(months: number): string {
   return `${years} year${years === 1 ? "" : "s"}`;
 }
 
+/** The years the resume claims, when they are clearly different from the job dates in either direction. Otherwise null. */
+export const claimedYears = (experience: Experience | undefined): number | null =>
+  experience && experience.calculated !== null && experience.stated !== null
+    && Math.abs(experience.stated - experience.calculated) >= REPORT_GAP_YEARS ? experience.stated : null;
+
 /** What the recruiter should know about the years, or null if the dates support them. */
 export function experienceWarning({ calculated, stated, undated }: Experience): string | null {
   const plural = (years: number) => `${years} year${years === 1 ? "" : "s"}`;

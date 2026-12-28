@@ -138,7 +138,7 @@ textarea.filled { field-sizing: content; resize: none; }
 .chip[data-topic=gap] { background: #fff1d6; color: #855000; }
 .chip[data-topic=difference] { background: #ffe9e4; color: #9c3d22; }
 .chip[data-topic=requirement] { background: #edf2ff; color: #36539a; }
-.chip[data-topic=role] { background: #e2f6ef; color: #0c6b4d; }
+.chip:is([data-topic=role], [data-topic=focus]) { background: #e2f6ef; color: #0c6b4d; }
 .chip[data-topic=open] { background: #efebff; color: #6349b3; }
 .rowTools { display: grid; align-content: start; gap: 2px; opacity: .35; transition: opacity .15s; }
 .topics > li:is(:hover, :focus-within) .rowTools { opacity: 1; }
@@ -183,6 +183,15 @@ textarea.filled { field-sizing: content; resize: none; }
 .chat > div { max-width: 88%; justify-self: start; border-radius: 4px 13px 13px; padding: 8px 12px; background: var(--field); font-size: 13px; }
 .chat > div[data-other] { justify-self: end; border-radius: 13px 4px 13px 13px; background: #e6edff; }
 .chat b { color: var(--sub); font-size: 11.5px; font-weight: 600; }
+.earlier { margin-bottom: 14px; }
+.earlier li { padding: 11px 0; border-top: 1px solid #ecf0f6; font-size: 13px; }
+.earlier li:first-child { border-top: 0; }
+.earlier p { margin-top: 2px; color: var(--sub); }
+.earlier blockquote { margin-top: 7px; border-radius: 11px; padding: 9px 13px; background: var(--field); }
+.earlier .level { margin-right: 6px; }
+.earlier + h4, .fold h4 { margin-bottom: 7px; }
+.aim { display: flex; gap: 9px; margin: 12px 0 8px; }
+.aim svg { margin-top: 3px; color: var(--blue); }
 .evidence { margin-top: 12px; }
 .evidence > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr); gap: 6px 22px; padding: 14px 0; border-top: 1px solid #ecf0f6; }
 .evidence > li:first-child { border-top: 0; }
@@ -243,7 +252,10 @@ textarea.filled { field-sizing: content; resize: none; }
 /* One round, below the hiring stages */
 .stage { margin-top: 18px; gap: 0; font-size: 13.5px; overflow-wrap: anywhere; }
 .stage h3 { font-size: 14.5px; line-height: 1.35; }
-.stage .pill { margin-top: 14px; }
+.stage .roundHead { flex-wrap: wrap; }
+.panel .byline { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+.byline span { color: var(--sub); font-size: 12.5px; font-weight: 400; }
+.stage .questions { margin-top: 12px; }
 .stage .rows > li { grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; padding: 11px 0; border-top: 1px solid #ecf0f6; }
 .stage .rows > li:first-child { border-top: 0; }
 .stage .rows .filled { grid-column: 1 / -1; }

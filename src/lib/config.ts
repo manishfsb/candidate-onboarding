@@ -9,6 +9,8 @@ export const config = {
   appUrl: () => (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, ""),
   /** How long a dashboard sign-in lasts, without and with "Remember me". */
   signIn: { hours: 12, rememberedDays: 30 },
+  /** These jobs stay open when an offer is signed or the hire is onboarded. The first one is the job of the demo. */
+  keepOpenJobs: ["ai-product-operator-new-york-city"],
   claudeModel: "claude-haiku-5-5",
   resume: {
     maxBytes: 4 * 1024 * 1024, // Vercel rejects request bodies above 4.5 MB

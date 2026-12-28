@@ -2,7 +2,7 @@ import { z } from "zod";
 import { generateObject } from "@/lib/adapters/ai";
 import type { TranscriptAnalysis } from "@/lib/contracts";
 import { untrusted, untrustedJson } from "@/features/screening/prompt";
-import { assumedSpeaker, contains, turnsOf, whoSaid, type People } from "./quotes";
+import { assumedSpeaker, turnsOf, whoAsked, whoSaid, type People } from "./quotes";
 
 /** What the candidate showed for each topic the interviewer planned, with their own words as proof. */
 
@@ -91,14 +91,17 @@ export function checkAnalysis(data: z.infer<typeof Answer>, topics: string[], tr
       if (!found) return { topic, evidence: "none" as const, quote: null, note: "Claude did not assess this. Read the transcript.", unproven: true };
       const { evidence, quote, note } = found;
       if (evidence === "not_asked") return { topic, evidence, quote: null, note };
+      // The candidate asks questions too, and those must not be shown as the interviewer's.
+      const asker = found.asked ? whoAsked(turns, found.asked, people) : "nobody";
+      const asked = asker === "interviewer" ? found.asked : null;
       if (evidence === "none") {
+        if (asker === "unclear") return { topic, evidence, quote: null, unproven: true, note: "The transcript does not show for certain who asked about this. Read it yourself." };
         // "Asked, but not shown" counts against someone, so the question itself has to be in the transcript.
-        const asked = found.asked && turns.some((turn) => contains(turn.text, found.asked!)) ? found.asked : null;
         return asked ? { topic, evidence, asked, quote: null, note }
           : { topic, evidence: "not_asked" as const, quote: null, note: "Claude found no question about this in the transcript." };
       }
       const speaker = quote ? whoSaid(turns, quote, people) : "nobody";
-      if (speaker === "candidate") return { topic, evidence, quote, note };
+      if (speaker === "candidate") return { topic, evidence, quote, note, asked };
       const unclear = speaker === "unclear";
       return {
         topic, evidence: "none" as const, quote: unclear ? quote : null, unproven: true,

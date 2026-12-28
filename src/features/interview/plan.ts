@@ -15,7 +15,7 @@ import { personalQuestion } from "./quotes";
 
 const text = (most: number) => z.string().transform((value) => value.replaceAll("\0", "").trim().slice(0, most));
 const Plan = z.array(z.object({
-  title: text(80), question: text(500), about: text(600), listen_for: text(500), topic: z.enum(TOPICS),
+  title: text(80), question: text(500), about: text(600), listen_for: text(500), topic: z.enum(TOPICS), from_earlier: z.literal(true).optional(),
 })).max(limits.maxTopics);
 
 const Answer = z.object({
@@ -71,10 +71,14 @@ export async function savePlan(db: Db, token: string, input: { plan: string; for
   }
 
   // The link has to be right before anything is sent to Claude.
-  const [now] = await db.query<{ guide: Guide | null }>("select guide from interviews where interviewer_token = $1", [token]);
+  const [now] = await db.query<{ guide: Guide | null; round: number }>("select guide, round from interviews where interviewer_token = $1", [token]);
   if (!now) throw new FeedbackError("This link is not valid.");
   const same = (a: Question, b: Question) => a.title === b.title && a.question === b.question && a.listen_for === b.listen_for;
   const changed = questions.filter((q) => now.guide?.words_only || !now.guide?.questions.some((old) => same(old, q)));
+  // The saved plan decides what came from earlier interviews, because an open page can be older than it.
+  const drafted = now.guide?.questions.filter((q) => q.from_earlier) ?? [];
+  for (const q of questions) if (drafted.some((old) => sameTitle(old.title, q.title) || (old.about && old.about === q.about))) q.from_earlier = true;
+  const origins = now.round === 1 || !now.guide || now.guide.origins;
   let words_only = false;
   const [personal] = await findPersonal(changed).catch((error: Error) => {
     console.error("Claude could not read the interviewer's questions:", error.message);
@@ -86,11 +90,11 @@ export async function savePlan(db: Db, token: string, input: { plan: string; for
   return db.tx(async (t) => {
     const i = await lockByToken(t, token);
     if (i.status !== "confirmed" || (await hasStarted(t, i.id))) throw new FeedbackError("The interview has started, so the plan can no longer be changed.");
-    const guide: Guide = { questions, model: "interviewer", is_mock: false, edited_at: new Date().toISOString(), ...(words_only && { words_only }) };
+    const guide: Guide = { questions, model: "interviewer", is_mock: false, edited_at: new Date().toISOString(), ...(words_only && { words_only }), ...(origins && { origins: true }) };
     await t.query("update interviews set guide = $2 where id = $1", [i.id, dbJson(guide)]);
     if (input.forEveryone) {
-      // Gaps and differences belong to this candidate. They must never reach the plan for someone else.
-      const shared = questions.filter((q) => ["requirement", "role", "own"].includes(q.topic));
+      // Gaps, differences and anything drafted from earlier interviews belong to this candidate. They must never reach the plan for someone else.
+      const shared = questions.filter((q) => ["requirement", "role", "focus", "own"].includes(q.topic) && !q.from_earlier && (origins || q.topic === "own"));
       if (!shared.length) throw new FeedbackError("These topics are only about this candidate. Add a general one before using them for everyone.");
       await t.query(
         `insert into interview_templates (job_id, round, questions, updated_by)

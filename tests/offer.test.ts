@@ -2,6 +2,7 @@ import { test, expect, vi, afterEach } from "vitest";
 import * as ai from "@/lib/adapters/ai";
 import { deadlines } from "@/features/offer/config";
 import { answerRequest, manage, accept as signAction } from "@/features/offer/actions";
+import { offerParts } from "@/features/offer/panel";
 import { requireAdmin } from "@/lib/auth";
 import * as messages from "@/lib/adapters/messages";
 import { headers } from "next/headers";
@@ -48,6 +49,10 @@ test("reject invalid pay, currency, email and dates", () => {
     assert.equal(Terms.safeParse({ ...terms, ...patch }).success, false);
 });
 
+/** What each part of the offer shows on the candidate's profile. */
+const shown = async () => Object.fromEntries(Object.entries(await offerParts(id)).flatMap(([part, node]) =>
+  node ? [[part, renderToStaticMarkup(createElement("div", null, node))]] : []));
+
 test("review, withdrawal, replacement, signing and delivery", async () => {
   vi.stubEnv("ANTHROPIC_API_KEY", "");
   vi.stubEnv("GOOGLE_CLIENT_ID", "");
@@ -58,6 +63,7 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   const { person } = await lookup(db, id);
   const reviewer = { reviewer: "A Reviewer", confirmed: "on" };
   await assert.rejects(saveDraft(db, id.slice(0, -1) + "5", "", terms), /every interview/);
+  expect(Object.keys(await shown())).toEqual(["draft"]);
   const first = await saveDraft(db, id, "", terms);
   const draft = (await lookup(db, id)).offer;
   assert.match(draft.terms.review!.warning!, /did not check/);
@@ -67,6 +73,9 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   await assert.rejects(approve(db, id, second, form({ reviewer: "A Reviewer" })), /Confirm/);
   await approve(db, id, second, form(reviewer));
   const old = (await lookup(db, id)).offer;
+  const sent = await shown();
+  expect(Object.keys(sent)).toEqual(["sent"]);
+  expect(sent.sent).toMatch(/id="offer"[\s\S]*Awaiting signature[\s\S]*Sent to [\s\S]*Withdraw offer/);
   await db.query("update offers set sent_at=now()-interval '20 days' where id=$1", [second]);
   assert.equal(await readLink(db, old.sign_token), null);
   await withdraw(db, id, second, form({ ...reviewer, reason: "Change start date" }));
@@ -108,6 +117,12 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   assert.equal(signed.letter_text, letter);
   assert.equal(signed.letter_hash, hash);
   assert.equal(signed.signature_name, person.full_name);
+  // The Offer stage keeps the letter as it was sent. Only the Signed stage shows the signature.
+  const after = await shown();
+  expect(Object.keys(after)).toEqual(["sent", "signed"]);
+  expect(after.sent).toContain("Sent to ");
+  expect(after.sent).not.toMatch(/id="offer"|Withdraw|aria-label="Checked"|203\.0\.113\.9/);
+  expect(after.signed).toMatch(/id="offer"[\s\S]*aria-label="Checked"[\s\S]*Signed by[\s\S]*203\.0\.113\.9/);
   assert.equal(signed.signer_ip, "203.0.113.9");
   assert.ok(signed.signed_at);
   assert.equal((await lookup(db, id)).person.status, "offer_signed");
