@@ -11,6 +11,7 @@ export const stages = {
   offer_signed: "Signed",
   onboarded: "Onboarded",
   rejected: "Rejected",
+  withdrawn: "Withdrawn",
 } as const;
 
 export type Stage = keyof typeof stages;

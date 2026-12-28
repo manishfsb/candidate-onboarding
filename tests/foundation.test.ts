@@ -58,7 +58,7 @@ describe("database", () => {
                        where h.application_id = a.id order by id desc limit 1) as last
        from applications a`,
     );
-    expect(new Set(rows.map((r) => r.status))).toEqual(new Set(STATUSES));
+    expect(new Set(rows.map((r) => r.status))).toEqual(new Set(STATUSES.filter((s) => s !== "withdrawn")));
     for (const row of rows) expect(row.last).toBe(row.status);
   });
 

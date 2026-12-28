@@ -239,6 +239,7 @@ a.event:hover, a.rank:hover { background:#f8faff; }
 .lane [data-stage=offer_signed] { --tone:#00a582; --fill:88%; }
 .lane [data-stage=onboarded] { --tone:#12a56c; --fill:100%; }
 .lane [data-stage=rejected] { --tone:#cc6375; --fill:100%; }
+.lane [data-stage=withdrawn] { --tone:#7d8596; --fill:100%; }
 .person { display:block; border-radius:14px; padding:16px; margin-bottom:12px; }
 .person .inline { flex-wrap:nowrap; }
 .badge {

@@ -3,7 +3,7 @@ import type { Db } from "./db";
 
 export const STATUSES = [
   "applied", "screened", "shortlisted", "in_interview",
-  "offer", "offer_signed", "onboarded", "rejected",
+  "offer", "offer_signed", "onboarded", "rejected", "withdrawn",
 ] as const;
 export type Status = (typeof STATUSES)[number];
 
@@ -16,6 +16,7 @@ export const STATUS_LABELS: Record<Status, string> = {
   offer_signed: "Offer Signed",
   onboarded: "Onboarded",
   rejected: "Rejected",
+  withdrawn: "Withdrawn",
 };
 
 /** The conditions in the signed offer letter. All of them must clear before someone is onboarded. */
@@ -35,20 +36,27 @@ interface Rule {
 }
 
 const reject: Rule = { by: ["human"], noteRequired: true };
+/** The candidate stops, from their own link or by telling a recruiter. Not a rejection: nobody turned them down. */
+const withdraw: Rule = { by: ["candidate", "human"], noteRequired: true };
+
+/** Statuses of someone who is no longer a candidate for the job. */
+export const OUT: readonly Status[] = ["rejected", "withdrawn"];
 
 /** Every allowed status change. Anything missing here is refused. */
 export const RULES: Record<Status, Partial<Record<Status, Rule>>> = {
-  applied: { screened: { by: ["ai", "system"] }, rejected: reject },
-  screened: { shortlisted: { by: ["ai", "human"], noteRequired: true }, rejected: reject },
+  applied: { screened: { by: ["ai", "system"] }, rejected: reject, withdrawn: withdraw },
+  screened: { shortlisted: { by: ["ai", "human"], noteRequired: true }, rejected: reject, withdrawn: withdraw },
   shortlisted: {
     in_interview: { by: ["system"] },
     screened: { by: ["human"], noteRequired: true }, // undo an AI shortlist
     rejected: reject,
+    withdrawn: withdraw,
   },
   in_interview: {
     offer: { by: ["human"], noteRequired: true },
     shortlisted: { by: ["human"], noteRequired: true }, // interview fell through
     rejected: reject,
+    withdrawn: withdraw,
   },
   offer: {
     offer_signed: { by: ["candidate"] },
@@ -61,6 +69,7 @@ export const RULES: Record<Status, Partial<Record<Status, Rule>>> = {
   },
   onboarded: {},
   rejected: { screened: { by: ["human"], noteRequired: true } }, // reopen
+  withdrawn: { screened: { by: ["human"], noteRequired: true } }, // they changed their mind
 };
 
 /** Statuses a person can choose for a candidate right now. */

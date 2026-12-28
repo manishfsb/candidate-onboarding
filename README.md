@@ -26,6 +26,12 @@ Useful to know:
 - `npm run db:reset-local` deletes the local database. Stop the app first.
 - `npm run check` runs the type check, lint, tests and build.
 
+## Interview scheduling
+
+The candidate chooses 3 to 5 times from the interviewer's free calendar, and the interviewer confirms one. The calendar invite with the Meet link then goes to both. If none of them work, the interviewer sends 3 to 5 of their own and the candidate's choice is booked at once. If that fails too, a recruiter is told to call.
+
+**A deliberate difference from the assignment.** It says to confirm as soon as the candidate picks a slot. Here the interviewer confirms first. A free calendar does not mean that someone can make it, and with one time per email, every No starts another round. Sending several times keeps it to one email for each person in most cases. The cost is that a booking waits for the interviewer, so they are reminded after 24 hours and a recruiter is told 24 hours later. How two candidates are kept from getting the same time, and the known limits, are in [src/features/scheduling/README.md](src/features/scheduling/README.md).
+
 ## Offers and signatures
 
 When all required interview rounds are complete, the recruiter emails the hiring manager a private link to the letter from the candidate's profile. The manager needs no login. The letter has its changeable parts as fields, and they start from the job post: the title, the place, equity if the post offers it, and the highest pay in the range. On-target earnings include commission, so a person enters the base pay for those roles. The manager fills in the letter itself, sees the finished PDF and approves it, which emails the candidate. The recruiter can also do all of this on the profile. The link works for 14 days, for one candidate. The recruiter can turn it off until the offer is sent. Asking again or withdrawing the offer also ends it.

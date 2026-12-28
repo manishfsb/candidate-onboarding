@@ -58,6 +58,10 @@ export function weekAfter(sent: Date, at: Date, timezone: string): number {
   return Math.max(1, Math.ceil(days / 7));
 }
 
+/** How many interviews fit into these free blocks without overlapping. */
+export const roomFor = (blocks: { start: Date | string; end: Date | string }[], minutes: number) =>
+  blocks.reduce((sum, { start, end }) => sum + Math.floor((new Date(end).getTime() - new Date(start).getTime()) / (minutes * 60_000)), 0);
+
 /** Interviews start on the quarter hour. */
 export const START_STEP = 15;
 /**

@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import type { FormState } from "./actions";
 import { formatDay, formatHour, useZone } from "./local-times";
 import { zoneLabel } from "./zones";
@@ -62,6 +62,26 @@ export function MessageForm({ action, label, title, hint, placeholder, required,
         required={required} placeholder={placeholder} defaultValue={state.text} key={state.text} />
       {state.error && <p role="alert" className={s.error}>{state.error}</p>}
       <button type="submit" disabled={pending} className={s.secondary}>{pending ? "Sending..." : label}</button>
+    </form>
+  );
+}
+
+/** The last resort: the recruiter called and enters the time they agreed. */
+export function PhoneForm({ action, place }: { action: Action; place: string }) {
+  const [state, submit, pending] = useActionState(action, {});
+  // Kept here, or an error would empty both fields.
+  const [day, setDay] = useState("");
+  const [time, setTime] = useState("");
+  return (
+    <form action={submit} className={s.phone}>
+      <strong>Agreed a time by phone?</strong>
+      <div>
+        <input type="date" name="day" required aria-label="Day" value={day} onChange={(e) => setDay(e.target.value)} />
+        <input type="time" name="time" required step={900} aria-label={`Start time in ${place}`} value={time} onChange={(e) => setTime(e.target.value)} />
+        <span>{place}</span>
+        <button type="submit" disabled={pending}>{pending ? "Booking..." : "Book it"}</button>
+      </div>
+      {state.error && <p role="alert" className={s.error}>{state.error}</p>}
     </form>
   );
 }
