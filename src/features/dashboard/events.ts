@@ -1,6 +1,8 @@
 import { addDays, clock, gridHours, isWeekend, piecesOf, weekdayOf, WEEKDAYS, type Piece } from "@/features/scheduling/clock";
 import type { CalendarEvent } from "./activity";
 
+/** How far back the calendar goes. */
+export const HISTORY_DAYS = 365;
 /** The hours that are always drawn, on the recruiters' clock. An interview outside them adds its own. */
 const WORKDAY = { zone: "America/New_York", from: 9, to: 17 };
 
@@ -41,27 +43,29 @@ const isDay = (text: string) => /^20\d{2}-\d{2}-\d{2}$/.test(text) && !Number.is
 /** One week as this viewer's clock shows it, from Monday. `asked` is any day of that week. Without it, this is the current week. */
 export function eventCalendar(all: CalendarEvent[], now: Date, zone: string, asked: string | null = null) {
   const today = clock(now, zone).day;
-  // A held time that has passed blocks nothing.
-  const events = all.filter((event) => event.state === "booked" || event.ends_at > now);
+  // A blocked time that has passed blocks nothing.
+  const events = all.filter((event) => ["booked", "ended"].includes(event.state) || event.ends_at > now);
   const piecesIn = (from: string, count: number) => {
     const range = Array.from({ length: count }, (_, n) => addDays(from, n));
     return events.flatMap((event) => piecesOf(event.starts_at, event.ends_at, zone).filter((piece) => range.includes(piece.day))
       .map((piece, n) => ({ ...piece, event, first: n === 0 })));
   };
   // On a weekend with nothing left on it, the week that matters is the next one.
-  const over = isWeekend(today) && !piecesIn(today, 2).some((piece) => mondayOf(piece.day) === mondayOf(today) && piece.event.ends_at > now);
+  const over = isWeekend(today) && !piecesIn(today, 2).some((piece) => mondayOf(piece.day) === mondayOf(today) && piece.event.state !== "ended" && piece.event.ends_at > now);
   const current = addDays(mondayOf(today), over ? 7 : 0);
-  const week = asked && isDay(asked) ? mondayOf(asked) : current;
+  const earliest = mondayOf(addDays(today, -HISTORY_DAYS));
+  const wanted = asked && isDay(asked) ? mondayOf(asked) : current;
+  const week = wanted < earliest ? earliest : wanted;
   const range = Array.from({ length: 7 }, (_, n) => addDays(week, n));
   const pieces = piecesIn(week, 7);
   const days = range.map((day) => ({ day, pieces: inLanes(pieces.filter((piece) => piece.day === day)) }))
     // Weekends take up space only when something happens on them.
     .filter(({ day, pieces }) => pieces.length > 0 || !isWeekend(day));
   return {
-    today, days, week, isCurrent: week === current, previous: addDays(week, -7), next: addDays(week, 7),
+    today, days, week, isCurrent: week === current, previous: week > earliest ? addDays(week, -7) : null, next: addDays(week, 7),
     hours: gridHours([...pieces, ...range.flatMap((day) => workday(day, zone))]),
     upcoming: events.filter((event) => event.state === "booked" && event.ends_at > now).length,
-    blocked: events.filter((event) => event.state !== "booked").length,
+    blocked: events.filter((event) => ["held", "asked", "stuck"].includes(event.state)).length,
   };
 }
 

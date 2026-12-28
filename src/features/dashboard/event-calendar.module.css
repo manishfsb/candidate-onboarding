@@ -10,11 +10,14 @@
 /* Blocked times look open, because nothing is booked yet. */
 .day .event:is([data-state=held], [data-state=asked]) { border: 1px dashed #8d80dc; padding: 4px 6px; background: white; }
 .day .event[data-state=asked] { border: 1px solid #d3a745; background: #fffaf0; color: #7a4f00; }
+.day .event[data-state=stuck] { border: 1px solid #d8596b; padding: 4px 6px; background: #fff5f6; color: #8c1c2c; }
+.day .event[data-state=stuck]:hover { background: #ffe6e9; }
 .day .event[data-state=held]:hover { background: #f4f2ff; }
 .day .event[data-state=asked]:hover { background: #fff3d9; }
 .key [data-state=booked]::before { border-color: transparent; background: #dcd7fb; }
 .key [data-state=held]::before { border: 1px dashed #8d80dc; }
 .key [data-state=asked]::before { border-color: #d3a745; background: #fffaf0; }
+.key [data-state=stuck]::before { border-color: #d8596b; background: #fff5f6; }
 .key [data-past]::before { border-color: transparent; background: #e2e0ea; }
 .day .event[data-past] { background: #e2e0ea; color: #64627a; }
 .day .event[data-past]:hover { background: #d6d3e1; }
@@ -41,5 +44,5 @@
 @media (max-width: 700px) {
   .board { --gutter: 44px; }
   .day .event { padding-inline: 4px; font-size: 11px; }
-  .day .event:is([data-state=held], [data-state=asked]) { padding-inline: 3px; }
+  .day .event:is([data-state=held], [data-state=asked], [data-state=stuck]) { padding-inline: 3px; }
 }

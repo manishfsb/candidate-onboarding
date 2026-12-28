@@ -30,6 +30,7 @@ function showWeek(week: string | null) {
 const STATE = {
   held: { short: "Held", long: "held until the candidate chooses" },
   asked: { short: "To confirm", long: "waiting for the interviewer to confirm" },
+  stuck: { short: "Still blocked", long: "no interview is expected, but this time is still blocked" },
 };
 
 /** One week at a time, in the look of the candidate's scheduling page. */
@@ -37,6 +38,8 @@ export function EventCalendar({ events, now: loaded }: { events: CalendarEvent[]
   const { zone, clock24 } = useViewer();
   const now = useNow(loaded);
   const { today, days, isCurrent, previous, next, hours, upcoming, blocked } = eventCalendar(events, now, zone, useSearchParams().get("week"));
+  // The clocks can change between today and this week, and on a weekend inside it.
+  const zones = [...new Set([days[0], days[days.length - 1]].map(({ day }) => zoneLabel(zone, new Date(`${day}T18:00:00Z`))))];
   const y = (at: number) => hours.indexOf(Math.floor(at / 60)) * HOUR + (at % 60);
   const height = hours.length * HOUR;
   const jumps = hours.filter((hour, n) => n > 0 && hours[n - 1] !== hour - 1);
@@ -47,13 +50,13 @@ export function EventCalendar({ events, now: loaded }: { events: CalendarEvent[]
   return <>
     <header className={w.greeting}>
       <div><h1>Events</h1><p>{upcoming || "No"} upcoming {upcoming === 1 ? "interview" : "interviews"}{blocked > 0 && ` · ${blocked} held ${blocked === 1 ? "time" : "times"}`}</p></div>
-      <div className={w.today}><Icon name="globe" size={17}/>{zoneLabel(zone, now)}</div>
+      <div className={w.today}><Icon name="globe" size={17}/>{zones.join(" / ")}</div>
     </header>
     <section className={s.board} aria-label="Calendar">
       <div className={`${grid.weekBar} ${s.bar}`}>
         <h2 aria-live="polite">{dayLabel(days[0].day, { month: "short", day: "numeric" })} - {dayLabel(days[days.length - 1].day, { month: "short", day: "numeric", year: "numeric" })}</h2>
         <button type="button" className={s.now} disabled={isCurrent} onClick={() => showWeek(null)}>Today</button>
-        <button type="button" onClick={() => showWeek(previous)} aria-label="Previous week">←</button>
+        <button type="button" disabled={!previous} title={previous ? undefined : "The calendar goes back one year"} onClick={() => showWeek(previous)} aria-label="Previous week">←</button>
         <button type="button" onClick={() => showWeek(next)} aria-label="Next week">→</button>
       </div>
       <div className={grid.week} style={{ gridTemplateColumns: `var(--gutter) repeat(${days.length}, minmax(0, 1fr))` }}>
@@ -67,8 +70,8 @@ export function EventCalendar({ events, now: loaded }: { events: CalendarEvent[]
         {days.map(({ day, pieces }) => <div key={day} className={`${grid.day} ${s.day}`} style={{ height, backgroundSize: `100% ${HOUR}px` }}>
           {jumps.map(hour => <i key={hour} className={grid.jump} style={{ top: y(hour * 60) }}/>)}
           {pieces.map(({ event, first, from, to, lane, lanes }) => {
-            const past = event.ends_at <= now;
-            const blocked = event.state === "booked" ? null : STATE[event.state];
+            const past = event.state === "ended" || event.ends_at <= now;
+            const blocked = event.state in STATE ? STATE[event.state as keyof typeof STATE] : null;
             const label = `${eventName(event)}, ${event.full_name}, ${event.title}, ${dayLabel(day, { weekday: "long", month: "long", day: "numeric" })}, ${time(event.starts_at)} to ${time(event.ends_at, true)}${past ? ", ended" : ""}, with ${event.interviewer}${blocked ? `, ${blocked.long}` : ""}`;
             return <Link key={eventKey(event)} href={`/admin/candidates/${event.id}`} className={s.event} title={label} data-short={to - from < 36 || undefined} data-past={past || undefined} data-state={event.state}
               style={{ top: y(from), height: to - from, left: `calc(${100 * lane / lanes}% + 2px)`, width: `calc(${100 / lanes}% - 4px)` }}
@@ -84,6 +87,7 @@ export function EventCalendar({ events, now: loaded }: { events: CalendarEvent[]
         <li data-state="booked">Booked</li>
         <li data-state="held">Held until the candidate chooses</li>
         <li data-state="asked">Interviewer has to confirm</li>
+        {days.some(({ pieces }) => pieces.some(({ event }) => event.state === "stuck")) && <li data-state="stuck">Still blocked, no interview expected</li>}
         <li data-past>Ended</li>
       </ul>
     </section>

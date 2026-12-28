@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
+import type { CalendarEvent } from "@/features/dashboard/activity";
 import { eventCalendar } from "@/features/dashboard/events";
 
 const NY = "America/New_York";
 /** Tuesday, 10:00 AM in New York */
 const now = new Date("2026-12-29T15:00:00Z");
-const at = (start: string, minutes = 45, id = start, state: "booked" | "held" | "asked" = "booked") => ({
+const at = (start: string, minutes = 45, id = start, state: CalendarEvent["state"] = "booked") => ({
   id, state, interviewer: "Dana Ellis", title: "Product Manager", full_name: "Grace Kim", round: 1,
   starts_at: new Date(start), ends_at: new Date(Date.parse(start) + minutes * 60_000),
 });
@@ -35,6 +36,18 @@ describe("the events calendar", () => {
     expect(next.isCurrent).toBe(false);
     expect(eventCalendar(events, now, NY, next.previous)).toMatchObject({ week: calendar.week, isCurrent: true });
     expect(ids(eventCalendar(events, now, NY, calendar.previous))).toEqual(["last week"]);
+  });
+
+  it("goes back one year, and no further", () => {
+    const first = eventCalendar([], now, NY, "2020-01-01");
+    expect(first).toMatchObject({ week: "2025-12-29", previous: null });
+    expect(eventCalendar([], now, NY, "2026-01-05").previous).toBe("2025-12-29");
+  });
+
+  it("keeps an interview that is going on, and counts one that ended early as over", () => {
+    const calendar = eventCalendar([at("2026-12-29T14:30:00Z", 45, "running"), at("2026-12-29T14:45:00Z", 45, "done early", "ended")], now, NY);
+    expect(ids(calendar)).toEqual(["running", "done early"]);
+    expect(calendar).toMatchObject({ upcoming: 1, blocked: 0 });
   });
 
   it("opens the week of any day in the address, and this week when it is not a day", () => {

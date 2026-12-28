@@ -1,5 +1,6 @@
 import { getDb } from "@/lib/db";
 import type { Status } from "@/lib/status";
+import { HISTORY_DAYS } from "./events";
 
 export interface UpcomingEvent { id: string; title: string; full_name: string; round: number; starts_at: Date; ends_at: Date }
 
@@ -19,26 +20,36 @@ export async function upcomingEvents() {
 
 export interface CalendarEvent extends UpcomingEvent {
   interviewer: string;
-  /** Held: the candidate can still choose it. Asked: the candidate chose it, and the interviewer has to confirm. */
-  state: "booked" | "held" | "asked";
+  /**
+   * Held: the candidate can still choose it. Asked: the candidate chose it, and the interviewer has to confirm.
+   * Ended: the interview took place. Stuck: no interview is expected, but the time is still blocked.
+   */
+  state: "booked" | "held" | "asked" | "ended" | "stuck";
 }
 
 /**
- * For the calendar: the same upcoming interviews as on Home, the ones that took place in the last year, and every time
- * that is blocked for a candidate. The scheduler does not offer blocked times to anyone else, so none is left out here.
+ * For the calendar: every time that is blocked now, by the scheduler's rule (`takenTimes` in scheduling/holds.ts),
+ * and the interviews that took place. Nothing that is blocked may be left out, because this page shows why a time is taken.
  */
 export async function calendarEvents() {
   const db = await getDb();
   return db.query<CalendarEvent>(
     `select a.id, j.title, c.full_name, i.round, s.starts_at, s.ends_at, v.name as interviewer,
-            case s.status when 'confirmed' then 'booked' when 'held' then 'held' else 'asked' end as state
+            case when s.status = 'held' then 'held'
+                 when s.status <> 'confirmed' then 'asked'
+                 when i.status = 'completed' then 'ended'
+                 when i.status = 'confirmed' and i.not_held_at is null
+                      and (s.ends_at <= now() or a.status in ('in_interview', 'shortlisted')) then 'booked'
+                 else 'stuck' end as state
      from interviews i join interview_slots s on i.id = s.interview_id
      join applications a on a.id = i.application_id join candidates c on c.id = a.candidate_id
      join jobs j on j.id = a.job_id join interviewers v on v.id = s.interviewer_id
-     where case when s.status <> 'confirmed' then s.status <> 'released' and s.ends_at > now()
-         when s.ends_at > now() then i.status = 'confirmed' and a.status in ('in_interview', 'shortlisted')
-         else i.status in ('confirmed', 'completed') and i.not_held_at is null and s.ends_at > now() - interval '1 year' end
+     where s.status <> 'released' and (s.ends_at > now()
+       or s.status = 'confirmed' and i.status in ('confirmed', 'completed') and i.not_held_at is null
+          and s.ends_at > now() - make_interval(days => $1))
      order by s.starts_at`,
+    // One more week, because the first week starts on a Monday.
+    [HISTORY_DAYS + 7],
   );
 }
 
