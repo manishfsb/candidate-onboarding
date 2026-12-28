@@ -19,8 +19,11 @@ import { openTimes } from "@/features/scheduling/open-times";
 import { schedulingParts } from "@/features/scheduling/panel";
 import { check } from "@/features/scheduling/reading";
 import { approveTime, askForTime, declineTimes, keepBooked, pickOpenTime, pickTime, ScheduleError } from "@/features/scheduling/respond";
+import { heldDays } from "@/features/scheduling/held-days";
+import { looksAgain } from "@/features/scheduling/progress";
 import { settle } from "@/features/scheduling/settle";
 import { findInterview, interviewsOf, needPerson, slotsOf, type Interview } from "@/features/scheduling/store";
+import { sentFor, stepsOf } from "@/features/scheduling/timeline";
 import { currentName, OTHER_US_ZONES, ROLE_ZONES, zoneLabel, zonePlace, zoneShort } from "@/features/scheduling/zones";
 import postings from "@/lib/db/fixtures/niural-jobs.json";
 import { newSession, SESSION_COOKIE } from "@/lib/auth";
@@ -1995,5 +1998,129 @@ describe("moving a booked interview", () => {
     const other = { start: new Date(own.start.getTime() + 24 * 3_600_000), end: new Date(own.end.getTime() + 24 * 3_600_000) };
     expect((await html([own, other], [])).match(/, free /g)).toHaveLength(1);
     expect(await html([own], [])).toMatch(/There are no other free times/);
+  });
+});
+
+describe("the timeline and the held times", () => {
+  const HOUR_MS = 3_600_000;
+  const steps = async (i: Interview, now = new Date()) => {
+    const fresh = (await findInterview(db, "id", i.id))!;
+    return stepsOf(fresh, await slotsOf(db, i.id), await sentFor(db, fresh), now);
+  };
+  const labels = async (i: Interview) => (await steps(i)).map((s) => (s.next ? `(${s.label})` : s.label));
+  const hoursLeft = async (i: Interview) => ((await steps(i)).at(-1)!.at!.getTime() - Date.now()) / HOUR_MS;
+  /** Moves the held times away, so that only the reminder rules matter. */
+  const later = (i: Interview) => db.query("update interview_slots set starts_at = starts_at + interval '30 days', ends_at = ends_at + interval '30 days' where interview_id = $1", [i.id]);
+  const back = async (i: Interview, hours: number) => {
+    await db.query(`update interviews set offered_at = offered_at - make_interval(hours => $2), nudge_sent_at = nudge_sent_at - make_interval(hours => $2) where id = $1`, [i.id, hours]);
+    await db.query("update messages set sent_at = sent_at - make_interval(hours => $2) where application_id = $1", [i.application_id, hours]);
+  };
+
+  it("says when the reminder and the alert come, and the timed job does the same", async () => {
+    const i = await offered();
+    await later(i);
+    await back(i, 47);
+    await runSchedulingJobs();
+    expect(await labels(i)).toEqual(["Times sent", "(Reminder)"]);
+    expect(await hoursLeft(i)).toBeCloseTo(1, 1);
+    await back(i, 2);
+    await runSchedulingJobs();
+    expect(await labels(i)).toEqual(["Times sent", "Reminder sent", "(Needs you)"]);
+    expect(await hoursLeft(i)).toBeCloseTo(48, 1);
+    await back(i, 49);
+    await runSchedulingJobs();
+    expect(await labels(i)).toEqual(["Times sent", "Reminder sent", "No answer", "(Needs you)"]);
+    // New times start the reminder again, and the earlier emails stay.
+    await sendNewTimes(i.id);
+    expect(await labels(i)).toEqual(["Times sent", "Reminder sent", "New times sent", "(Reminder)"]);
+  });
+
+  it("announces new times when every held time passes before the reminder", async () => {
+    const i = await offered();
+    await db.query("update interview_slots set status = 'released' where interview_id = $1 and id <> $2", [i.id, (await active(i))[0].id]);
+    await db.query("update interview_slots set starts_at = now() + interval '5 hours', ends_at = now() + interval '6 hours' where interview_id = $1 and status = 'held'", [i.id]);
+    expect(await labels(i)).toEqual(["Times sent", "(New times)"]);
+    expect(await hoursLeft(i)).toBeCloseTo(5, 1);
+  });
+
+  it("follows a reply, a question to the interviewer, the booking and the interview", async () => {
+    const i = await offered();
+    claudeSays({ quote: "10 to 12", ok: [w({ from: day(8), to: day(8), start: "10:00", end: "12:00" })] });
+    await asks(i, "10 to 12 please");
+    expect(await labels(i)).toEqual(["Times sent", "Replied", "Asked Rachel", "(Needs you)"]);
+    const [asked] = await active(i, "awaiting_interviewer");
+    await approveTime(db, i.interviewer_token, asked.id);
+    await settle(i.id);
+    expect(await labels(i)).toEqual(["Times sent", "Replied", "Asked Rachel", "Booked", "(Interview)"]);
+    expect((await steps(i)).at(-1)!.at).toEqual(asked.starts_at);
+    // Over, but not marked as completed yet.
+    expect((await steps(i, new Date(asked.ends_at.getTime() + 1))).at(-1)).toMatchObject({ label: "Interview", at: asked.starts_at });
+    expect((await steps(i, new Date(asked.ends_at.getTime() + 1))).at(-1)!.next).toBeUndefined();
+  });
+
+  it("does not invent a time for a booking that has none", async () => {
+    const i = await offered();
+    await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
+    await settle(i.id);
+    expect((await steps(i)).find((s) => s.label === "Booked")!.at).toBeInstanceOf(Date);
+    // Only the first interview moves the candidate to another stage, so later ones have no saved time.
+    await db.query("update interviews set round = 2 where id = $1", [i.id]);
+    expect(await labels(i)).toEqual(["Times sent", "(Interview booked)"]);
+  });
+
+  it("does not claim an order between a reply and a later booking without a saved time", async () => {
+    const i = await offered();
+    await db.query("update interviews set round = 2 where id = $1", [i.id]);
+    claudeSays({ kind: "question", quote: "Is it on video?" });
+    await asks(i, "Is it on video?");
+    await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
+    await settle(i.id);
+    expect(await labels(i)).toEqual(["Times sent", "Replied", "(Interview booked)"]);
+  });
+
+  it("follows a wish to move that the interviewer refuses, as the timed job does", async () => {
+    const i = await offered();
+    await pickTime(db, i.candidate_token, (await active(i)).at(-1)!.id, NY);
+    await settle(i.id);
+    await db.query("update interview_slots set starts_at = starts_at + interval '7 days', ends_at = ends_at + interval '7 days' where interview_id = $1 and status = 'confirmed'", [i.id]);
+    const { later: free } = await openTimes(db, (await findInterview(db, "id", i.id))!);
+    await pickOpenTime(db, i.candidate_token, startsIn(free.at(-1)!, 45)[0].toISOString(), NY, "", true);
+    await settle(i.id);
+    expect(await labels(i)).toEqual(["Times sent", "Booked", "Later time picked", "(Needs you)"]);
+    expect(await hoursLeft(i)).toBeCloseTo(48, 1);
+    google.interviewer = "declined";
+    await runSchedulingJobs();
+    expect(await labels(i)).toEqual(["Times sent", "Booked", "Later time picked", "Not confirmed", "(Interview)"]);
+  });
+
+  it("shows held times as a calendar instead of a list, and none after the booking", async () => {
+    const i = await offered();
+    const html = await scheduling(3);
+    expect(html.match(/<li data-state="held"/g)).toHaveLength((await active(i)).length);
+    expect(html).toMatch(/Next: <\/span>Reminder<\/strong><span><time[^>]*>in /);
+    // Every time that is shown names its time zone.
+    expect(html).toMatch(/Times sent<\/strong><span><time[^>]*>\w+ \d+, \d+:\d\d [AP]M UTC</);
+    await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
+    expect(await scheduling(3)).not.toContain("Times on the calendar");
+  });
+
+  it("keeps looking for a step that is late, less often after a while", () => {
+    const due = Date.parse("2027-01-08T15:00:20Z");
+    const looks = Array.from({ length: 122 }, (_, n) => n - 1).filter((n) => looksAgain(due, Date.parse("2027-01-08T15:01:00Z") + n * 60_000));
+    expect(looks).toEqual([...Array.from({ length: 15 }, (_, n) => n), 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]);
+  });
+
+  it("places held times by the viewer's clock and leaves out what is empty", () => {
+    const slot = (id: string, start: string) => ({ id, status: "held" as const, starts_at: new Date(start), ends_at: new Date(Date.parse(start) + 45 * 60_000) });
+    // Friday and Monday: the weekend between them is not drawn.
+    const near = heldDays([slot("a", "2027-01-08T15:00:00Z"), slot("b", "2027-01-11T20:00:00Z")], NY);
+    expect(near.days.map((d) => [d.day, d.pieces.map((p) => p.from), d.skipped])).toEqual([["2027-01-08", [600], false], ["2027-01-11", [900], false]]);
+    expect(near.hours).toEqual([9, 10, 11, 12, 13, 14, 15, 16]);
+    // The evening in New York is the next day in Nepal, and runs over midnight there.
+    const nepal = heldDays([slot("a", "2027-01-11T18:00:00Z")], "Asia/Kathmandu");
+    expect(nepal.days.map((d) => [d.day, d.pieces.map((p) => [p.from, p.to, p.first, p.labelled])])).toEqual([["2027-01-11", [[1425, 1440, true, false]]], ["2027-01-12", [[0, 30, false, true]]]]);
+    // Weeks apart: only the days with a time are drawn, with a mark where days are missing.
+    const far = heldDays([slot("a", "2027-01-05T15:00:00Z"), slot("b", "2027-01-28T15:00:00Z")], NY);
+    expect(far.days.map((d) => [d.day, d.skipped])).toEqual([["2027-01-05", false], ["2027-01-28", true]]);
   });
 });

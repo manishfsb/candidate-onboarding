@@ -8,7 +8,10 @@ import type { Status } from "@/lib/status";
 import { cancelInterview, markHandled, sendNewTimes, startNow } from "./actions";
 import type { Limits, Window } from "./availability";
 import { isPlaced } from "./events";
-import { interviewsOf, interviewType, openNotices, slotsOf, type Interview, type TimeRequest } from "./store";
+import type { HeldTime } from "./held-days";
+import { HeldTimes, Timeline } from "./progress";
+import { interviewsOf, interviewType, openNotices, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
+import { sentFor, stepsOf, type Step } from "./timeline";
 import s from "./scheduling.module.css";
 
 const RSVP = {
@@ -34,6 +37,7 @@ export async function schedulingParts(applicationId: string): Promise<Scheduling
   );
   const interviews = await interviewsOf(db, applicationId);
   const open = interviews.filter(isOpen);
+  const now = new Date();
   const canStart =
     application && ["shortlisted", "in_interview"].includes(application.status) && !open.length &&
     new Set(interviews.filter((i) => i.status === "completed").map((i) => i.round)).size < application.rounds;
@@ -54,7 +58,10 @@ export async function schedulingParts(applicationId: string): Promise<Scheduling
             <RunButton label="Send interview times" busy="Finding times..." />
           </form>
         )}
-        {await Promise.all(open.map(async (i) => <InterviewCard key={i.id} i={i} slots={await slotsOf(db, i.id)} />))}
+        {await Promise.all(open.map(async (i) => {
+          const [slots, sent] = await Promise.all([slotsOf(db, i.id), sentFor(db, i)]);
+          return <InterviewCard key={i.id} i={i} slots={slots} steps={stepsOf(i, slots, sent, now)} now={now} />;
+        }))}
         {!isLive.google() && <p className={s.mock}><MockLabel /> No Google key, so calendar events and emails are not real.</p>}
       </div>
     ),
@@ -78,10 +85,16 @@ function headline(i: Interview) {
   }
 }
 
-function InterviewCard({ i, slots }: { i: Interview; slots: Awaited<ReturnType<typeof slotsOf>> }) {
+/** Times that still block the calendar. A booked time has its own card, so it is only here next to a time that may replace it. */
+function blocked(slots: Slot[], now: Date): HeldTime[] {
+  const open = slots.filter((slot): slot is Slot & HeldTime => slot.status !== "released" && slot.ends_at > now);
+  return open.some((slot) => slot.status !== "confirmed")
+    ? open.map(({ id, starts_at, ends_at, status }) => ({ id, starts_at, ends_at, status })) : [];
+}
+
+function InterviewCard({ i, slots, steps, now }: { i: Interview; slots: Slot[]; steps: Step[]; now: Date }) {
   const notices = openNotices(i);
   const title = headline(i);
-  const shown = slots.filter((slot) => slot.status !== "released" && slot.status !== "confirmed");
   return (
     <article>
       {title && <h3>{interviewType(i.round)} with {i.interviewer_name}: {title}</h3>}
@@ -90,18 +103,8 @@ function InterviewCard({ i, slots }: { i: Interview; slots: Awaited<ReturnType<t
           <strong>Needs you.</strong> {notice}
         </div>
       ))}
-      {shown.length > 0 && (
-        <ul className={s.slots}>
-          {shown.map((slot) => (
-            <li key={slot.id}>
-              <LocalTime at={slot.starts_at} />{" "}
-              <span className={s.sub}>
-                {slot.status === "held" ? "held for the candidate" : "waiting for the interviewer"}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
+      <Timeline steps={steps} now={now} />
+      <HeldTimes slots={blocked(slots, now)} />
       {i.status === "confirmed" && (
         <p className={s.sub}>
           {isPlaced(i.calendar_event_id) ? RSVP[i.candidate_rsvp] : "Sending the calendar invite"}
@@ -109,7 +112,6 @@ function InterviewCard({ i, slots }: { i: Interview; slots: Awaited<ReturnType<t
           {i.meet_link && <> · <a href={i.meet_link}>Meeting link</a></>}
         </p>
       )}
-      {i.nudge_sent_at && <p className={s.sub}>Reminder sent <LocalTime at={i.nudge_sent_at} /></p>}
       {i.requests.map((r) => <Message key={r.id} r={r} i={i} />)}
       <div className={s.actions}>
         {i.status !== "confirmed" && (
