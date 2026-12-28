@@ -13,7 +13,7 @@ import { canRecord } from "./notes";
 import { AnswerPill, Chat, countEvidence, Evidence, Face, Flags, GuideList, Overview, ReviewView } from "./parts";
 import { givenUp, type StepName } from "./steps";
 import { backgroundOf, isLate, jobOf, roundsOf, topicsOf, type Job, type Round } from "./store";
-import { ACTIONS, plainDisagreements, whyPaused, type Disagreement, type Summary } from "./summary";
+import { actionLabel, plainDisagreements, whyPaused, type Disagreement, type Summary } from "./summary";
 import { Glyph } from "./symbols";
 import { Wide } from "./wide";
 import s from "./interview.module.css";
@@ -75,7 +75,7 @@ function Decision({ round, finished, disagreements, moreRounds }: { round: Round
         <div><h3>Decision summary {summary?.is_mock && <MockLabel />}</h3><p>Claude&apos;s advice. A person makes every rejection and offer decision.</p></div>
       </header>
       {summary && <p className={s.headline}>{summary.headline}</p>}
-      {summary && <p className={s.suggestion}><Icon name="arrow" size={17} /><span><strong>Suggested: {ACTIONS[summary.action]}.</strong> {summary.action_reason}</span></p>}
+      {summary && <p className={s.suggestion}><Icon name="arrow" size={17} /><span><strong>Suggested: {actionLabel(summary)}.</strong> {summary.action_reason}</span></p>}
       {all.length > 0 && <><h4>Where the evidence disagrees</h4><Points points={all} kind="warn" /></>}
       {summary && <SummaryBody summary={summary} />}
       {unsettled && <p className={s.sub}>Waiting for {unsettled.author} to {unsettled.bias_check ? "edit or keep the flagged passages" : "get the wording check"}.</p>}

@@ -6,19 +6,21 @@ import { AutoRefresh } from "@/features/screening/auto-refresh";
 import type { Db } from "@/lib/db";
 import { answerFlags, notHeld, sendFeedback, sendPlan } from "./actions";
 import { openFlags } from "./check";
-import { limits } from "./config";
+import { limits, purposeOf } from "./config";
+import { earlierThan, type Earlier } from "./earlier";
 import { FlagForm, ForgetDraft, NotHeldForm, PlanForm, ReviewForm } from "./forms";
 import { factsFor, type Fact } from "./guide";
 import { canRecord } from "./notes";
-import { AnswerPill, CameUp, countEvidence, Evidence, Face, Flags, GuideList, Overview, ReviewView, Transcript } from "./parts";
+import { AnswerPill, CameUp, countEvidence, EarlierRound, Evidence, Face, Flags, GuideList, Overview, ReviewView, Transcript } from "./parts";
 import { ANSWERS, backgroundOf, jobOf, realAnalysis, realTranscript, roundsOf, topicsOf, type Job, type Round } from "./store";
 import { Glyph } from "./symbols";
 import s from "./interview.module.css";
 
 /** What the page needs besides the interview itself. */
-export async function contextOf(db: Db, { i }: Round): Promise<{ job: Job; facts: Fact[] }> {
+export async function contextOf(db: Db, { i }: Round): Promise<{ job: Job; facts: Fact[]; earlier: Earlier[] }> {
   const [job, background, rounds] = await Promise.all([jobOf(db, i.application_id), backgroundOf(db, i.application_id), roundsOf(db, i.application_id)]);
-  return { job, facts: factsFor(job, background, rounds.filter((r) => r.i.round < i.round)) };
+  const earlier = earlierThan(rounds, i.round);
+  return { job, facts: factsFor(job, background, earlier, i.round), earlier };
 }
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0];
@@ -27,7 +29,7 @@ const firstName = (name: string) => name.trim().split(/\s+/)[0];
  * One page for the interviewer: their plan before the interview, their review after it. Until the
  * review is saved, it shows what was talked about, but not what Claude thinks it proves.
  */
-export function InterviewerPage({ round, job, facts }: { round: Round; job: Job; facts: Fact[] }) {
+export function InterviewerPage({ round, job, facts, earlier }: { round: Round; job: Job; facts: Fact[]; earlier: Earlier[] }) {
   const { i, slot, guide, feedback } = round;
   const now = new Date();
   const open = ["confirmed", "completed"].includes(i.status) && i.application_status === "in_interview";
@@ -39,15 +41,15 @@ export function InterviewerPage({ round, job, facts }: { round: Round; job: Job;
       <Meeting round={round} status={status} join={open && !feedback && i.status === "confirmed" && Boolean(slot && slot.ends_at > now)} />
       {feedback ? <Reviewed round={round} job={job} />
         : !open ? <div className={s.grid}><section className={s.card}><p>Nothing is needed from you for this interview.</p></section></div>
-        : started ? <Review round={round} job={job} />
+        : started ? <Review round={round} job={job} earlier={earlier} />
         : guide ? (
           <PlanForm
             action={sendPlan.bind(null, i.interviewer_token)} questions={guide.questions} suggestions={facts} max={limits.maxTopics}
-            source={<p className={s.sub}>
-              {guide.edited_at ? "Changed by you." : guide.model === "template" ? "These are the topics you use for everyone in this job." : <>Drafted by Claude from {firstName(i.candidate_name)}&apos;s resume, the research and the job. {guide.is_mock && <MockLabel />}</>}{" "}
+            source={<><p className={s.aim}><Glyph name="target" size={16} /><span><b>This round:</b> {purposeOf(i.round, job.rounds).aim}</span></p><p className={s.sub}>
+              {guide.edited_at ? "Changed by you." : guide.model === "template" ? "These are the topics you use for everyone in this job." : <>Drafted by Claude from {firstName(i.candidate_name)}&apos;s resume, the research, the job{earlier.length > 0 && " and the earlier interviews"}. {guide.is_mock && <MockLabel />}</>}{" "}
               Change anything until the interview starts.
-            </p>}
-          ><Next name={firstName(i.candidate_name)} /></PlanForm>
+            </p></>}
+          ><EarlierRounds earlier={earlier} /><Next name={firstName(i.candidate_name)} /></PlanForm>
         ) : (
           <div className={s.grid}><section className={s.card}>
             <h2>Your interview plan</h2>
@@ -96,7 +98,18 @@ function Next({ name }: { name: string }) {
   );
 }
 
-function Review({ round, job }: { round: Round; job: Job }) {
+/** What the candidate was already asked and answered, so nobody asks it twice. */
+function EarlierRounds({ earlier }: { earlier: Earlier[] }) {
+  if (!earlier.length) return null;
+  return (
+    <section className={s.card}>
+      <SideHead title="Earlier interviews" by="What was asked, the answers and the feedback" />
+      {earlier.map((past) => <EarlierRound key={past.round} past={past} />)}
+    </section>
+  );
+}
+
+function Review({ round, job, earlier }: { round: Round; job: Job; earlier: Earlier[] }) {
   const { i, guide, not_held_at } = round;
   return (
     <div className={s.grid}>
@@ -106,7 +119,7 @@ function Review({ round, job }: { round: Round; job: Job }) {
           answers={Object.entries(ANSWERS).map(([value, { label }]) => [value, label])} max={{ takeaways: limits.maxTakeaways, note: limits.maxTopicNote }} />
         {i.status === "confirmed" && !not_held_at && <NotHeldForm action={notHeld.bind(null, i.interviewer_token)} />}
       </div>
-      <aside className={s.side}><Discussed round={round} /></aside>
+      <aside className={s.side}><Discussed round={round} /><EarlierRounds earlier={earlier} /></aside>
     </div>
   );
 }

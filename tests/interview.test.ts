@@ -9,6 +9,7 @@ import { checkAnalysis } from "@/features/interview/analysis";
 import { byWords, keepProven } from "@/features/interview/check";
 import { finishWithoutFeedback, reportNotHeld, settleFeedback, submitFeedback } from "@/features/interview/feedback";
 import { advance, runInterviewJobs } from "@/features/interview/flow";
+import { earlierThan, fairNotes, leftOpen } from "@/features/interview/earlier";
 import { checkGuide, type Fact } from "@/features/interview/guide";
 import { contextOf, InterviewerPage } from "@/features/interview/interviewer-page";
 import { saveNotes, setRecording } from "@/features/interview/notes";
@@ -18,7 +19,7 @@ import { assumedSpeaker, contains, personalQuestion, personalTopics, turnsOf, wh
 import { RecordingNotice } from "@/features/interview/recording-notice";
 import { dropSummary, givenUp, runStep, type Steps } from "@/features/interview/steps";
 import { isLate, loadRound, roundsOf, type Round } from "@/features/interview/store";
-import { checkSummary, fairNotes, plainDisagreements, sourcesFor, whyPaused } from "@/features/interview/summary";
+import { actionLabel, checkSummary, plainDisagreements, sourcesFor, whyPaused } from "@/features/interview/summary";
 import { hmacSha256 } from "@/lib/crypto";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import { transition } from "@/lib/status";
@@ -791,6 +792,101 @@ describe("other ways an interview ends", () => {
     await submitFeedback(db, i.interviewer_token, { recommendation, notes: GOOD });
     await advance(i.id);
     expect(await db.query("select 1 from interviews where application_id = $1 and round = 2", [app(5)])).toHaveLength(started);
+  });
+});
+
+describe("each round builds on the ones before it", () => {
+  const topic = (title: string, question: string) => ({ title, question, topic: "requirement", about: "", listen_for: "" });
+  const shown = (title: string, evidence: string, more = {}) => ({ topic: title, evidence, quote: null, note: "", ...more });
+  /** Round 1 is over, with a real transcript. Round 2 is booked for later. */
+  async function twoRounds({ notes = "Clear about their work. Not sure they talked to the users.", rounds = 3 } = {}) {
+    await db.query("update jobs set interview_rounds = $2 where id = (select job_id from applications where id = $1)", [app(5), rounds]);
+    const { i } = await startsIn(-50);
+    await db.query("update interviews set guide = $2 where id = $1", [i.id, JSON.stringify({ model: "m", is_mock: false, questions: [topic("SQL", "Planned question?"), topic("Leading", "Whom did you lead?"), topic("Writing", "What do you write?")] })]);
+    await saveNotes(db, i.id, real(), "fireflies");
+    claude.analysis = { summary: "s", open_questions: ["Who used the tool?"], addressed_to_ai: false, topics: [
+      { id: "T1", evidence: "strong", asked: "Do you know SQL?", quote: "I write joins most days", note: "Daily" },
+      { id: "T2", evidence: "not_asked", asked: null, quote: null, note: "" }, { id: "T3", evidence: "none", asked: "Do you know SQL?", quote: null, note: "" }] };
+    const [two] = await db.query<{ id: string }>(
+      `insert into interviews (application_id, interviewer_id, round, status, candidate_token, interviewer_token)
+       values ($1, $2, 2, 'confirmed', 'c2', 'i2') returning id`, [i.application_id, i.interviewer_id]);
+    await db.query("insert into interview_slots (interview_id, interviewer_id, starts_at, ends_at, status) values ($1, $2, now() + interval '3 days', now() + interval '3 days 45 minutes', 'confirmed')", [two.id, i.interviewer_id]);
+    const finish = async () => { await submitFeedback(db, i.interviewer_token, { recommendation: "hire", notes, topics: [{ topic: "SQL", stars: 4, note: "" }] }); await advance(i.id); };
+    return { i, two: two.id, finish };
+  }
+
+  it("gives the next plan the questions, the answers and the feedback", async () => {
+    const { two, finish } = await twoRounds();
+    await finish();
+    await advance(two);
+    const { system, prompt } = calls("guide").at(-1)![0];
+    for (const text of ["Do you know SQL?", "I write joins most days", "Not sure they talked to the users", "Who used the tool?", "product design and skills interview", "How they would solve a realistic problem"])
+      expect(prompt).toContain(text);
+    expect(prompt).not.toContain("Why this role interests them");
+    expect(system).toContain("Never reveal");
+    const html = await page();
+    expect(html).toMatch(/This round:[\s\S]*scope, design[\s\S]*Earlier interviews[\s\S]*Do you know SQL\?[\s\S]*I write joins most days[\s\S]*Not sure they talked/);
+    expect(html).toContain("4 of 5");
+    expect(html).not.toMatch(/>Yes<|Strong yes/); // Their yes or no is not shown to the next interviewer.
+  });
+
+  it("drafts the next plan again when an earlier round changes, unless it was edited or emailed", async () => {
+    const { two, finish } = await twoRounds();
+    await advance(two);
+    expect(calls("guide")).toHaveLength(1);
+    expect(calls("guide")[0][0].prompt).not.toContain("earlier_interviews");
+    await finish();
+    await advance(two);
+    expect(calls("guide")).toHaveLength(2);
+    expect(calls("guide")[1][0].prompt).toContain("earlier_interviews");
+    await advance(two);
+    expect(calls("guide")).toHaveLength(2);
+    const [first] = await roundsOf(db, app(5));
+    await savePlan(db, "i2", { plan: JSON.stringify([topic("Mine", "My question?")]), forEveryone: false });
+    await dropSummary(db, first.i.id);
+    await advance(two);
+    expect(calls("guide")).toHaveLength(2);
+    await db.query("update interviews set guide = guide - 'edited_at' where id = $1", [two]);
+    await db.query("insert into interview_steps (interview_id, step, tries, tried_at, done_at) values ($1, 'guide_email', 1, now(), now())", [two]);
+    await dropSummary(db, first.i.id);
+    await advance(two);
+    expect(calls("guide")).toHaveLength(2);
+  });
+
+  it("keeps feedback back while its wording is checked, and personal remarks for good", async () => {
+    const { finish } = await twoRounds({ notes: "Clear about SQL. He is young and energetic." });
+    await finish();
+    expect(earlierThan(await roundsOf(db, app(5)), 2)[0]).toMatchObject({ feedback: null, topics: [{ stars: null }, {}, {}] });
+    await settleFeedback(db, (await roundsOf(db, app(5)))[0].i.interviewer_token, { notes: "Clear about SQL. He is young and energetic.", reason: "It is meant kindly" });
+    const [past] = earlierThan(await roundsOf(db, app(5)), 2);
+    expect(past.feedback).toContain("Clear about SQL.");
+    expect(past.feedback).not.toMatch(/young/);
+  });
+
+  it("leaves out samples, plans that nobody knows were asked, and topics that a later round settled", async () => {
+    const past = (n: number, analysis: object | null, more = {}) => ({
+      i: { round: n, interviewer_name: `P${n}` }, guide: { questions: [topic("SQL", "Planned?")] }, feedback: null, transcript: analysis && { is_mock: false, analysis }, ...more,
+    }) as unknown as Round;
+    const said = (evidence: string) => ({ open_questions: [], topics: [shown("SQL", evidence)] });
+    expect(earlierThan([past(1, null)], 2)).toEqual([]);
+    expect(earlierThan([past(1, null, { transcript: { is_mock: true, analysis: said("strong") } })], 2)).toEqual([]);
+    expect(leftOpen(earlierThan([past(1, said("none"))], 2))).toEqual(["Asked in the recruiter screen, but the answer did not show it: SQL"]);
+    expect(leftOpen(earlierThan([past(1, said("none")), past(2, said("strong"))], 3))).toEqual([]);
+    expect(earlierThan([past(2, said("none"))], 2)).toEqual([]);
+  });
+
+  it("never suggests an offer while more interviews are planned", async () => {
+    const { finish } = await twoRounds();
+    claude.summary = { headline: "h", disagreements: [], for: [], against: [], open_questions: [], action: "offer", action_reason: "Ready." };
+    await finish();
+    const [one] = await roundsOf(db, app(5));
+    expect(one.decision_summary).toMatchObject({ action: "another_interview", stage: { round: 1, rounds: 3 } });
+    expect(actionLabel(one.decision_summary!)).toBe("Go on to the technical interview");
+    expect(await panel()).not.toContain("Ready.");
+    const { prompt } = calls("summary").at(-1)![0];
+    expect(prompt).toMatch(/after interview 1 of 3[\s\S]*Still planned:\n- Technical Interview[\s\S]*- Final Interview/);
+    expect(actionLabel({ action: "another_interview", stage: { round: 3, rounds: 3 } })).toBe("Hold another interview");
+    expect(actionLabel({ action: "another_interview" })).toBe("Hold another interview"); // Written before stages were saved.
   });
 });
 
