@@ -252,7 +252,10 @@ textarea.filled { field-sizing: content; resize: none; }
 /* One round, below the hiring stages */
 .stage { margin-top: 18px; gap: 0; font-size: 13.5px; overflow-wrap: anywhere; }
 .stage h3 { font-size: 14.5px; line-height: 1.35; }
-.stage .pill { margin-top: 14px; }
+.stage .roundHead { flex-wrap: wrap; }
+.panel .byline { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+.byline span { color: var(--sub); font-size: 12.5px; font-weight: 400; }
+.stage .questions { margin-top: 12px; }
 .stage .rows > li { grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; padding: 11px 0; border-top: 1px solid #ecf0f6; }
 .stage .rows > li:first-child { border-top: 0; }
 .stage .rows .filled { grid-column: 1 / -1; }

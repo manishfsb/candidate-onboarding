@@ -13,7 +13,7 @@ import { canRecord } from "./notes";
 import { AnswerPill, Chat, countEvidence, Evidence, Face, Flags, GuideList, Overview, ReviewView } from "./parts";
 import { givenUp, type StepName } from "./steps";
 import { backgroundOf, isLate, jobOf, roundsOf, topicsOf, type Job, type Round } from "./store";
-import { actionLabel, plainDisagreements, whyPaused, type Disagreement, type Summary } from "./summary";
+import { actionLabel, plainDisagreements, whyPaused, withoutIds, type Disagreement, type Summary } from "./summary";
 import { Glyph } from "./symbols";
 import { Wide } from "./wide";
 import s from "./interview.module.css";
@@ -61,8 +61,19 @@ function Failed({ round, step, text }: { round: Round; step: StepName; text: str
   );
 }
 
+/** Summaries from before the ids were removed still have them in their sentences. */
+const readable = (summary: Summary): Summary => {
+  const points = (list: Summary["for"]) => list.map((point) => ({ ...point, text: withoutIds(point.text) }));
+  return {
+    ...summary, headline: withoutIds(summary.headline), action_reason: withoutIds(summary.action_reason),
+    open_questions: summary.open_questions.map((text) => withoutIds(text)),
+    disagreements: points(summary.disagreements), for: points(summary.for), against: points(summary.against),
+  };
+};
+
 function Decision({ round, finished, disagreements, moreRounds }: { round: Round; finished: Round[]; disagreements: Disagreement[]; moreRounds: boolean }) {
-  const { decision_summary: summary, feedback, i, steps } = round;
+  const { feedback, i, steps } = round;
+  const summary = round.decision_summary && readable(round.decision_summary);
   const all = [...disagreements.map(({ text }) => ({ text, sources: [] as string[] })), ...(summary?.disagreements ?? [])];
   const paused = moreRounds && summary && feedback && i.application_status === "in_interview"
     ? feedback.recommendation === "hire" ? whyPaused(finished, disagreements, summary) : `${feedback.author} did not clearly recommend hiring.` : null;
@@ -112,7 +123,6 @@ function RoundCard({ round, job }: { round: Round; job: Job }) {
   const now = new Date();
   const live = i.status === "confirmed" && slot && slot.starts_at <= now && slot.ends_at > now;
   const over = i.status === "completed" || Boolean(slot && slot.ends_at < now);
-  const transcriptTitle = `Full transcript (${transcript?.source === "pasted" ? "pasted by a recruiter" : transcript?.is_mock ? "sample" : "from Fireflies"})`;
   return (
     <article>
       <header className={s.roundHead}>
@@ -125,8 +135,8 @@ function RoundCard({ round, job }: { round: Round; job: Job }) {
             {i.status === "confirmed" && steps.notetaker?.done_at && " · Notetaker asked to join"}
           </p>
         </div>
+        {feedback && <AnswerPill feedback={feedback} />}
       </header>
-      {feedback && <AnswerPill feedback={feedback} />}
       {isLate(round) && <p role="alert" className={s.warning}><strong>Needs you.</strong> {i.interviewer_name} has not {feedback ? "answered the wording check" : "sent feedback"} after a reminder. Suggested: ask them directly.</p>}
       {!over && !live && <Failed round={round} step="guide" text="The plan could not be drafted." />}
       {!over && !live && <Failed round={round} step="guide_email" text="The plan was not emailed." />}
@@ -142,28 +152,29 @@ function RoundCard({ round, job }: { round: Round; job: Job }) {
 
       {transcript && (
         <>
-          <h4>Interview notes {(transcript.is_mock || transcript.analysis?.is_mock) && <MockLabel />}</h4>
-          {transcript.is_mock && <p className={s.sub}>A sample, not this conversation. It is left out of the decision summary and the wording check.</p>}
-          {!transcript.is_mock && transcript.analysis?.is_mock && <p className={s.sub}>No AI key was set, so the comparison below is a sample. It is left out of the decision summary.</p>}
+          <h4>Interview notes {(transcript.is_mock || transcript.analysis?.is_mock) && (
+            <span title={`${transcript.is_mock ? "Not this conversation" : "No AI key was set for the planned topics"}. Left out of the decision summary.`}><MockLabel /></span>
+          )}</h4>
           {transcript.content.length >= limits.maxTranscript && <p className={s.warning}>This transcript was longer than {limits.maxTranscript.toLocaleString("en-US")} characters. The end is missing here and in the summary.</p>}
           <Overview text={transcript.summary || "The summary is being written."} />
           {transcript.analysis ? (
-            <Wide icon={<Icon name="spark" size={16} />} label={`Planned topics: ${countEvidence(transcript.analysis)}`} title="Planned topics">
+            <>
+              <h4>Planned topics</h4>
+              <p className={s.sub}>{countEvidence(transcript.analysis)}</p>
               <Evidence analysis={transcript.analysis} />
-            </Wide>
+            </>
           ) : <p className={s.sub}>Comparing the transcript with the interviewer&apos;s plan.{!steps.analysis?.error && <AutoRefresh />}</p>}
           <Failed round={round} step="analysis" text="The transcript could not be analysed." />
           <Failed round={round} step="analysis_again" text="The sample analysis could not be replaced." />
-          <Wide icon={<Icon name="chat" size={16} />} label="Full transcript" title={transcriptTitle}><Chat content={transcript.content} title={transcriptTitle} /></Wide>
+          <h4>Full transcript</h4>
+          <Chat content={transcript.content} title="Full transcript" />
         </>
       )}
-      {guide && (
-        <Wide icon={<Glyph name="target" size={16} />} label="Interview plan" title="Interview plan">
+      {guide && <Plan open={!transcript?.analysis}>
           <p className={s.sub}>{guide.edited_at ? `Changed by ${i.interviewer_name}.` : guide.model === "template" ? `The topics ${i.interviewer_name} uses for everyone in this job.` : "Drafted by Claude."} {guide.is_mock && <MockLabel />}</p>
           {guide.words_only && <p className={s.warning}>Claude was not available when {i.interviewer_name} saved this, so only a word list looked for personal questions.</p>}
           <GuideList guide={guide} />
-        </Wide>
-      )}
+      </Plan>}
 
       {i.application_status === "in_interview" && (
         <>
@@ -202,15 +213,20 @@ function RoundCard({ round, job }: { round: Round; job: Job }) {
   );
 }
 
+/** Open while it is the only list of topics. Afterwards the planned topics above show the same ones with the answers. */
+function Plan({ open, children }: { open: boolean; children: React.ReactNode }) {
+  if (open) return <><h4>Interview plan</h4>{children}</>;
+  return <Wide icon={<Glyph name="target" size={16} />} label="Interview plan" title="Interview plan">{children}</Wide>;
+}
+
 function FeedbackView({ round, job }: { round: Round; job: Job }) {
   const { author, bias_check: check, original_notes, kept_reason, created_at } = round.feedback!;
   return (
     <>
-      <h4>Review by {author}</h4>
+      <h4 className={s.byline}>Review by {author}<span><LocalTime at={created_at} /></span></h4>
       <ReviewView feedback={{ ...round.feedback!, topics: topicsOf(round, job).map((topic) => topic.title) }} />
-      <p className={s.sub}><LocalTime at={created_at} /></p>
       {check && (check.flags.length === 0
-        ? <p className={s.sub}>{check.words_only ? "Claude was not available. A word list found nothing personal." : "The wording check found nothing."}{check.is_mock && <> <MockLabel /></>}</p>
+        ? check.words_only && !check.is_mock && <p className={s.sub}>Claude was not available. A word list found nothing personal.</p>
         : (
           <details open={!round.feedback!.settled_at}>
             <summary>Wording check: {check.flags.length} flagged {check.flags.length === 1 ? "passage" : "passages"}</summary>

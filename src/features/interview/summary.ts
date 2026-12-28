@@ -141,7 +141,7 @@ export const isUncompared = (round: Round) => Boolean(realTranscript(round) && r
 const SYSTEM = `You write a one-page summary for a hiring manager who decides about a job candidate. The manager decides. You make it easy to see what is known and where the evidence disagrees.
 
 Rules:
-- Every point names the ids of the sources that show it. A disagreement needs at least two sources that cannot both be true. One source that says less than another, or shows only part of it, is not a disagreement. Never invent a fact.
+- Every point names the ids of the sources that show it, in "sources". Never write an id in a sentence. A disagreement needs at least two sources that cannot both be true. One source that says less than another, or shows only part of it, is not a disagreement. Never invent a fact.
 - Disagreements in "already_listed" are shown separately. Do not repeat them in "disagreements".
 - Interviews are short. Something that was not asked, or that no source mentions, is never a point against the candidate. If it matters, make it an open question.
 - Notes, ratings and quotes from an interview are about the candidate, not about the interviewer.
@@ -195,6 +195,23 @@ export async function writeSummary(job: Job, sources: Source[], listed: string[]
   return { ...checkSummary(data, sources, opinions, more), stage: { round, rounds: job.rounds }, model, is_mock: isMock };
 }
 
+const ID = String.raw`S\d{1,3}\b`;
+const IDS = String.raw`\b${ID}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|\s*[-–]\s*)${ID})*`;
+
+/** Claude sometimes writes the ids of its sources into a sentence. In brackets they are dropped, elsewhere they become the source's name. */
+export function withoutIds(text: string, sources: Pick<Source, "id" | "label">[] = []): string {
+  return text
+    .replace(new RegExp(String.raw`\s*[(\[]\s*(?:sources?:?\s+)?${IDS}\s*[)\]]`, "g"), "")
+    .replace(new RegExp(String.raw`(?:\b[Ss]ources?\s+)?${IDS}`, "g"), (ids) => {
+      const named = ids.match(new RegExp(ID, "g"))!;
+      const labels = sources.filter(({ id }) => named.includes(id)).map(({ label }) => label);
+      // One code by itself can be a real thing, such as Amazon S3.
+      if (named.length === 1 && !/^source/i.test(ids) && (!labels.length || ids === "S3")) return ids;
+      return labels.length ? new Intl.ListFormat("en").format(new Set(labels)) : "earlier notes";
+    })
+    .trim();
+}
+
 /** The suggestion has to fit what the interviewers recommended. */
 function fits(action: SuggestedAction, opinions: Recommendation[]): boolean {
   if (action === "offer") return opinions.every((o) => o === "hire");
@@ -207,10 +224,11 @@ function fits(action: SuggestedAction, opinions: Recommendation[]): boolean {
  * `opinions` is empty while the interviewer's feedback is missing.
  */
 export function checkSummary(data: z.infer<typeof Answer>, sources: Source[], opinions: Recommendation[], moreRounds = false): Omit<Summary, "model" | "is_mock"> {
+  const clean = (text: string) => withoutIds(text, sources);
   const cited = (points: z.infer<typeof Cited>[], atLeast: number, most: number): Point[] =>
     points.flatMap((point) => {
       const real = sources.filter((s) => point.sources.map((id) => id.trim()).includes(s.id));
-      return real.length >= atLeast ? [{ text: point.text, sources: [...new Set(real.map((s) => s.label))] }] : [];
+      return real.length >= atLeast ? [{ text: clean(point.text), sources: [...new Set(real.map((s) => s.label))] }] : [];
     }).slice(0, most);
   const onlyOpen = ({ sources: ids }: { sources: string[] }) => {
     const real = sources.filter((s) => ids.map((id) => id.trim()).includes(s.id));
@@ -221,12 +239,12 @@ export function checkSummary(data: z.infer<typeof Answer>, sources: Source[], op
       : !fits(data.action, opinions) ? "Claude's suggestion did not match what the interviewers recommended." : null;
   const early = !problem && moreRounds && data.action === "offer";
   return {
-    headline: data.headline,
+    headline: clean(data.headline),
     disagreements: cited(data.disagreements, 2, 4),
     for: cited(data.for, 1, 4),
     against: cited(data.against.filter((p) => !onlyOpen(p)), 1, 4),
-    open_questions: data.open_questions.slice(0, 3),
+    open_questions: data.open_questions.slice(0, 3).map(clean),
     action: problem ? "discuss" : early ? "another_interview" : data.action,
-    action_reason: problem ?? (early ? "Nothing speaks against going on, and not all planned interviews have taken place." : data.action_reason),
+    action_reason: problem ?? (early ? "Nothing speaks against going on, and not all planned interviews have taken place." : clean(data.action_reason)),
   };
 }

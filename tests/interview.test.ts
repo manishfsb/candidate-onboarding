@@ -19,7 +19,7 @@ import { assumedSpeaker, contains, personalQuestion, personalTopics, turnsOf, wh
 import { RecordingNotice } from "@/features/interview/recording-notice";
 import { dropSummary, givenUp, runStep, type Steps } from "@/features/interview/steps";
 import { isLate, loadRound, roundsOf, type Round } from "@/features/interview/store";
-import { actionLabel, checkSummary, plainDisagreements, sourcesFor, whyPaused } from "@/features/interview/summary";
+import { actionLabel, checkSummary, plainDisagreements, sourcesFor, whyPaused, withoutIds } from "@/features/interview/summary";
 import { hmacSha256 } from "@/lib/crypto";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import { transition } from "@/lib/status";
@@ -184,6 +184,20 @@ describe("what Claude returns is checked", () => {
 
   it("adds an obvious personal remark that Claude missed", () => {
     expect(keepProven({ flags: [], summary: "" }, { notes: "Good SQL. She is pregnant.", transcript: null }).flags).toMatchObject([{ kind: "personal", quote: "She is pregnant." }]);
+  });
+
+  it("never shows the ids of its sources", () => {
+    const sources = [{ id: "S1", label: "Resume gap" }, { id: "S3", label: "Research" }, { id: "S10", label: "Third Interview, transcript" }, { id: "S11", label: "Third Interview, transcript" }];
+    for (const [text, shown] of [
+      ["SQL was not shown (S1).", "SQL was not shown."],
+      ["SQL was not shown [S1, S10].", "SQL was not shown."],
+      ["S10, S11 and S1 leave this open.", "Resume gap and Third Interview, transcript leave this open."],
+      ["Is it real, given S10 and S11?", "Is it real, given Third Interview, transcript?"],
+      ["As S1 says, no SQL.", "As Resume gap says, no SQL."],
+      ["Uses AWS S3, S4HANA and iOS11.", "Uses AWS S3, S4HANA and iOS11."],
+    ]) expect(withoutIds(text, sources)).toBe(shown);
+    // Older summaries do not say what the ids stood for.
+    expect(withoutIds("Is the sample note in S10, S11 and S12 real?")).toBe("Is the sample note in earlier notes real?");
   });
 
   it("never counts a difference found online against someone by itself", () => {
@@ -529,7 +543,7 @@ describe("feedback", () => {
     expect(round.feedback?.settled_at).toBeTruthy();
     expect(round.transcript?.is_mock).toBe(true); // The sample stands in and is labelled.
     expect(round.decision_summary).toBeTruthy();
-    expect(await panel()).toContain("A sample, not this conversation");
+    expect(await panel()).toMatch(/title="Not this conversation\. Left out of the decision summary\."><span[^>]*>Mocked</);
     // It must not count for or against anyone.
     expect(round.feedback?.bias_check?.compared).toBe("nothing");
     expect(calls("check")[0][0].prompt).toContain("No transcript is available");
