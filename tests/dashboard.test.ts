@@ -8,7 +8,7 @@ import Events from "@/app/admin/events/page";
 import Home from "@/app/admin/page";
 import Insights from "@/app/admin/insights/page";
 import NewJob from "@/app/admin/jobs/new/page";
-import { recentActivity, upcomingEvents } from "@/features/dashboard/activity";
+import { calendarEvents, recentActivity, upcomingEvents } from "@/features/dashboard/activity";
 import { stageKeys, stages } from "@/features/dashboard/stages";
 import { GET } from "@/app/api/admin/resumes/[id]/route";
 import { changeStatus, publishJob } from "@/features/dashboard/actions";
@@ -27,8 +27,9 @@ import { STATUSES } from "@/lib/status";
 import { seedDemo } from "./helpers/demo";
 
 const path = vi.hoisted(() => vi.fn(() => "/admin"));
+const query = vi.hoisted(() => new URLSearchParams());
 vi.mock("next/navigation", () => ({
-  usePathname: path, useRouter: () => ({ refresh() {} }), useSearchParams: () => new URLSearchParams(),
+  usePathname: path, useRouter: () => ({ refresh() {} }), useSearchParams: () => query,
   redirect: (url: string) => { throw new Error("redirect " + url); },
 }));
 const auth = vi.hoisted(() => new Headers());
@@ -58,6 +59,7 @@ beforeEach(async () => {
   await db.query("truncate interviewers, candidates cascade");
   await seedDemo(db);
   vi.clearAllMocks();
+  query.delete("week");
 });
 
 const page = async (params: SearchParams = {}) =>
@@ -109,6 +111,46 @@ describe("dashboard navigation", () => {
     expect(await page()).toContain("No candidates yet");
   });
 
+  it("shows every blocked time on the calendar until it is released, and only booked ones on Home", async () => {
+    const blocked = async () => (await calendarEvents()).filter((event) => event.state === "held" || event.state === "asked");
+    const before = await blocked();
+    const inDatabase = await db.query("select id from interview_slots where status in ('held', 'awaiting_interviewer') and ends_at > now()");
+    expect(before.length).toBeGreaterThan(0);
+    expect(before).toHaveLength(inDatabase.length);
+    query.set("week", before[0].starts_at.toISOString().slice(0, 10));
+    const html = renderToStaticMarkup(await Events());
+    expect(html).toContain(` · ${before.length} held times`);
+    expect(html).toContain("held until the candidate chooses");
+    expect((await upcomingEvents()).map((event) => event.id)).toEqual([id(205)]);
+    await db.query("update interview_slots set status = 'awaiting_interviewer' where id = (select id from interview_slots where status = 'held' and ends_at > now() limit 1)");
+    expect((await blocked()).filter((event) => event.state === "asked")).toHaveLength(1);
+    await db.query("update interview_slots set status = 'released' where status in ('held', 'awaiting_interviewer')");
+    expect(await blocked()).toHaveLength(0);
+  });
+
+  it("never hides a confirmed time that is still blocked, and says when no interview is expected", async () => {
+    const state = async () => (await calendarEvents()).filter((event) => event.id === id(205)).map((event) => event.state);
+    const slot = (starts: string, ends: string) => db.query(
+      `update interview_slots set starts_at = now() + $2::interval, ends_at = now() + $3::interval
+       where status = 'confirmed' and interview_id in (select id from interviews where application_id = $1)`, [id(205), starts, ends]);
+    expect(await state()).toEqual(["booked"]);
+    // Rejected, but the cancellation has not run yet.
+    await db.query("update applications set status = 'rejected' where id = $1", [id(205)]);
+    expect(await state()).toEqual(["stuck"]);
+    const [stuck] = (await calendarEvents()).filter((event) => event.id === id(205));
+    query.set("week", stuck.starts_at.toISOString().slice(0, 10));
+    expect(renderToStaticMarkup(await Events())).toContain("no interview is expected, but this time is still blocked");
+    await db.query("update applications set status = 'in_interview' where id = $1", [id(205)]);
+    // Feedback arrives during the interview.
+    await slot("-20 minutes", "25 minutes");
+    await db.query("update interviews set status = 'completed' where application_id = $1", [id(205)]);
+    expect(await state()).toEqual(["ended"]);
+    await db.query("update interviews set status = 'confirmed', not_held_at = now() where application_id = $1", [id(205)]);
+    expect(await state()).toEqual(["stuck"]);
+    await slot("-2 hours", "-1 hour");
+    expect(await state()).toEqual([]);
+  });
+
   it("offers a call on the profile without showing the number", async () => {
     expect(await profile(205)).not.toContain("tel:");
     await db.query("update applications set phone = '+1 (555) 010-0142' where id = $1", [id(205)]);
@@ -132,12 +174,26 @@ describe("dashboard navigation", () => {
     expect(home).toContain("Grace Kim");
     expect(await upcomingEvents()).toMatchObject([{ id: id(205) }]);
     expect(home).toContain('href="/admin/events"');
+    const [next] = await upcomingEvents();
+    // The interview can be in the week after this one, depending on the day the tests run.
+    query.set("week", next.starts_at.toISOString().slice(0, 10));
     const calendar = renderToStaticMarkup(await Events());
-    expect(calendar).toContain("1 interview in the next 2 weeks");
+    expect(calendar).toContain("1 upcoming interview");
     expect(calendar).toMatch(new RegExp(`aria-label="First Interview, Grace Kim, [^>]*href="/admin/candidates/${id(205)}"`));
     await db.query("update interviews set status = 'cancelled' where application_id = $1", [id(205)]);
     expect(await upcomingEvents()).toHaveLength(0);
-    expect(renderToStaticMarkup(await Events())).toContain("No interviews in the next 2 weeks");
+    expect(renderToStaticMarkup(await Events())).toContain("No upcoming interviews");
+    const grace = async () => (await calendarEvents()).filter((event) => event.id === id(205));
+    // The cancelled interview's slot was not released, so its time is still blocked.
+    expect(await grace()).toMatchObject([{ state: "stuck" }]);
+    // An interview that took place stays on the calendar. One that was not held or was cancelled does not.
+    await db.query("update interview_slots set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where status = 'confirmed' and interview_id in (select id from interviews where application_id = $1)", [id(205)]);
+    expect(await grace()).toHaveLength(0);
+    await db.query("update interviews set status = 'completed' where application_id = $1", [id(205)]);
+    expect(await grace()).toMatchObject([{ state: "ended", interviewer: expect.any(String) }]);
+    expect(await upcomingEvents()).toHaveLength(0);
+    await db.query("update interviews set not_held_at = now() where application_id = $1", [id(205)]);
+    expect(await grace()).toHaveLength(0);
     const insights = renderToStaticMarkup(await Insights());
     expect(insights).toContain("Page views are unavailable");
     expect(insights.indexOf(id(11))).toBeLessThan(insights.indexOf(id(12)));
