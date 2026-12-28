@@ -96,12 +96,21 @@ describe("what gets into the form", () => {
     const title = (answer: string, ...text: string[]) => checkReading({ ...nothing, title: answer }, text).fields.title;
     expect(title(".NET Developer", ".NET Developer")).toBe(".NET Developer");
     expect(title(".NET Developer (C#)", "Hiring: .NET Developer (C#)")).toBe(".NET Developer (C#)");
+    expect(title(".NET Developer", "Title:.NET Developer")).toBe(".NET Developer");
+    expect(title(".NET Developer", "ASP.NET Developer")).toBe("ASP.NET Developer");
+    expect(title("Developer C", "Developer C++")).toBe("Developer C++");
+    expect(title("R&D Lead [EU] (50%)", "R&D Lead [EU] (50%)")).toBe("R&D Lead [EU] (50%)");
     expect(title("C# Developer", "Our C++ developer is leaving", "C# Developer")).toBe("C# Developer");
     const experience = (answer: string, ...text: string[]) => checkReading({ ...nothing, experience: answer }, text).fields.experience_level;
     expect(experience("5 years", "1.5 years in sales")).toBe("");
     expect(experience("1 year", "1.5 years in sales")).toBe("");
     expect(experience("5 years", "3-5 years in sales")).toBe("3-5 years");
     expect(experience("5+ years", "5+ years in sales")).toBe("5+ years");
+    // The text's own number, with "Check this" next to it.
+    expect(checkReading({ ...nothing, experience: "5 years" }, ["Experience: .5 years"])).toMatchObject({
+      fields: { experience_level: ".5 years" }, sources: { experience_level: { check: true } },
+    });
+    expect(experience("0.5 years", "Experience:0.5 years")).toBe("0.5 years");
   });
 
   it("marks a location without words as missing", () => {
@@ -116,6 +125,10 @@ describe("what gets into the form", () => {
       title: { line: "Analyst", check: false }, team: { line: "Team: Finance", check: false },
       location: { line: "Location: Chicago … Hybrid, two days a week", check: true },
     });
+  });
+
+  it("shows a line again when it has a second title with the same words", () => {
+    expect(checkReading({ ...nothing, title: "C++ Developer" }, ["C++ Developer / C# Developer"]).unused).toEqual([{ text: "C++ Developer / C# Developer", partly: true }]);
   });
 
   it("keeps a text that is too long, so that the recruiter can shorten it", () => {
@@ -145,6 +158,12 @@ describe("reading a pasted job description", () => {
   it("does not mix two jobs without a Claude key", async () => {
     for (const second of ["Requirements", "Requirements:", "Qualifications"])
       expect(await readJob(`Analyst\nRequirements\nSQL\nDesigner\n${second}\nFigma`)).toEqual({ error: expect.stringContaining("more than one job") });
+  });
+
+  it("refuses two introductions without a Claude key, but not a requirement that sounds like a heading", async () => {
+    expect(await readJob("Analyst\nAbout the role\nAnalyze payroll\nRequirements\nSQL\nDesigner\nAbout the role\nCreate layouts\nResponsibilities\nDesign screens"))
+      .toEqual({ error: expect.stringContaining("more than one job") });
+    expect(await readJob("Analyst\nRequirements\nSQL\nExcel required")).toMatchObject({ fields: { title: "Analyst", requirements: "SQL\nExcel required" } });
   });
 
   it("keeps the text inside its tag", async () => {

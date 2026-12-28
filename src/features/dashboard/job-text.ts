@@ -75,26 +75,35 @@ const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]
 const isHeading = (line: string) =>
   /^(about (the|this|your) \p{L}+|(the |your |our )?(job|role|position|opportunity|mission)|(job |role |position )?(overview|summary|description|purpose)|introduction)\s*[:?]?$/iu.test(line);
 
-interface Found { text: string; lines: number[]; exact: boolean }
+/** `parts` is what the answer takes from its lines. */
+interface Found { text: string; lines: number[]; parts: string[]; exact: boolean }
+
+const escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
 
 /**
- * The same words as they are in the text. Claude's own spelling is never used, because "C++" and "C#" have the same
- * words. A part of a number is no match: "5 years" is not in "1.5 years", and in "3-5 years" the whole range is meant.
+ * Claude's answer as it is in the text, or else the same words with the text's own symbols, because "C++" and "C#"
+ * have the same words. A part of a number is no match: "5 years" is not in "1.5 years", and in "3-5 years" the whole
+ * range is meant.
  */
 function inSource(value: string | null, lines: string[]): Found | null {
   const answer = value?.replace(/\s+/g, " ").trim() ?? "";
   const wanted = words(answer);
   if (!wanted.length) return null;
-  const range = /^\d/.test(wanted[0]) ? "(?:\\d+(?:[.,]\\d+)?\\s*(?:[-–—]|to)\\s*)?" : "";
-  // Symbols next to the words belong to them: ".NET", "C#", "5+".
-  const pattern = new RegExp(
-    `(?<![\\p{L}\\p{N}]|\\d[.,])${range}(?:(?<![^\\s(])[.#@]+)?${wanted.join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}]|[.,]\\d)[+#%]*`, "giu");
-  const found = lines.flatMap((line, i) => Array.from(line.matchAll(pattern), (match) => {
-    const closes = match[0].split("(").length > match[0].split(")").length && line[match.index + match[0].length] === ")";
-    const text = match[0] + (closes ? ")" : "");
-    return { text, lines: [i], exact: text.toLowerCase() === answer.toLowerCase() };
-  }));
-  return found.find((match) => match.exact) ?? found[0] ?? null;
+  const range = /^\d/.test(answer) ? "(?:\\d+(?:[.,]\\d+)?\\s*(?:[-–—]|to)\\s*)?" : "";
+  const start = "(?<![\\p{L}\\p{N}.#@]|\\d,)";
+  // Symbols next to the last word belong to it: "C#", "5+".
+  const end = "(?![\\p{L}\\p{N}]|[.,]\\d)[+#%]*";
+  const literal = `${start}${range}${escaped(answer)}${/[\p{L}\p{N}]$/u.test(answer) ? end : "(?![+#%])"}`;
+  const sameWords = `${start}${range}[.#@]*${wanted.join("[^\\p{L}\\p{N}]+")}${end}`;
+  for (const pattern of [literal, sameWords]) {
+    const found = lines.flatMap((line, i) => Array.from(line.matchAll(new RegExp(pattern, "giu")), (match) => {
+      const closes = match[0].split("(").length > match[0].split(")").length && line[match.index + match[0].length] === ")";
+      const text = match[0] + (closes ? ")" : "");
+      return { text, lines: [i], parts: [text], exact: text.toLowerCase() === answer.toLowerCase() };
+    }));
+    if (found.length) return found.find((match) => match.exact) ?? found[0];
+  }
+  return null;
 }
 
 /** Words that only name a field, as in "Department: Finance" or "Finance team". */
@@ -123,8 +132,9 @@ export function checkReading(reading: Reading, lines: string[]): Omit<ReadJob, "
   const from = (i: number) => names.flatMap((name) => (short[name]?.lines.includes(i) ? [short[name]] : []));
   /** Nothing is left of the line but the name of a field, as in "Finance team | Chicago". */
   const usedUp = (line: string, i: number) => {
-    const taken = new Set(from(i).flatMap((found) => words(found.text)));
-    return taken.size > 0 && words(line.replace(/^\s*experience\s*:/i, "")).every((word) => taken.has(word) || LABELS.has(word));
+    const parts = from(i).flatMap((found) => found.parts);
+    const rest = parts.reduce((left, part) => left.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escaped(part)}(?![\\p{L}\\p{N}])`, "iu"), " "), line);
+    return parts.length > 0 && words(rest.replace(/^\s*experience\s*:/i, "")).every((word) => LABELS.has(word));
   };
   const text = (name: ShortField) => short[name]?.text ?? "";
   return {
@@ -142,7 +152,7 @@ export function checkReading(reading: Reading, lines: string[]): Omit<ReadJob, "
 function titleLine(title: string | null, lines: string[]): Found | null {
   const wanted = words(title ?? "");
   const i = wanted.length ? lines.findIndex((line) => line.length <= TITLE_LINE && wanted.every((word) => words(line).includes(word))) : -1;
-  return i < 0 ? null : { text: lines[i], lines: [i], exact: false };
+  return i < 0 ? null : { text: lines[i], lines: [i], parts: [lines[i]], exact: false };
 }
 
 /** A location can combine two places in the text, such as "Berlin" and "Hybrid". Every word still has to be there. */
@@ -150,7 +160,7 @@ function combinedPlace(location: string | null, lines: string[]): Found | null {
   const wanted = [...new Set(words(location ?? ""))];
   const places = wanted.map((word) => lines.findIndex((line) => words(line).includes(word)));
   return wanted.length && !places.includes(-1)
-    ? { text: location!.trim(), lines: [...new Set(places)].sort((a, b) => a - b), exact: false } : null;
+    ? { text: location!.trim(), lines: [...new Set(places)].sort((a, b) => a - b), parts: wanted, exact: false } : null;
 }
 
 export async function readJobText(text: string): Promise<ReadJob> {
@@ -174,27 +184,34 @@ export async function readJobText(text: string): Promise<ReadJob> {
 
 // Mock, used only without a Claude key: the first line is the title, and headings decide the rest.
 
+type Section = "summary" | "responsibilities" | "requirements" | "nice_to_have";
+/** Complete headings only, because "Excel required" is a requirement and not a heading. */
+const HEADINGS: [RegExp, Section | null][] = [
+  [/^(nice.to.haves?|bonus( points)?|preferred( skills| qualifications)?)$/i, "nice_to_have"],
+  [/^((key |main |your )?responsibilities|your tasks|what you(['’]ll| will) (do|own|be doing))$/i, "responsibilities"],
+  [/^((key |minimum |job )?(requirements|qualifications)|must.haves?|about you|what you need|what we(['’]re| are) looking for)$/i, "requirements"],
+  [/^(about the (job|role)|the role|overview|summary)$/i, "summary"],
+  [/^(about .+|why .+|what we offer|benefits|compensation|pay|how to apply)$/i, null],
+];
+
 function mockReading(lines: string[]): Reading {
-  const HEADINGS = [
-    [/nice.to.have|bonus|preferred/i, "nice_to_have"], [/responsib|what you.ll do|what you will do/i, "responsibilities"],
-    [/require|qualif|about you|looking for/i, "requirements"], [/about the (job|role)|overview|summary/i, "summary"],
-    [/about|why|offer|benefit|compensation/i, null],
-  ] as const;
   const reading: Reading = { jobs: 0, title: lines[0] ?? null, team: null, location: null, experience: null, summary: [], responsibilities: [], requirements: [], nice_to_have: [] };
-  const MAIN = ["responsibilities", "requirements"];
   const seen = new Set<string>();
-  let into: "summary" | "responsibilities" | "requirements" | "nice_to_have" | null = null;
+  let into: Section | null = null;
   for (const [i, line] of lines.entries()) {
     const label = /^(team|department|location|experience):\s*(.+)$/i.exec(line);
-    const heading = line.length < 45 && !/[.;]$/.test(line) && HEADINGS.find(([pattern]) => pattern.test(line));
-    if (label) reading[label[1].toLowerCase() === "location" ? "location" : label[1].toLowerCase() === "experience" ? "experience" : "team"] = label[2];
-    else if (heading) {
+    const name = line.replace(/\s*:$/, "");
+    const heading = HEADINGS.find(([pattern]) => pattern.test(name));
+    if (label) {
+      const field = label[1].toLowerCase();
+      reading[field === "location" || field === "experience" ? field : "team"] = label[2];
+    } else if (heading) {
       into = heading[1];
-      // A second list of tasks or requirements is probably a second job. Without Claude, a person has to decide.
-      if (into && MAIN.includes(into) && seen.has(into)) return { ...reading, jobs: 2 };
-      if (into) seen.add(into);
-    }
-    else if (i && into) reading[into].push(i + 1);
+      // A second list of tasks or requirements, or the same introduction twice, is probably a second job. Without Claude, a person has to decide.
+      const key = into === "responsibilities" || into === "requirements" ? into : name.toLowerCase();
+      if (seen.has(key)) return { ...reading, jobs: 2 };
+      seen.add(key);
+    } else if (i && into) reading[into].push(i + 1);
   }
   if (reading.responsibilities.length || reading.requirements.length) reading.jobs = 1;
   return reading;
