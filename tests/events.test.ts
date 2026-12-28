@@ -6,7 +6,7 @@ const NY = "America/New_York";
 /** Tuesday, 10:00 AM in New York */
 const now = new Date("2026-12-29T15:00:00Z");
 const at = (start: string, minutes = 45, id = start, state: CalendarEvent["state"] = "booked") => ({
-  id, state, interviewer: "Dana Ellis", title: "Product Manager", full_name: "Grace Kim", round: 1,
+  id, state, interviewer: "Dana Ellis", interviewer_id: "dana", interviewer_no: 0, title: "Product Manager", full_name: "Grace Kim", round: 1,
   starts_at: new Date(start), ends_at: new Date(Date.parse(start) + minutes * 60_000),
 });
 type Calendar = ReturnType<typeof eventCalendar>;
@@ -109,6 +109,20 @@ describe("the events calendar", () => {
       at("2026-12-30T15:45:00Z", 45, "c"), at("2026-12-30T18:00:00Z", 45, "alone"),
     ], now, NY);
     expect(pieces(calendar).map(({ event, lane, lanes }) => [event.id, lane, lanes])).toEqual([["a", 0, 2], ["b", 1, 2], ["c", 0, 2], ["alone", 0, 1]]);
+  });
+
+  it("lists each interviewer of the shown week once, in a fixed order", () => {
+    const rachel = { interviewer: "Rachel Stone", interviewer_id: "rachel", interviewer_no: 1 };
+    const events = [
+      { ...at("2026-12-30T15:00:00Z", 45, "a"), ...rachel }, at("2026-12-30T15:00:00Z", 45, "b"),
+      at("2026-12-31T15:00:00Z", 45, "c"), { ...at("2027-01-05T15:00:00Z", 45, "d"), ...rachel },
+    ];
+    // Whatever the order in the database, Dana is on the left and Rachel on the right.
+    expect(pieces(eventCalendar(events, now, NY)).map(({ event, lane }) => [event.id, lane])).toEqual([["b", 0], ["a", 1], ["c", 0]]);
+    const names = (week?: string) => eventCalendar(events, now, NY, week).people.map(({ name, no }) => [name, no]);
+    expect(names()).toEqual([["Dana Ellis", 0], ["Rachel Stone", 1]]);
+    expect(names("2027-01-04")).toEqual([["Rachel Stone", 1]]);
+    expect(names("2027-01-11")).toEqual([]);
   });
 
   it("draws an interview that passes midnight on both days and announces it once", () => {

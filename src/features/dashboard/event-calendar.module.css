@@ -5,32 +5,42 @@
 .board .today { background: #ece9fd; color: #2f2399; font-weight: 600; }
 .board .today span { color: inherit; }
 .board .day { cursor: default; }
-.day .event { position: absolute; display: block; overflow: hidden; border-radius: 6px; padding: 5px 7px; background: #dcd7fb; color: #2f2399; font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums; }
-.day .event:hover { background: #c5bdf7; }
+/* The color says who interviews. The fill and the outline say what kind of time it is. */
+.board [data-color] { --fill: #dcd7fb; --line: #7a6bd6; --ink: #2f2399; }
+.board [data-color="1"] { --fill: #c3ebe3; --line: #1f9483; --ink: #0b4f45; }
+.board [data-color="2"] { --fill: #fddcc0; --line: #d9772b; --ink: #7a3706; }
+.board [data-color="3"] { --fill: #cbe4fb; --line: #2f86cf; --ink: #0d4778; }
+.board [data-color="4"] { --fill: #f9d2ea; --line: #c9489a; --ink: #7d1658; }
+.board [data-color="5"] { --fill: #dcebb8; --line: #759a1f; --ink: #3f5608; }
+.day .event { position: absolute; display: block; overflow: hidden; border: 1px solid transparent; border-radius: 6px; padding: 4px 6px; background: var(--fill); color: var(--ink); font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.day .event:hover { border-color: var(--line); }
 /* Blocked times look open, because nothing is booked yet. */
-.day .event:is([data-state=held], [data-state=asked]) { border: 1px dashed #8d80dc; padding: 4px 6px; background: white; }
-.day .event[data-state=asked] { border: 1px solid #d3a745; background: #fffaf0; color: #7a4f00; }
-.day .event[data-state=stuck] { border: 1px solid #d8596b; padding: 4px 6px; background: #fff5f6; color: #8c1c2c; }
+.day .event[data-state=held] { border: 1px dashed var(--line); background: white; }
+.day .event[data-state=asked] { border: 2px solid var(--line); padding: 3px 5px; background: white; }
+.day .event:is([data-state=held], [data-state=asked]):hover { background: color-mix(in srgb, var(--fill) 35%, white); }
+.day .event[data-state=stuck] { border-color: #d8596b; background: #fff5f6; color: #8c1c2c; }
 .day .event[data-state=stuck]:hover { background: #ffe6e9; }
-.day .event[data-state=held]:hover { background: #f4f2ff; }
-.day .event[data-state=asked]:hover { background: #fff3d9; }
-.key [data-state=booked]::before { border-color: transparent; background: #dcd7fb; }
-.key [data-state=held]::before { border: 1px dashed #8d80dc; }
-.key [data-state=asked]::before { border-color: #d3a745; background: #fffaf0; }
+.day .event[data-past] { background: #e9e8ee; color: #5b596f; box-shadow: inset 3px 0 var(--line); padding-left: 9px; }
+.mark { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--ink); color: white; font-size: 8.5px; font-weight: 700; line-height: 1; letter-spacing: .02em; }
+.event .mark { float: right; margin-left: 4px; }
+.people li { display: flex; align-items: center; gap: 7px; }
+.people li::before { display: none; }
+.people + .key { border-top: 0; padding-top: 0; }
+.key [data-state=booked]::before { border-color: transparent; background: #cfccdd; }
+.key [data-state=held]::before { border: 1px dashed #77748c; }
+.key [data-state=asked]::before { border: 2px solid #77748c; }
 .key [data-state=stuck]::before { border-color: #d8596b; background: #fff5f6; }
-.key [data-past]::before { border-color: transparent; background: #e2e0ea; }
-.day .event[data-past] { background: #e2e0ea; color: #64627a; }
-.day .event[data-past]:hover { background: #d6d3e1; }
+.key [data-past]::before { border-color: transparent; background: #e9e8ee; box-shadow: inset 3px 0 #77748c; }
 .day .event:focus-visible { z-index: 1; outline: 2px solid #4b3bd1; }
 .event strong, .event span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .event strong { font-weight: 650; }
 .event i { font-style: normal; }
 /* A quarter of an hour before or after midnight has room for a name only. */
 .day .event[data-short] { padding-block: 0; line-height: 15px; }
-.event[data-short] span { display: none; }
+.event[data-short] :is(span, .mark) { display: none; }
 .day .event { container-type: inline-size; }
 @container (max-width: 128px) {
-  .event i { display: none; }
+  .event :is(i, .mark) { display: none; }
 }
 /* The hour is next to the calendar, so a narrow block gives its room to the name. */
 @container (max-width: 72px) {
@@ -43,6 +53,7 @@
 }
 @media (max-width: 700px) {
   .board { --gutter: 44px; }
-  .day .event { padding-inline: 4px; font-size: 11px; }
-  .day .event:is([data-state=held], [data-state=asked], [data-state=stuck]) { padding-inline: 3px; }
+  .day .event { padding-inline: 3px; font-size: 11px; }
+  .day .event[data-state=asked] { padding-inline: 2px; }
+  .day .event[data-past] { padding-left: 6px; }
 }

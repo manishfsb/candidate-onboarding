@@ -4,6 +4,8 @@ import type { CalendarEvent } from "./activity";
 
 /** How far back the calendar goes. */
 export const HISTORY_DAYS = 365;
+/** How many interviewer colors there are, in event-calendar.module.css. After that they repeat. */
+export const COLORS = 6;
 /** The hours that are always drawn, on the recruiters' clock. An interview outside them adds its own. */
 const WORKDAY = { zone: "America/New_York", from: 9, to: 17 };
 
@@ -26,7 +28,7 @@ function inLanes(pieces: Omit<Placed, "lane" | "lanes">[]): Placed[] {
     placed.push(...group);
     [group, ends] = [[], []];
   };
-  for (const piece of pieces.toSorted((a, b) => a.from - b.from || b.to - a.to)) {
+  for (const piece of pieces.toSorted((a, b) => a.from - b.from || b.to - a.to || a.event.interviewer_no - b.event.interviewer_no)) {
     if (ends.every((end) => end <= piece.from)) close();
     const free = ends.findIndex((end) => end <= piece.from);
     const lane = free < 0 ? ends.length : free;
@@ -35,6 +37,12 @@ function inLanes(pieces: Omit<Placed, "lane" | "lanes">[]): Placed[] {
   }
   close();
   return placed;
+}
+
+/** Everyone who interviews in these pieces, once each. */
+function peopleOf(pieces: Placed[]) {
+  const people = new Map(pieces.map(({ event }) => [event.interviewer_id, { id: event.interviewer_id, name: event.interviewer, no: event.interviewer_no }]));
+  return [...people.values()].sort((a, b) => a.no - b.no);
 }
 
 /** The Monday of the week that this day is in. */
@@ -63,7 +71,7 @@ export function eventCalendar(all: CalendarEvent[], now: Date, zone: string, ask
     // Weekends take up space only when something happens on them.
     .filter(({ day, pieces }) => pieces.length > 0 || !isWeekend(day));
   return {
-    today, days, week, isCurrent: week === current, previous: week > earliest ? addDays(week, -7) : null, next: addDays(week, 7),
+    today, days, week, people: peopleOf(days.flatMap(({ pieces }) => pieces)), isCurrent: week === current, previous: week > earliest ? addDays(week, -7) : null, next: addDays(week, 7),
     hours: gridHours([...pieces, ...range.flatMap((day) => workday(day, zone))]),
     upcoming: events.filter((event) => event.state === "booked" && event.ends_at > now).length,
     blocked: events.filter((event) => ["held", "asked", "stuck"].includes(event.state)).length,
