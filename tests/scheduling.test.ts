@@ -921,7 +921,7 @@ describe("pages", () => {
     const i = await offered();
     // Every free day of the first week. How many that is depends on holidays and the time of day.
     const now = new Date();
-    const free = (await openTimes(db, i)).soon.filter((b) => weekAfter(now, b.start, NY) === 0);
+    const free = (await openTimes(db, i)).soon.filter((b) => weekAfter(now, b.start, NY) === 1);
     expect(free.length).toBeGreaterThan(0);
     expect((await candidatePage(i)).match(/aria-label="[^"]*, free /g)).toHaveLength(free.length);
     expect(await interviewerPage(i)).toContain("Nothing is waiting");
