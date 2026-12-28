@@ -42,6 +42,8 @@ const google = vi.hoisted(() => ({
   events: new Map<string, { start: Date; end: Date; title: string; attendees: string[]; accepted?: string[]; calendarId: string | null }>(),
   /** Every event Google was asked to make, including repeats. */
   created: [] as string[],
+  /** The text of every interview invite. */
+  invites: [] as string[],
   meetings: [] as { start: Date; end: Date }[],
   notified: [] as string[],
   answer: "needs_action" as string,
@@ -76,8 +78,9 @@ vi.mock("@/lib/adapters/calendar", async () => {
       await google.onHold?.();
       return create("hold", key, { start, end, title, attendees: [], calendarId });
     },
-    async createInterview(calendarId, { key, title, start, end, attendees }) {
+    async createInterview(calendarId, { key, title, description, start, end, attendees }) {
       step("interview");
+      google.invites.push(description);
       return { eventId: create("interview", key, {
         start, end, title, calendarId,
         attendees: attendees.map((g) => g.email), accepted: attendees.filter((g) => g.accepted).map((g) => g.email),
@@ -410,6 +413,35 @@ describe("choosing a time", () => {
       `insert into interview_slots (interview_id, interviewer_id, starts_at, ends_at) values ($1, $2, $3, $4)`,
       [i.id, i.interviewer_id, second.starts_at, second.ends_at],
     );
+  });
+
+  it("tells the candidate about the notetaker in the first email and in the invite", async () => {
+    vi.stubEnv("FIREFLIES_API_KEY", "key");
+    try {
+      const i = await offered();
+      expect((await mails("offer:%"))[0].body).toMatch(/AI notetaker, Fireflies.*unless you say no.*after you choose a time/);
+      await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+      await settle(i.id);
+      expect(google.invites.at(-1)).toMatch(/AI notetaker, Fireflies.*with the same link/);
+    } finally {
+      vi.stubEnv("FIREFLIES_API_KEY", "");
+    }
+  });
+
+  it("does not announce a notetaker that is not connected or that the candidate refused", async () => {
+    vi.stubEnv("FIREFLIES_API_KEY", "");
+    const i = await offered();
+    expect((await mails("offer:%"))[0].body).not.toMatch(/notetaker/i);
+    vi.stubEnv("FIREFLIES_API_KEY", "key");
+    try {
+      await db.query("insert into interview_steps (interview_id, step, done_at) values ($1, 'no_recording', now())", [i.id]);
+      await pickTime(db, i.candidate_token, (await active(i))[0].id, null);
+      await settle(i.id);
+      expect(google.invites.at(-1)).toMatch(/answer Yes/);
+      expect(google.invites.at(-1)).not.toMatch(/notetaker/i);
+    } finally {
+      vi.stubEnv("FIREFLIES_API_KEY", "");
+    }
   });
 
   it("accepts a double click, refuses a second choice, and books once when both arrive together", async () => {

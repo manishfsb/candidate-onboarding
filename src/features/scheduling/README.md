@@ -7,7 +7,7 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
 1. A shortlist, by Claude or a person, calls `beginScheduling()`.
 2. Code finds free 45-minute times on the interviewer's Google Calendar in the next 5 business days and holds 3 to 5 of them.
 3. The candidate gets an email with a "Choose a time" button. The page is a week calendar of the interviewer's free blocks in the two weeks after the email, with the held times marked as suggestions. The candidate picks a block, then any quarter-hour start that leaves 45 free minutes. A gap that is too short is not shown. The page never shows what the interviewer is doing. Closing it with the × sends and cancels nothing, and the link in the email keeps working.
-4. A picked time is booked at once. It becomes a Google Calendar event with a Meet link, the interviewer is down as Yes, and Google emails the candidate an invite. The holds are removed.
+4. A picked time is booked at once. It becomes a Google Calendar event with a Meet link, the interviewer is down as Yes, and Google emails the candidate an invite. The holds are removed. When a notetaker is connected, the first email and the invite both say so and how to refuse it.
 5. If nothing fits, a checkbox opens two more weeks. A time there sends the interviewer a calendar invite. Their Yes books it and adds the candidate to the same event. After a No, the candidate gets an email to choose again, and that time is not offered to them again.
 6. For anything else there is a text box.
    - **With a chosen time**, the text is sent together with the booking. A recruiter always sees it, and it never changes the booking. The interviewer does not see it, because it can be about someone's health.
