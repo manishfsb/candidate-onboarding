@@ -21,6 +21,7 @@ import { InterviewerView } from "@/features/scheduling/interviewer-view";
 import { runSchedulingJobs } from "@/features/scheduling/jobs";
 import { openTimes, reviewOf } from "@/features/scheduling/open-times";
 import { schedulingParts } from "@/features/scheduling/panel";
+import { habitOf, votesOf } from "@/features/scheduling/preferences";
 import { check } from "@/features/scheduling/reading";
 import { approveTime, askForTime, declineTimes, bookByPhone, giveUpTime, keepBooked, moveTime, offerTimes, pickTime, ScheduleError, sendTimes, withdrawApplication } from "@/features/scheduling/respond";
 import { heldDays } from "@/features/scheduling/held-days";
@@ -3195,5 +3196,58 @@ describe("when plans change", () => {
     }
     expect(all.length).toBeGreaterThanOrEqual(21);
     for (const [n, time] of all.entries()) expect(all.slice(n + 1).some((o) => overlaps(o, time))).toBe(false);
+  });
+});
+
+describe("the hours an interviewer usually chooses", () => {
+  const at = (hour: number, n = 1) => atClock(day(n), hour * 60, NY)!;
+  const picked = (...hours: number[]) => ({ from: "candidate", picked: true, proposed: hours.map((h) => at(h).toISOString()) }) as never;
+  const gave = (...hours: number[]) => ({ from: "interviewer", offered: true, proposed: hours.map((h) => at(h).toISOString()) }) as never;
+
+  it("counts only real choices", () => {
+    const votes = (requests: never[], booked: Date | null = null) => votesOf([{ requests, booked }], NY);
+    expect(votes([picked(10, 14, 15)], at(14))).toEqual(["afternoon"]);
+    // Only afternoons to choose from, never confirmed, or a time agreed by phone.
+    expect(votes([picked(13, 14, 15)], at(14))).toEqual([]);
+    expect(votes([picked(10, 14, 15)])).toEqual([]);
+    expect(votes([picked(10, 14, 15)], at(18))).toEqual([]);
+    expect(votes([picked(10, 14, 15), gave(9, 10, 11)])).toEqual(["morning"]);
+    expect(votes([gave(9, 14, 15)])).toEqual(["mixed"]);
+    // Noon is the afternoon, on the interviewer's clock.
+    expect(votes([gave(12)])).toEqual(["afternoon"]);
+    expect(votesOf([{ requests: [gave(14)], booked: null }], "America/Los_Angeles")).toEqual(["morning"]);
+  });
+
+  it("needs enough choices that point one way, and follows a change of habit", () => {
+    const [m, a] = ["morning", "afternoon"] as const;
+    expect(habitOf([a, a])).toBeNull();
+    expect(habitOf([a, a, a])).toEqual({ part: a, times: 3, of: 3 });
+    expect(habitOf([a, a, a, m])).toEqual({ part: a, times: 3, of: 4 });
+    expect(habitOf([a, a, "mixed"])).toBeNull();
+    expect(habitOf([a, m, a, m])).toBeNull();
+    expect(habitOf([...Array(10).fill(m), ...Array(30).fill(a)])).toEqual({ part: m, times: 10, of: 10 });
+  });
+
+  it("leans the suggestions that way, keeps one of the others, and tells the recruiter", async () => {
+    const parts = async (i: Interview) => (await active(i)).map((s) => (clock(s.starts_at, NY).minutes < 720 ? "morning" : "afternoon"));
+    const before = await offered(3);
+    expect((await parts(before)).filter((p) => p === "morning").length).toBeGreaterThan(1);
+    expect(await scheduling(3)).not.toContain("lean that way");
+    await db.query("update interviews set requests = $2, status = 'cancelled' where id = $1", [before.id, JSON.stringify([gave(13, 14), gave(15), gave(14, 16)])]);
+    await db.query("update interview_slots set status = 'released' where interview_id = $1", [before.id]);
+    const after = await offered(4);
+    expect(after.interviewer_id).toBe(before.interviewer_id);
+    const found = await parts(after);
+    expect(found).toHaveLength(5);
+    expect(found.filter((p) => p === "morning")).toHaveLength(1);
+    expect(await scheduling(4)).toMatch(/Rachel Stone chose the afternoon 3 of the last 3 times/);
+    // The candidate can still choose any morning.
+    expect((await openTimes(db, after)).soon.some((b) => clock(b.start, NY).minutes < 720)).toBe(true);
+  });
+
+  it("still suggests mornings when nothing else is free", () => {
+    const days = businessDays(new Date(), 3, NY);
+    const busy = days.map((d) => ({ start: atClock(d, 12 * 60, NY)!, end: atClock(d, 17 * 60, NY)! }));
+    expect(spread(freeTimes({ days, timezone: NY, busy }), 5, NY, "afternoon")).toHaveLength(5);
   });
 });

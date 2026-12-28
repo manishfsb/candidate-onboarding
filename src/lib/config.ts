@@ -41,6 +41,10 @@ export const config = {
     flagAfterInterviewerReminderHours: 24,
     nudgeAfterHours: numberFromEnv("NUDGE_AFTER_HOURS", 48),
     flagAfterNudgeHours: numberFromEnv("FLAG_AFTER_NUDGE_HOURS", 48),
+    /** Suggested times lean to the part of the day an interviewer chose in this share of their last choices, once there are enough of them. */
+    habitFrom: 3,
+    habitShare: 0.75,
+    habitLast: 10,
   },
 };
 

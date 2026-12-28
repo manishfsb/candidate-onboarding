@@ -2,6 +2,7 @@ import type { TimeRange } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
 import { zoneShort } from "./zones";
 import { addDays, clock, START_STEP, startsIn, weekdayOf, type Weekday } from "./clock";
+import type { Part } from "./preferences";
 
 export { addDays, clock, roomFor, startsIn, weekdayOf, WEEKDAYS, type Weekday } from "./clock";
 export { isTimezone } from "./zones";
@@ -194,19 +195,27 @@ function touches(time: TimeRange, w: Window, timezone: string): boolean {
 /**
  * Picks times on different days and at different hours, so the options are a real choice. A good
  * hour can block two others. If that leaves too few, it picks from the fullest possible set.
+ * `lean` = the part of the day most of them should be in.
  */
-export function spread(free: TimeRange[], count: number, timezone: string): TimeRange[] {
-  const picks = pickVaried(free, count, timezone);
+export function spread(free: TimeRange[], count: number, timezone: string, lean?: Part): TimeRange[] {
+  const picks = pickVaried(free, count, timezone, lean);
   if (picks.length === count) return picks;
   // Taking whatever ends first always gives the most times that do not overlap.
   const most: TimeRange[] = [];
   for (const time of [...free].sort((a, b) => a.end.getTime() - b.end.getTime()))
     if (!most.length || time.start >= most[most.length - 1].end) most.push(time);
-  return most.length > picks.length ? pickVaried(most, count, timezone) : picks;
+  return most.length > picks.length ? pickVaried(most, count, timezone, lean) : picks;
 }
 
-function pickVaried(free: TimeRange[], count: number, timezone: string): TimeRange[] {
-  const aims = [10 * 60, 14 * 60, 11 * 60 + 30, 15 * 60 + 30];
+/** The hours to aim for, one after the other. One in four stays in the other part of the day, so it is still a choice. */
+const AIMS = {
+  both: [10 * 60, 14 * 60, 11 * 60 + 30, 15 * 60 + 30],
+  morning: [10 * 60, 11 * 60 + 15, 9 * 60, 14 * 60],
+  afternoon: [14 * 60, 15 * 60 + 30, 13 * 60, 10 * 60],
+};
+
+function pickVaried(free: TimeRange[], count: number, timezone: string, lean?: Part): TimeRange[] {
+  const aims = AIMS[lean ?? "both"];
   const byDay = new Map<string, TimeRange[]>();
   for (const time of free) {
     const { day } = clock(time.start, timezone);
