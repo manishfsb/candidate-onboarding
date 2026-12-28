@@ -1,9 +1,12 @@
 import { getDb } from "@/lib/db";
 import type { Status } from "@/lib/status";
 
+export interface UpcomingEvent { id: string; title: string; full_name: string; round: number; starts_at: Date; ends_at: Date }
+
+/** Booked interviews that are not over. Home and the Events page both show these. */
 export async function upcomingEvents() {
   const db = await getDb();
-  return db.query<{ id: string; title: string; full_name: string; round: number; starts_at: Date; ends_at: Date }>(
+  return db.query<UpcomingEvent>(
     `select a.id, j.title, c.full_name, i.round, s.starts_at, s.ends_at
      from interviews i join interview_slots s on i.id = s.interview_id
      join applications a on a.id = i.application_id join candidates c on c.id = a.candidate_id

@@ -2,11 +2,11 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { recentActivity, upcomingEvents } from "@/features/dashboard/activity";
 import { listRoles, type SearchParams } from "@/features/dashboard/candidates";
+import { EventRow, eventKey } from "@/features/dashboard/event-row";
 import { Icon } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
 import { RecentActivity } from "@/features/dashboard/recent-activity";
-import { RefreshAt, RelativeTime } from "@/features/dashboard/relative-time";
-import { boardStage, stages } from "@/features/dashboard/stages";
+import { RefreshAt } from "@/features/dashboard/relative-time";
 import s from "@/features/dashboard/workspace.module.css";
 import { WaitingLists, waitingRows } from "@/features/needs-you/waiting-lists";
 
@@ -59,12 +59,8 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
         <h2>Upcoming events <span>{events.length}</span></h2>
         <div className={s.paper}>
           {events.length === 0 && <p className={s.empty}>No upcoming interviews.</p>}
-          {events.map(event => <Link className={s.event} key={event.id + event.starts_at.toISOString()} href={`/admin/candidates/${event.id}`}>
-            <span className={s.video}><Icon name="video" /></span>
-            <div><strong>{stages[boardStage("in_interview", event.round)]} · {event.full_name}</strong>
-              <small>{event.title}</small><small><LocalTime at={event.starts_at}/> · <RelativeTime at={event.starts_at} end={event.ends_at} now={now} as="until"/></small>
-            </div><Icon name="right" size={16}/>
-          </Link>)}
+          {events.map(event => <EventRow key={eventKey(event)} event={event} now={now}/>)}
+          {events.length > 0 && <Link className={s.all} href="/admin/events">Show calendar <Icon name="right" size={14}/></Link>}
         </div>
       </section>
       <section>

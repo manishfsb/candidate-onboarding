@@ -18,10 +18,16 @@ function subscribe(onChange: () => void) {
 
 const TEXT: Record<"ago" | "until" | "age", (at: Date, now: Date, end?: Date) => string> = { ago: agoText, until: untilText, age: ageOf };
 
+/** The current minute, kept up to date while the page is open. `loaded` is the server's clock, for the first render. */
+export function useNow(loaded: Date) {
+  const minute = useSyncExternalStore(subscribe, () => Math.floor(Date.now() / MINUTE), () => Math.floor(loaded.getTime() / MINUTE));
+  return new Date(minute * MINUTE);
+}
+
 /** A time in words that stays correct while the page is open. `now` is the server's clock, for the first render. */
 export function RelativeTime({ at, end, now, as }: { at: Date; end?: Date; now: Date; as: keyof typeof TEXT }) {
-  const minute = useSyncExternalStore(subscribe, () => Math.floor(Date.now() / MINUTE), () => Math.floor(now.getTime() / MINUTE));
-  return <time dateTime={at.toISOString()}>{TEXT[as](at, new Date(minute * MINUTE), end)}</time>;
+  const current = useNow(now);
+  return <time dateTime={at.toISOString()}>{TEXT[as](at, current, end)}</time>;
 }
 
 /** Loads the page's data again at a set time, such as the end of an interview that is listed as upcoming. */

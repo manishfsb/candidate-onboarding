@@ -3,7 +3,7 @@
 import { Icon } from "@/features/dashboard/icons";
 import { useActionState, useEffect, useRef, useState } from "react";
 import type { FormState } from "./actions";
-import { addDays, clock, startsIn, weekdayOf } from "./clock";
+import { addDays, clock, gridHours, isWeekend, piecesOf, startsIn } from "./clock";
 import { formatDay, formatHour, setZone, useDeviceZone, useZone } from "./local-times";
 import s from "./scheduling.module.css";
 import { OTHER_US_ZONES, ROLE_ZONES, zoneLabel } from "./zones";
@@ -12,8 +12,6 @@ import { OTHER_US_ZONES, ROLE_ZONES, zoneLabel } from "./zones";
 const PX = 1;
 /** Room for a block's label, in pixels. It can take two lines. */
 const LABEL = 42;
-/** Hours. A longer stretch without any free time is not drawn. */
-const MAX_GAP = 4;
 
 interface Range {
   start: string;
@@ -68,13 +66,6 @@ export function Closed({ status, unsent, onReturn }: { status: React.ReactNode; 
       <button type="button" className={s.primary} onClick={onReturn}>Choose a time</button>
     </div>
   );
-}
-
-/** Where a period goes in the calendar. One that runs past midnight for this visitor is drawn on both days. */
-function piecesOf({ start, end }: Range, zone: string) {
-  const [from, to] = [clock(new Date(start), zone), clock(new Date(end), zone)];
-  if (from.day === to.day) return [{ day: from.day, from: from.minutes, to: to.minutes }];
-  return [{ day: from.day, from: from.minutes, to: 24 * 60 }, { day: to.day, from: 0, to: to.minutes }].filter((p) => p.to > p.from);
 }
 
 /**
@@ -160,23 +151,17 @@ export function ChooseForm({ suggested, soon, later, firstDay, action, candidate
 
   /** Names like EST and EDT depend on the date, so they follow the first time shown. */
   const now = new Date(all[0].start);
-  const place = (range: Range) => piecesOf(range, zone);
+  const place = ({ start, end }: Range) => piecesOf(new Date(start), new Date(end), zone);
   const allPieces = all.flatMap(place);
   const weeks = [...new Set(visible.map((block) => block.week))].sort((a, b) => a - b);
   const index = Math.max(0, weeks.indexOf(week ?? 0));
   // Someone far away can have a Friday afternoon on their Saturday, or a week that ends a day later.
   const withTimes = new Set(visible.filter((block) => block.week === weeks[index]).flatMap(place).map((piece) => piece.day));
-  const working = Array.from({ length: 7 }, (_, n) => addDays(firstDay, (weeks[index] - 1) * 7 + n)).filter((day) => !["sat", "sun"].includes(weekdayOf(day)));
+  const working = Array.from({ length: 7 }, (_, n) => addDays(firstDay, (weeks[index] - 1) * 7 + n)).filter((day) => !isWeekend(day));
   const days = [...new Set([...working, ...withTimes])].sort();
   const shown = (range: Range) => place(range).some((piece) => days.includes(piece.day));
   // A working day in New York is split over midnight in Tokyo, so long empty stretches are left out.
-  const used = new Set(allPieces.flatMap(({ from, to }) =>
-    Array.from({ length: Math.floor((to - 1) / 60) - Math.floor(from / 60) + 1 }, (_, n) => Math.floor(from / 60) + n)));
-  const hours = Array.from({ length: 24 }, (_, hour) => hour).filter((hour) => {
-    const before = Math.max(-1, ...[...used].filter((h) => h <= hour));
-    const after = Math.min(24, ...[...used].filter((h) => h >= hour));
-    return used.has(hour) || (before >= 0 && after < 24 && after - before <= MAX_GAP);
-  });
+  const hours = gridHours(allPieces);
   const y = (at: number) => (hours.indexOf(Math.floor(at / 60)) * 60 + (at % 60)) * PX;
   const height = hours.length * 60 * PX;
   const jumps = hours.filter((hour, n) => n > 0 && hours[n - 1] !== hour - 1);
