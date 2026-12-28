@@ -2,6 +2,7 @@ import { calendar, type TimeRange } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
 import type { Db } from "@/lib/db";
 import { businessDays, freeTimes, HOURS, hoursFromNow, overlaps, rangeOf, spread, type Limits } from "./availability";
+import { interviewerHabit, type Part } from "./preferences";
 import { lockInterview, needPerson, type Interview } from "./store";
 
 /** Finding and reserving times. Google knows about other meetings; Postgres stops double bookings. */
@@ -44,6 +45,7 @@ export async function holdTimes(
   times: TimeRange[],
   count: number,
   status: "held" | "awaiting_interviewer",
+  lean?: Part,
 ): Promise<TimeRange[]> {
   // Interviewers who share one calendar wait for each other here.
   await t.query(
@@ -54,7 +56,7 @@ export async function holdTimes(
   let free = times.filter((time) => !taken.some((s) => overlaps(time, s)));
   const held: TimeRange[] = [];
   while (held.length < count) {
-    const picks = spread(free, count - held.length, i.interviewer_timezone);
+    const picks = spread(free, count - held.length, i.interviewer_timezone, lean);
     if (!picks.length) break;
     for (const pick of picks) {
       const [saved] = await t.query(
@@ -73,11 +75,12 @@ export async function holdTimes(
 export async function holdOptions(db: Db, i: Interview, most = config.scheduling.maxOptions): Promise<void> {
   const { minOptions, businessDaysAhead } = config.scheduling;
   const times = await findTimes(i, businessDaysAhead);
+  const habit = await interviewerHabit(db, i.interviewer_id, i.interviewer_timezone);
   await db.tx(async (t) => {
     const now = await lockInterview(t, i.id);
     const [held] = await t.query("select 1 from interview_slots where interview_id = $1 and status <> 'released' limit 1", [i.id]);
     if (now.status !== "awaiting_candidate" || now.offered_at || held) return;
-    const found = await holdTimes(t, now, times, most, "held");
+    const found = await holdTimes(t, now, times, most, "held", habit?.part);
     if (found.length >= minOptions) return;
     await t.query("delete from interview_slots where interview_id = $1 and status = 'held' and hold_event_id is null", [i.id]);
     await needPerson(
