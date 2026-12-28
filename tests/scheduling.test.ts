@@ -16,7 +16,7 @@ import { googleId, pendingId } from "@/features/scheduling/events";
 import { InterviewerView } from "@/features/scheduling/interviewer-view";
 import { runSchedulingJobs } from "@/features/scheduling/jobs";
 import { openTimes } from "@/features/scheduling/open-times";
-import { SchedulingPanel } from "@/features/scheduling/panel";
+import { schedulingParts } from "@/features/scheduling/panel";
 import { check } from "@/features/scheduling/reading";
 import { approveTime, askForTime, declineTimes, keepBooked, pickOpenTime, pickTime, ScheduleError } from "@/features/scheduling/respond";
 import { settle } from "@/features/scheduling/settle";
@@ -109,6 +109,11 @@ vi.mock("@/lib/adapters/calendar", async () => {
 });
 
 const app = (n: number) => `00000000-0000-4000-8000-${String(200 + n).padStart(12, "0")}`;
+/** Everything about scheduling that the candidate's hiring stages show. */
+const scheduling = async (n: number) => {
+  const { now, past } = await schedulingParts(app(n));
+  return renderToStaticMarkup(createElement("div", null, now, ...Object.values(past)));
+};
 const NY = "America/New_York";
 const human = { type: "human", name: "Hiring admin" } as const;
 let db: Db;
@@ -796,7 +801,7 @@ describe("pages", () => {
     }));
   const interviewerPage = async (i: Interview) =>
     renderToStaticMarkup(createElement(InterviewerView, { interview: (await findInterview(db, "id", i.id))!, slots: await slotsOf(db, i.id) }));
-  const panel = async (n: number) => renderToStaticMarkup(await SchedulingPanel({ applicationId: app(n) }));
+  const panel = scheduling;
 
   it("shows each step to the right person", async () => {
     expect(await panel(3)).toContain("Send interview times");
@@ -812,6 +817,22 @@ describe("pages", () => {
     await settle(i.id);
     expect(await candidatePage(i)).toContain("Your interview is booked");
     expect(await panel(3)).toContain("No answer to the calendar invite yet");
+  });
+
+  it("shows the recruiter only what can still be done, and keeps the messages of a cancelled interview", async () => {
+    const i = await offered();
+    expect((await schedulingParts(app(3))).past).toEqual({});
+    expect(await panel(3)).toMatch(/id="scheduling"[\s\S]*Waiting for Priya Nair to choose a time[\s\S]*Cancel this interview/);
+    await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
+    // The card of the round already names the interviewer and the time.
+    expect(await panel(3)).not.toMatch(/Recruiter Screen with|>confirmed</);
+    expect(await panel(3)).toContain("Cancel this interview");
+    await db.query("update interviews set status = 'completed' where id = $1", [i.id]);
+    await db.query("update jobs set interview_rounds = 1 where id = (select job_id from applications where id = $1)", [app(3)]);
+    expect(await schedulingParts(app(3))).toEqual({ now: null, past: {} });
+    await db.query("update interviews set status = 'cancelled' where id = $1", [i.id]);
+    expect(Object.keys((await schedulingParts(app(3))).past)).toEqual(["1"]);
+    expect(await panel(3)).toMatch(/Send interview times[\s\S]*Cancelled: Recruiter Screen with Rachel Stone/);
   });
 
   it("names the interview type, shows both people, and offers the time zones", async () => {
@@ -1224,7 +1245,7 @@ describe("review findings", () => {
     expect(await page()).not.toContain("[refreshing]");
   });
 
-  const panelText = async (n: number) => renderToStaticMarkup(await SchedulingPanel({ applicationId: app(n) }));
+  const panelText = scheduling;
 });
 
 describe("free times beyond the suggested ones", () => {
@@ -1551,7 +1572,7 @@ describe("free times beyond the suggested ones", () => {
     const alone = html(null, await slotsOf(db, i.id));
     expect(alone).toMatch(/only show the suggested times/);
     expect(alone).toMatch(/, free \d+:\d\d [AP]M/);
-    expect(await renderToStaticMarkup(await SchedulingPanel({ applicationId: app(3) }))).toContain("Waiting for");
+    expect(await scheduling(3)).toContain("Waiting for");
   });
 });
 
@@ -1577,7 +1598,7 @@ describe("the text box", () => {
     const after = await current(3);
     expect(after).toMatchObject({ status: "confirmed", meet_link: expect.any(String), attention: expect.stringMatching(/needs an adjustment/) });
     expect(after.requests).toMatchObject([{ text: "I need live captions", with_booking: true, done: true }]);
-    const panel = renderToStaticMarkup(await SchedulingPanel({ applicationId: app(3) })).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    const panel = (await scheduling(3)).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     expect(panel).toMatch(/Needs you\. Priya Nair needs an adjustment.*added a note when choosing a time.*I need live captions.*a request for an adjustment/);
     // A second click does not send it again.
     await pickTime(db, i.candidate_token, (await active(i, "confirmed"))[0].id, NY, "I need live captions");

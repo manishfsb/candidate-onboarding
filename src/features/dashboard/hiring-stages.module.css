@@ -33,7 +33,7 @@
 .stages [data-stage=first] { --tone: #9760dc; }
 .stages [data-stage=second] { --tone: #e89732; }
 .stages [data-stage=third] { --tone: #d9509f; }
-.stages :is([data-stage=offer], [data-stage=offer_signed], [data-stage=onboarded]) { --tone: #12a56c; }
+.stages :is([data-stage=offer], [data-stage=offer_signed], [data-stage=onboarding], [data-stage=onboarded]) { --tone: #12a56c; }
 .stages [data-stage=rejected] { --tone: #cc6375; }
 .what { min-width: 0; }
 .what strong { display: block; font-weight: 600; }
@@ -69,8 +69,6 @@
 .reason { margin-top: 14px; border-radius: 11px; padding: 11px 14px; background: var(--canvas); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .reason p:first-child:not(:last-child) { margin-bottom: 3px; color: var(--sub); font-size: 12px; }
 .reason p:last-child { white-space: pre-wrap; }
-.more { display: inline-flex; align-items: center; gap: 5px; margin-top: 14px; color: var(--blue); font-size: 13px; font-weight: 600; }
-.more:hover { text-decoration: underline; }
 .empty { margin-top: 14px; color: var(--sub); font-size: 13px; line-height: 1.5; }
 
 @media (max-width: 600px) {

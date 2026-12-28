@@ -1,11 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { StatusBadge } from "./display";
 import type { StageVisit } from "./hiring-timeline";
 import { Icon } from "./icons";
 import { LocalTime } from "./local-time";
-import { stages } from "./stages";
+import { profileStages } from "./stages";
 import page from "./dashboard.module.css";
 import s from "./hiring-stages.module.css";
 
@@ -34,6 +34,29 @@ export function HiringStages({ visits, contents }: {
   const picked = chosen === null ? 0 : visits.length - 1 - chosen;
   const open = picked >= 0 && picked < visits.length ? picked : 0;
 
+  const linked = useRef<HTMLElement>(null);
+  // Emails and the homepage link to a part of the page, which can be in a stage that is closed.
+  useEffect(() => {
+    const follow = () => {
+      const target = document.getElementById(window.location.hash.slice(1));
+      const oldest = Number(target?.closest("[id^=stage-]")?.id.slice(6));
+      if (!oldest) return;
+      // The browser itself scrolls to a part that is already open.
+      if (!target!.offsetHeight) linked.current = target;
+      setChosen(oldest - 1);
+    };
+    follow();
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, []);
+
+  // The browser cannot scroll to a closed stage, so this runs once it is open.
+  useEffect(() => {
+    if (!linked.current?.offsetHeight) return;
+    linked.current.scrollIntoView();
+    linked.current = null;
+  });
+
   const choose = (index: number) => {
     setChosen(visits.length - 1 - index);
     // Makes room for the details when the list ends low in the window.
@@ -49,7 +72,7 @@ export function HiringStages({ visits, contents }: {
           <button type="button" aria-expanded={open === index} aria-controls={`stage-${visits.length - index}`} onClick={() => choose(index)}>
             <i data-stage={stage}/>
             <span className={s.what}>
-              <strong>{stages[stage]}</strong>
+              <strong>{profileStages[stage]}</strong>
               {(by || note) && <span className={s.note}><Who by={by}/>{note && <span>{note}</span>}</span>}
             </span>
             <span className={s.when}>
@@ -66,7 +89,7 @@ export function HiringStages({ visits, contents }: {
       // The cards already say what Claude decided and why. A person's reason is always shown in full.
       const needsCard = !cards || own || (by ? by.type !== "ai" : note);
       return <div key={visits.length - index} id={`stage-${visits.length - index}`} className={page.details}
-        role="region" aria-label={`${stages[stage]} details`} hidden={open !== index}>
+        role="region" aria-label={`${profileStages[stage]} details`} hidden={open !== index}>
         {needsCard && <section>
           <header className={s.head}>
             <h2><StatusBadge status={stage}/></h2>
