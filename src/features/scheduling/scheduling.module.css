@@ -154,7 +154,7 @@ select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .cancel { margin-top: 14px; font-size: 13px; }
 .cancel summary { cursor: pointer; font-weight: 600; }
 /* Looks like the decision note at the top of the profile. */
-.stop { margin-top: 16px; border: 1px solid #e0e6ef; border-radius: 14px; padding: 10px; }
+.stop { max-width: 360px; margin-top: 16px; border: 1px solid #e0e6ef; border-radius: 14px; padding: 10px; }
 .stop textarea { display: block; width: 100%; border-radius: 9px; padding: 9px 11px; background: #f5f7fb; font-size: 14px; resize: vertical; }
 .stop textarea::placeholder { color: #65738a; }
 .stop button { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 38px; margin-top: 8px; border: 1px solid #f0c5cc; border-radius: 9px; background: white; color: #ab2437; font-size: 13px; font-weight: 600; }

@@ -205,11 +205,12 @@ export function withoutIds(text: string, sources: Pick<Source, "id" | "label">[]
     .replace(new RegExp(String.raw`(?:\b[Ss]ources?\s+)?${IDS}`, "g"), (ids) => {
       const named = ids.match(new RegExp(ID, "g"))!;
       const labels = sources.filter(({ id }) => named.includes(id)).map(({ label }) => label);
-      // One code by itself can be a real thing, such as Amazon S3.
-      if (named.length === 1 && !/^source/i.test(ids) && (!labels.length || ids === "S3")) return ids;
-      return labels.length ? new Intl.ListFormat("en").format(new Set(labels)) : "earlier notes";
+      // By itself this is more likely Amazon S3.
+      if (ids === "S3") return ids;
+      return labels.length ? new Intl.ListFormat("en").format(new Set(labels)) : named.length === 1 ? "an earlier note" : "earlier notes";
     })
-    .trim();
+    .trim()
+    .replace(/^(an )?earlier note/, (start) => start[0].toUpperCase() + start.slice(1));
 }
 
 /** The suggestion has to fit what the interviewers recommended. */

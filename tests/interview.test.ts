@@ -197,6 +197,7 @@ describe("what Claude returns is checked", () => {
       ["Uses AWS S3, S4HANA and iOS11.", "Uses AWS S3, S4HANA and iOS11."],
     ]) expect(withoutIds(text, sources)).toBe(shown);
     // Older summaries do not say what the ids stood for.
+    expect(withoutIds("S10 leaves payroll open.")).toBe("An earlier note leaves payroll open.");
     expect(withoutIds("Is the sample note in S10, S11 and S12 real?")).toBe("Is the sample note in earlier notes real?");
   });
 

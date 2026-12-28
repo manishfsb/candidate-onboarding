@@ -180,7 +180,7 @@ function RoundCard({ round, job }: { round: Round; job: Job }) {
         <>
           {over && (!transcript || transcript.is_mock || transcript.source === "pasted") && (
             <details>
-              <summary>{!transcript ? "Add a transcript" : transcript.is_mock ? "Replace the sample with a real transcript" : "Replace the pasted transcript"}</summary>
+              <summary>{!transcript ? "Add a transcript" : transcript.is_mock ? "Add the real transcript" : "Replace the pasted transcript"}</summary>
               {!isLive.notetaker() && <p className={s.sub}><MockLabel /> No Fireflies key, so calls are not recorded.</p>}
               {canRecord(round) && transcript?.source !== "pasted" && <p className={s.sub}>Fireflies has not sent one yet{steps.notes?.error && `: ${steps.notes.error}`}.</p>}
               <form action={pasteTranscript.bind(null, i.id)} className={s.form}>
