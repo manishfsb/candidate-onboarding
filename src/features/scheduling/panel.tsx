@@ -120,8 +120,9 @@ function InterviewCard({ i, habit, slots, steps, now }: { i: Interview; habit: H
       <Timeline steps={steps} now={now} />
       <HeldTimes slots={blocked(slots, now)} />
       {habit && i.status === "awaiting_candidate" && !offerOf(i) && (
-        <p className={s.sub}>
-          <Icon name="clock" size={14} /> {i.interviewer_name} chose the {habit.part} {habit.times} of the last {habit.of} times, so new suggestions lean that way. The candidate can still choose any free time.
+        <p className={`${s.sub} ${s.habit}`}>
+          <Icon name="clock" size={14} />
+          <span>{i.interviewer_name} chose the {habit.part} {habit.times} of the last {habit.of} times, so new suggestions lean that way. The candidate can still choose any free time.</span>
         </p>
       )}
       {i.status === "confirmed" && (

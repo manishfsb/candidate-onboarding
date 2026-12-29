@@ -11,6 +11,12 @@ interface Props { jobId: string; leads: string[]; people: { id: string; name: st
 export function JobRoundsForm({ jobId, leads, people, arranged, names }: Props) {
   const [state, action, pending] = useActionState(changeRounds.bind(null, jobId, leads), {});
   const [chosen, setChosen] = useState(leads);
+  const [saved, setSaved] = useState(leads);
+  // Start again from what is saved, also when someone else changed it.
+  if (saved.join() !== leads.join()) {
+    setSaved(leads);
+    setChosen(leads);
+  }
   const changed = chosen.join() !== leads.join();
   return <form className={`${w.document} ${s.form}`} action={action}>
     <h2>Interviews</h2>

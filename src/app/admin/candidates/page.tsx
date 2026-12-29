@@ -59,7 +59,7 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
         {section.bullets && <ul>{section.bullets.map((item, j) => <li key={j}>{item}</li>)}</ul>}
       </section>)}
     </article>}
-    {rounds && job && <JobRoundsForm key={job.id + rounds.leads.join()} jobId={job.id} {...rounds} names={ROUND_NAMES}/>}
+    {rounds && job && <JobRoundsForm key={job.id} jobId={job.id} {...rounds} names={ROUND_NAMES}/>}
     {tab === "apply" && job && <section className={s.document}>
       <h2>Application preview</h2>
       <fieldset disabled className={s.fields}>
