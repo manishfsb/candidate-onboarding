@@ -93,6 +93,15 @@ export async function askedDelivery(db: Db, request: TermsRequest): Promise<stri
   return email?.status ?? null;
 }
 
+/** Who confirms the offer: whoever was asked, or else the last interviewer. */
+export async function hiringManager(db: Db, id: string, offer?: Offer): Promise<{ name: string; email: string } | undefined> {
+  if (offer?.terms.request) return offer.terms.request;
+  const [last] = await db.query<{ name: string; email: string }>(
+    `select v.name, v.email from interviews i join interviewers v on v.id=i.interviewer_id
+     where i.application_id=$1 and i.status='completed' order by i.round desc limit 1`, [id]);
+  return last;
+}
+
 /** Emails the hiring manager a private link to the form. Asking again replaces the link. */
 export async function requestTerms(db: Db, id: string, manager: z.input<typeof Manager>) {
   const { manager_name, manager_email } = Manager.parse(manager);

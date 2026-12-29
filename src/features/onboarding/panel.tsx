@@ -85,16 +85,24 @@ export async function onboardingDetails(applicationId: string) {
         : <p className={s.muted}>Every check has cleared. {joining ? `Team access opens after ${h.name} joins Slack.` : "Team access is not open yet."}</p>)}
       {h.status === "rejected" && row?.joined_at && row.slack_user_id && <p className={s.warning}>This offer was withdrawn after {h.name} joined Slack. Unless they have another job here, an admin has to remove them in Slack’s member settings.</p>}
 
-      {row?.invited_email && <p className={s.muted}>Invited as {row.invited_email}{row.page_token && <> · <a href={`/onboarding/${row.page_token}`} target="_blank" rel="noreferrer">See their onboarding page</a></>}</p>}
+      {row?.invited_email && row.page_token && <p className={s.muted}><a href={`/onboarding/${row.page_token}`} target="_blank" rel="noreferrer">See their onboarding page</a></p>}
 
       {joining && <>
         {!isLive.slack() && row.invite_sent_at && <OnboardingForm action={action} intent="simulate" label="Simulate the Slack join" busy="Joining…"/>}
         {isLive.slack() && <details className={s.details}><summary>Joined with a different email address?</summary>
           <OnboardingForm action={action} intent="link" label="Link this account" busy="Linking…">
-            <label>Their email in Slack<input name="email" type="email" required list="slack-joins"/></label>
-            <datalist id="slack-joins">{joins.map((j) => <option key={j.email} value={j.email}>{j.name}</option>)}</datalist>
+            {/* Chosen by name, because pages never show an email address. */}
+            {joins.length > 0 ? <label>Their Slack account<select name="email" required defaultValue=""><option value="" disabled>Choose</option>
+              {joins.map((j) => <option key={j.email} value={j.email}>{j.name}</option>)}</select></label>
+              : <label>Their email in Slack<input name="email" type="email" required/></label>}
             <YourName/>
           </OnboardingForm>
+          {joins.length > 0 && <details className={s.details}><summary>Not in the list?</summary>
+            <OnboardingForm action={action} intent="link" label="Link this account" busy="Linking…">
+              <label>Their email in Slack<input name="email" type="email" required/></label>
+              <YourName/>
+            </OnboardingForm>
+          </details>}
         </details>}
         <details className={s.details}><summary>Greeting from {h.hire.managerName}</summary>
           <OnboardingForm action={action} intent="greeting" label="Save the greeting">

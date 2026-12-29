@@ -19,6 +19,7 @@ afterEach(() => {
 import assert from "node:assert/strict";
 import { migrate, openLocal } from "@/lib/db";
 import { seedDemo } from "./helpers/demo";
+import { remindManagers } from "@/features/offer/remind";
 import { approve, deliver, lookup, readLink, readRequest, requestTerms, saveDraft, sign, upToDate, withdraw } from "@/features/offer/service";
 import { BLANKS, FIELDS, matchesTerms, template, Terms, wording, type LetterTerms } from "@/features/offer/letter";
 import { checkReading } from "@/features/dashboard/job-text";
@@ -82,7 +83,7 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   const old = (await lookup(db, id)).offer;
   const sent = await shown();
   expect(Object.keys(sent)).toEqual(["sent"]);
-  expect(sent.sent).toMatch(/id="offer"[\s\S]*Awaiting signature[\s\S]*Sent to [\s\S]*Withdraw offer/);
+  expect(sent.sent).toMatch(/id="offer"[\s\S]*did not go out[\s\S]*Withdraw offer/);
   await db.query("update offers set sent_at=now()-interval '20 days' where id=$1", [second]);
   assert.equal(await readLink(db, old.sign_token), null);
   await withdraw(db, id, second, form({ ...reviewer, reason: "Change start date" }));
@@ -127,7 +128,8 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   // The Offer stage keeps the letter as it was sent. Only the Signed stage shows the signature.
   const after = await shown();
   expect(Object.keys(after)).toEqual(["sent", "signed"]);
-  expect(after.sent).toContain("Sent to ");
+  expect(after.sent).toContain("The letter was emailed to");
+  for (const part of [sent.sent, after.sent, after.signed]) expect(part.replace(/(href|value)="[^"]*"/g, "")).not.toMatch(/@[a-z]/i);
   expect(after.sent).not.toMatch(/id="offer"|Withdraw|aria-label="Checked"|203\.0\.113\.9/);
   expect(after.signed).toMatch(/id="offer"[\s\S]*aria-label="Checked"[\s\S]*Signed by[\s\S]*203\.0\.113\.9/);
   assert.equal(signed.signer_ip, "203.0.113.9");
@@ -473,6 +475,69 @@ test("a draft saved before flags had a field name still opens", () => {
   const html = renderToStaticMarkup(createElement(DraftReview, { offer, pdf: "/letter.pdf", action: async () => "", post: readPost({ id: "", location: "New York", summary: "", responsibilities: [], requirements: [] }) }));
   expect(html).toContain("Typed terms</strong>");
   expect(html).toContain("400 shares");
+});
+
+test("the hiring manager gets one reminder after a day, and the card says it with icons", async () => {
+  vi.stubEnv("GOOGLE_CLIENT_ID", "");
+  const db = await openLocal();
+  vi.stubGlobal("__db", Promise.resolve(db));
+  await migrate(db);
+  await seedDemo(db);
+  const ask = (name: string) => manage(id, "", form({ intent: "ask", manager_name: name, manager_email: `${name.split(" ")[0]}@example.com` }));
+  const reminders = () => db.query<{ recipient: string; body: string }>("select recipient, body from messages where dedupe_key like 'offer-remind:%' order by created_at");
+  const wait = (hours: number) => db.query(
+    "update offers set terms = jsonb_set(terms, '{request,sent_at}', to_jsonb((now() - make_interval(hours => $2::int))::text)) where application_id=$1 and status='draft'", [id, hours]);
+  await ask("Marcus Lee");
+  await wait(23);
+  expect(await remindManagers(db)).toEqual({ reminded: 0, failed: 0 });
+  let card = (await shown()).draft;
+  expect(card).toMatch(/Marcus Lee[\s\S]*2[23] hours ago[\s\S]*13d 1h/);
+  expect(card.split("Ask someone else")[1].split("</form>")[0]).not.toContain("value=\"Marcus");
+  expect(card).not.toMatch(/Ask again|Send a new link|Reminded|link works until/i);
+  expect(card.replace(/value="[^"]*"/g, "")).not.toMatch(/@[a-z]/i);
+
+  // A failed reminder is tried again, and two runs at once send one.
+  await wait(25);
+  const send = vi.spyOn(messages, "sendEmail").mockRejectedValueOnce(new Error("Offline"));
+  expect(await remindManagers(db)).toEqual({ reminded: 0, failed: 1 });
+  send.mockRestore();
+  await Promise.all([remindManagers(db), remindManagers(db)]);
+  await remindManagers(db);
+  expect(await reminders()).toMatchObject([{ recipient: "marcus@example.com" }]);
+  expect((await reminders())[0].body).toContain((await lookup(db, id)).offer.terms.request!.token);
+  card = (await shown()).draft;
+  expect(card).toContain("Reminder sent by the app");
+
+  // Someone else gets their own reminder. A link that was turned off gets none.
+  await ask("Dana Ellis");
+  await remindManagers(db);
+  expect(await reminders()).toHaveLength(1);
+  await wait(25);
+  await remindManagers(db);
+  expect((await reminders()).map((m) => m.recipient)).toEqual(["marcus@example.com", "dana@example.com"]);
+  await ask("Marcus Lee");
+  await wait(25);
+  await manage(id, (await lookup(db, id)).offer.id, form({ intent: "revoke" }));
+  await remindManagers(db);
+  expect(await reminders()).toHaveLength(2);
+});
+
+test("nobody is reminded when the first email never went out, or the link has expired", async () => {
+  vi.stubEnv("GOOGLE_CLIENT_ID", "");
+  const db = await openLocal();
+  vi.stubGlobal("__db", Promise.resolve(db));
+  await migrate(db);
+  await seedDemo(db);
+  await requestTerms(db, id, { manager_name: "Marcus Lee", manager_email: "marcus@example.com" });
+  const age = (hours: number) => db.query("update offers set terms = jsonb_set(terms, '{request,sent_at}', to_jsonb((now() - make_interval(hours => $2::int))::text)) where application_id=$1", [id, hours]);
+  await age(25);
+  await db.query("update messages set status='failed' where dedupe_key like 'offer-terms:%'");
+  expect(await remindManagers(db)).toEqual({ reminded: 0, failed: 0 });
+  expect((await shown()).draft).toContain("Send a new link");
+  await db.query("update messages set status='sent' where dedupe_key like 'offer-terms:%'");
+  await age(15 * 24);
+  expect(await remindManagers(db)).toEqual({ reminded: 0, failed: 0 });
+  expect((await shown()).draft).toMatch(/expired[\s\S]*Send a new link/);
 });
 
 test("the form link stops after 14 days, and a failed email says so", async () => {

@@ -1,3 +1,4 @@
+import { linkKey } from "@/features/offer/remind";
 import { stageJoins } from "@/features/dashboard/candidates";
 import type { Summary } from "@/features/interview/summary";
 import type { StepName } from "@/features/interview/steps";
@@ -68,6 +69,8 @@ export interface OfferFacts {
   application_id: string;
   status: "draft" | "sent" | "signed";
   terms: Partial<LetterTerms> & { request?: TermsRequest };
+  /** When the app reminded the hiring manager. */
+  reminded_at: Date | null;
   has_letter: boolean;
   created_at: Date;
   sent_at: Date | null;
@@ -120,8 +123,9 @@ export async function loadFacts(db: Db, now: Date): Promise<Facts[]> {
       `select interview_id, step, tries from interview_steps where done_at is null and error is not null
        and interview_id in (select id from interviews where application_id = any($1::uuid[]))`, ids),
     db.query<OfferFacts>(
-      `select application_id, status, terms, letter_text is not null as has_letter, created_at, sent_at, signed_at
-       from offers where application_id = any($1::uuid[]) and status <> 'withdrawn'`, ids),
+      `select application_id, status, terms, letter_text is not null as has_letter, created_at, sent_at, signed_at,
+              (select m.sent_at from messages m where m.dedupe_key = ${linkKey("offer-remind")} and m.status = 'sent') as reminded_at
+       from offers o where application_id = any($1::uuid[]) and status <> 'withdrawn'`, ids),
     db.query<OnboardingFacts>(
       "select application_id, problem, created_at, invite_sent_at, joined_at from onboarding where application_id = any($1::uuid[])", ids),
     db.query<{ application_id: string; check_id: OnboardingCheck; result: "open" | "cleared" | "failed" }>(

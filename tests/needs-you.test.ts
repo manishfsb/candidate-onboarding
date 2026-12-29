@@ -31,7 +31,7 @@ const person = (over: Partial<Facts> = {}): Facts => ({
 const kinds = (p: Partial<Facts>) => findNeeds(person(p), now).map((n) => `${n.group}:${n.kind}${n.urgent ? "!" : ""}`);
 const request = { token: "t", name: "Marcus Lee", email: "marcus.lee@example.com" };
 const offer = (over: Partial<NonNullable<Facts["offer"]>> = {}): Facts["offer"] => ({
-  application_id: "a1", status: "draft", terms: { start_date: "2027-01-26" }, has_letter: true, created_at: ago(2), sent_at: null, signed_at: null, ...over,
+  application_id: "a1", status: "draft", terms: { start_date: "2027-01-26" }, has_letter: true, created_at: ago(2), sent_at: null, signed_at: null, reminded_at: null, ...over,
 });
 
 describe("who is on the list", () => {
@@ -116,6 +116,10 @@ describe("who is on the list", () => {
     expect(kinds({ interviews, offer: offer({ has_letter: false, terms: { request: { ...request, sent_at: ago(5).toISOString() } } }) })).toEqual([]);
     expect(kinds({ interviews, offer: offer({ has_letter: false, terms: { request: { ...request, sent_at: ago(30).toISOString() } } }) })).toEqual(["others:offer_terms"]);
     expect(kinds({ interviews, offer: offer({ has_letter: false, terms: { request: { ...request, sent_at: ago(15 * 24).toISOString() } } }) })).toEqual(["you:offer_terms"]);
+    // The app reminds them first. The recruiter is asked only when that did not help.
+    const reminded = (hours: number) => kinds({ interviews, offer: offer({ has_letter: false, reminded_at: ago(hours), terms: { request: { ...request, sent_at: ago(24 + hours).toISOString() } } }) });
+    expect(reminded(2)).toEqual(["others:offer_terms"]);
+    expect(reminded(25)).toEqual(["you:offer_terms"]);
     expect(kinds({ interviews, offer: offer({ created_at: ago(30) }) })).toEqual(["you:offer_draft"]);
     const sent = (hours: number) => kinds({ status: "offer", interviews, offer: offer({ status: "sent", sent_at: ago(hours) }) });
     expect(sent(5)).toEqual([]);

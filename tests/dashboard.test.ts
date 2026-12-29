@@ -1,7 +1,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { renderToReadableStream } from "react-dom/server.edge";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminLayout from "@/app/admin/layout";
+import CandidatePage from "@/app/admin/candidates/[id]/page";
 import OutboxPage from "@/app/admin/outbox/page";
 import AdminPage from "@/app/admin/candidates/page";
 import Events from "@/app/admin/events/page";
@@ -70,6 +72,12 @@ beforeEach(async () => {
 
 const page = async (params: SearchParams = {}) =>
   renderToStaticMarkup(await AdminPage({ searchParams: Promise.resolve(params) }));
+/** Also waits for the panels that load their own data. */
+const renderAll = async (node: React.ReactNode) => {
+  const stream = await renderToReadableStream(node);
+  await stream.allReady;
+  return new Response(stream).text();
+};
 const profile = async (n: number) => renderToStaticMarkup(await ProfilePanel({ applicationId: id(n) }));
 const ids = async (params: SearchParams) => (await listCandidates(params)).rows.map((row) => row.id);
 
@@ -274,6 +282,22 @@ describe("dashboard navigation", () => {
     expect(preview).toContain("LinkedIn profile URL");
     expect(preview).toContain("<fieldset disabled");
     expect(preview).not.toContain("Submit application");
+  });
+
+  it("never shows an email address, on any profile or in the outbox", async () => {
+    await db.query(
+      `insert into messages (dedupe_key, channel, recipient, subject, body, is_mock)
+       values ('test-hidden', 'email', 'priya.nair@example.com', 'Hi', 'Write to rachel.stone@example.com or stranger@home.test, https://x.test/?u=priya.nair%40example.com', true)`);
+    const outbox = renderToStaticMarkup(await OutboxPage());
+    expect(outbox).toContain("to Priya Nair,");
+    expect(outbox).toContain("Write to Rachel Stone or [email hidden]");
+    // Links and form fields may hold an address. Anything a person can read may not.
+    const readable = (html: string) => html.replace(/ (href|value|name|placeholder)="[^"]*"/g, "");
+    const pages = [outbox];
+    for (const row of (await listCandidates()).rows)
+      pages.push(await renderAll(await CandidatePage({ params: Promise.resolve({ id: row.id }) })));
+    expect(pages.length).toBeGreaterThan(10);
+    for (const html of pages) expect(readable(html)).not.toMatch(/[\w.+-]+(@|%40)[a-z0-9-]+\.[a-z]/i);
   });
 
   it("keeps mock labels and machine-readable message timestamps in the outbox", async () => {
@@ -832,6 +856,21 @@ describe("stage details", () => {
     const html = await show({ 1: "Feedback 1", 2: "Feedback 2", 3: "Feedback 3" });
     expect(html.match(/Feedback \d/g)).toEqual([`Feedback ${round}`]);
     expect(await show()).toContain("not booked yet");
+  });
+
+  it("shows the interview summary in the stage of the last finished round, not in Offer", async () => {
+    const { rows } = await listCandidates();
+    const row = rows.find(({ stage }) => stage === "offer")!;
+    await db.query(
+      `insert into interviews (application_id, interviewer_id, round, status, candidate_token, interviewer_token, created_at)
+       select application_id, interviewer_id, later, 'completed', gen_random_uuid(), gen_random_uuid(), created_at
+       from interviews, unnest(array[2, 3]) as later where application_id = $1 and round = 1`, [row.id]);
+    // The sample interviews were made today, after the sample offer.
+    await db.query("update interviews set created_at = (select created_at from status_history where application_id = $1 and to_status = 'in_interview') where application_id = $1", [row.id]);
+    const summary = { round: 3, card: "SUMMARY" };
+    const html = renderToStaticMarkup(await ProfilePanel({ applicationId: row.id, summary, offer: { draft: "LETTER", sent: null, signed: null } }));
+    expect(panels(html).filter(({ text }) => text.includes("SUMMARY")).map(({ name }) => name)).toEqual(["Third Interview"]);
+    expect(html.match(/SUMMARY/g)).toHaveLength(1);
   });
 
   it("puts scheduling in the current stage, and older messages in the stage of their round", async () => {

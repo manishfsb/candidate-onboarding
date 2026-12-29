@@ -12,11 +12,10 @@ type Field = "job_title" | "work_location" | "start_date" | "manager_name" | "ma
   | "compensation_structure" | "bonus" | "equity" | "custom_terms";
 export type Values = Record<Field | "region", string>;
 
-const LINES: Partial<Record<Field, { label: string; empty: string; type?: string }>> = {
+const LINES: Partial<Record<Field, { label: string; empty: string }>> = {
   job_title: { label: "Job title", empty: "job title" },
   work_location: { label: "Work location", empty: "work location" },
   manager_name: { label: "Reporting manager", empty: "reporting manager" },
-  manager_email: { label: "Manager email", empty: "manager email", type: "email" },
 };
 const AREAS: Partial<Record<Field, { label: string; empty: string; required?: boolean }>> = {
   compensation_structure: { label: "Pay structure", empty: "For example: Paid twice a month.", required: true },
@@ -53,7 +52,7 @@ export function LetterEditor({ start, candidate, blocks, today, currencies, maxN
     const common = { name: key, value, onChange: set(key) };
     const line = LINES[key], area = AREAS[key];
     if (line) return <span className={s.blank} data-value={value || line.empty}>
-      <input {...common} type={line.type ?? "text"} size={1} required maxLength={maxName} aria-label={line.label} placeholder={line.empty}/></span>;
+      <input {...common} type="text" size={1} required maxLength={maxName} aria-label={line.label} placeholder={line.empty}/></span>;
     if (area) return <span className={s.blankArea} data-value={(value || area.empty) + " "}>
       <textarea {...common} rows={1} required={area.required} maxLength={maxTerm} aria-label={area.label} placeholder={area.empty}/></span>;
     if (key === "start_date") return <span className={`${s.blank} ${s.date}`} data-value={longDate(value) || "choose a start date"}>
@@ -77,6 +76,8 @@ export function LetterEditor({ start, candidate, blocks, today, currencies, maxN
     seen.add(key);
     return <span key={i}>{control(key)}</span>;
   });
+  // The letter names the manager. Their address is only used to tell them about the signature, so it is never shown.
+  const known = Boolean(first.manager_email) && values.manager_name.trim() === first.manager_name;
   const { us, other } = blocks;
   const region = values.region as "us" | "other" | "";
 
@@ -97,6 +98,9 @@ export function LetterEditor({ start, candidate, blocks, today, currencies, maxN
     <p className={s.muted}>{payNote}</p>
     {equity && <p className={s.muted}>Equity uses our usual wording, because the job post offers it: “{equity}”</p>}
     {locationHint && <p className={s.muted}>The job post names several places. Choose one for the work location: {locationHint}</p>}
+    {known ? <input type="hidden" name="manager_email" value={first.manager_email}/>
+      : <label>Email of {values.manager_name.trim() || "the reporting manager"}<input name="manager_email" type="email" required maxLength={maxName}
+        value={values.manager_email === first.manager_email ? "" : values.manager_email} onChange={set("manager_email")}/></label>}
     <label>Employment rules<select name="region" required value={region} onChange={set("region")}>
       <option value="" disabled>Choose</option>
       <option value="us">United States: at-will and Form I-9</option>

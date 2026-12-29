@@ -46,6 +46,7 @@ const icons = {
   external: "M6 18 18 6M7 6h11v11",
   down: "m6 9 6 6 6-6",
   check: "m4 12 5 5 11-11",
+  link: "M10 14a4 4 0 0 0 6 0l3-3a4.2 4.2 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4.2 4.2 0 0 0 6 6l1-1",
   mail: "M3 5h18v14H3ZM3 6l9 7 9-7",
   calendarAsk: "M4 5h16v16H4ZM8 3v4m8-4v4M4 10h16M10.4 13.8a1.7 1.7 0 1 1 2.5 1.5q-.9.4-.9 1.2M12 18.6v.01",
   videoOff: "M3 6h12v12H3Zm12 4 6-3v10l-6-3M2 2l20 20",
