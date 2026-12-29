@@ -21,8 +21,8 @@ const RANGE = /\$\s?([\d,]+(?:\.\d+)?)\s*(k\b)?(?:\s*(?:-|–|—|to)\s*\$?\s?([
 const ABOUT_PAY = /\b(salary|wage|pay|compensation|OTE|per (year|hour))\b/i;
 const amount = (digits: string, thousands: boolean) => Number(digits.replaceAll(",", "")) * (thousands ? 1000 : 1);
 
-/** Places where "$" usually means another dollar. */
-const OTHER_DOLLARS = /\b(Canada|Toronto|Vancouver|Montr[eé]al|Ottawa|Calgary|Australia|Sydney|Melbourne|Brisbane|New Zealand|Auckland|Singapore|Hong Kong|Mexico)\b/i;
+/** "No OTE" and "plus commission": the words are there, but the amount does not include it. */
+const NOT_INCLUDED = /\b(?:no|not|non|without|excl\w*|before|plus)\b[^.;]{0,25}\b(?:OTE|on[- ]target|commissions?)\b/i;
 
 const sentences = (text: string) => text.split(/(?<=[.!?;])\s+|\n/);
 const CODES = "CAD|AUD|NZD|SGD|HKD|EUR|GBP|CHF|SEK|NOK|DKK|PLN|INR|NPR|JPY|CNY|MXN|BRL|ZAR|AED|Rs";
@@ -59,6 +59,7 @@ export function findPay(lines: { heading?: string; text: string }[]): Pay | null
     for (const sentence of sentences(text)) {
       const matches = [...sentence.matchAll(new RegExp(RANGE, "gi"))];
       if (!matches.length || (!titled && !ABOUT_PAY.test(sentence))) continue;
+      if (NOT_INCLUDED.test(sentence)) { extras = true; continue; }
       if (matches.length > 1 || OTHER_PERIOD.test(sentence) || (EXTRA.test(sentence) && !TARGET.test(sentence))) {
         extras = true;
         continue;
@@ -106,8 +107,8 @@ export function readPost(job: { id: string; location: string; summary: string; r
   ];
   const several = / or /i.test(job.location);
   const us = /New York|San Francisco|United States|\bUSA?\b/i.test(job.location);
-  const elsewhere = OTHER_DOLLARS.test(job.location);
-  const own = job.pay && (isOtherCurrency(job.pay, true) || (elsewhere && !/\bUSD\b|US\$/i.test(job.pay))) ? job.pay : "";
+  // "$" means US dollars only when the pay or the place says so. Many countries have a dollar.
+  const own = job.pay && (isOtherCurrency(job.pay, true) || !(us || /\bUSD\b|\bUS\s?\$/i.test(job.pay))) ? job.pay : "";
   const pay = own ? null : findPay(lines);
   const otherPay = own || (pay ? "" : lines.flatMap(({ heading = "", text }: { heading?: string; text: string }) => foreignPay(heading, text))[0]);
   return {
@@ -116,7 +117,7 @@ export function readPost(job: { id: string; location: string; summary: string; r
     equity: findEquity(lines.map(({ text }) => text)),
     location: several ? "" : job.location,
     locationHint: job.location,
-    region: us ? "us" : elsewhere || /Nepal|India/i.test(job.location) ? "other" : "",
+    region: us ? "us" : /Nepal|India/i.test(job.location) ? "other" : "",
   };
 }
 

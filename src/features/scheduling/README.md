@@ -30,6 +30,9 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
 14. A recruiter gets a short email when a booked interview may move. Nothing waits for them.
 15. The last resort is a phone call between the recruiter and the candidate. When the app says "Needs you", the recruiter can enter the time they agreed. Any free time works, also in the evening. Open questions and requests for an adjustment stay open until the recruiter marks them as handled.
 
+### Learning the interviewer's hours
+Suggested times lean to the morning or the afternoon once an interviewer clearly prefers one (`preferences.ts`). It is a count, without Claude. Two things are counted: the time they confirmed, when the candidate had sent both mornings and afternoons, and the times they gave themselves. A time that the recruiter booked by phone does not count. It starts at 3 choices, needs 75% of the last 10, and from 4 suggestions on, one stays in the other part of the day when it has a free time. The candidate can always choose any free time. The recruiter sees the count next to the suggestions.
+
 ## What the recruiter sees
 
 The candidate's current stage shows each step from left to right: times sent, reminder, reply, booking. The dotted last step is what the app does next and when. It follows the same rules as the timed job (`timeline.ts`). Below it, a small calendar shows the times that are held or waiting for the interviewer, on the recruiter's clock. The time of a booking is saved only for the first interview. For later ones the last step says "Interview booked", without saying when. The page loads its data again when the next step is due and when someone comes back to the tab.

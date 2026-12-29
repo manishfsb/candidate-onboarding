@@ -19,8 +19,11 @@ export interface Criterion {
 /** How the main-work criterion is saved, because its full text lists every responsibility. */
 export const MAIN_WORK = "Direct experience with the main work";
 
-/** "Python is a bonus" is optional. "Experience managing bonus payments" and "preferred vendors" are about the work. */
-const OPTIONAL = /\b(is|are|would be) an? (\w+ )?(plus|bonus)\b|nice to have|\bpreferred\b(?! (vendor|supplier|partner|provider|customer|client|stock)s?\b)|^bonus( points)?\b(?= ?[:(–-])|\bbonus points?\b|[:,;(–-] ?(an? )?bonus\)?[.!]?$/i;
+/** "Bonus" and "preferred" make an item optional, unless they name the work itself, as in "bonus payments" or "preferred vendors". */
+const OPTIONAL = new RegExp(
+  "\\b(is|are|would be) a (\\w+ )?plus\\b|nice to have"
+  + "|\\bpreferred\\b(?! (vendor|supplier|partner|provider|customer|client|stock|pricing|price)s?\\b)"
+  + "|\\bbonus\\b(?! (payment|payout|plan|program|scheme|structure|calculation|payroll|run|pool|polic(y|ie))s?\\b)", "i");
 
 /** Brackets in the middle describe one example, as in "tools like Figma (preferred) or Framer". */
 export const isOptional = (text: string) =>

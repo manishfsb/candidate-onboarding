@@ -159,9 +159,10 @@ test("the editable letter has every field once and the same words as the saved l
   expect(readPost({ ...written, pay: "$80,000 to $95,000 per year" }).pay).toMatchObject({ low: 80_000, high: 95_000, kind: "year" });
   expect(readPost({ ...written, pay: "$25 an hour" }).pay).toMatchObject({ low: 25, kind: "hour" });
   // Another currency, or a place with its own dollars: a person enters both.
-  for (const other of [{ pay: "CAD $100,000 per year" }, { pay: "€60,000 per year" }, { pay: "$100,000 per year", location: "Toronto (Hybrid)" }]) {
+  for (const other of [{ pay: "CAD $100,000 per year" }, { pay: "€60,000 per year" }, { pay: "cad $100,000 per year" }, { pay: "$100,000 per year", location: "Edmonton (Hybrid)" }, { pay: "$100,000 per year" }]) {
     const found = readPost({ ...written, location: "Remote", ...other });
     expect(suggest(found)).toMatchObject({ base_salary: undefined, currency: undefined });
+    expect(payNote(found)).toContain(other.pay);
     expect(payWarning(found, { base_salary: 100_000, pay_period: "year", currency: "CAD" })).toBeNull();
   }
   expect(readPost({ ...written, location: "Toronto", pay: "USD $100,000 per year" }).pay).toMatchObject({ high: 100_000 });

@@ -7,22 +7,25 @@ import { getDb } from "@/lib/db";
 import { listCandidates, type SearchParams } from "@/features/dashboard/candidates";
 import { CandidateBoard } from "@/features/dashboard/board";
 import { Icon, JobIcon } from "@/features/dashboard/icons";
+import { jobRounds, ROUND_NAMES } from "@/features/dashboard/job-rounds";
+import { JobRoundsForm } from "@/features/dashboard/job-rounds-form";
 import s from "@/features/dashboard/workspace.module.css";
 
 const tabs = [
-  ["post", "post", "Job post"], ["apply", "form", "Apply form"], ["board", "users", "Candidates"],
+  ["post", "post", "Job post"], ["apply", "form", "Apply form"], ["rounds", "calendar", "Interviews"], ["board", "users", "Candidates"],
 ] as const;
 
 export default async function CandidatesPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const params = await searchParams;
   const { roles, filters, rows, hasCandidates } = await listCandidates(params);
   const job = roles.find(j => j.id === filters.role);
-  const tab = job && (params.tab === "post" || params.tab === "apply") ? params.tab : "board";
+  const tab = job && (params.tab === "post" || params.tab === "apply" || params.tab === "rounds") ? params.tab : "board";
   const url = job ? `/admin/candidates?role=${job.id}` : "/admin/candidates";
   const total = job?.applications ?? roles.reduce((sum, role) => sum + role.applications, 0);
   const posting = tab === "post" && job ? await findJob(job.slug) : null;
   const [saved] = posting ? await (await getDb()).query<{ ai_fields: unknown }>("select ai_fields from jobs where id = $1", [posting.id]) : [];
   const record = describeRecord(saved?.ai_fields);
+  const rounds = tab === "rounds" && job ? await jobRounds(await getDb(), job.id) : null;
 
   return <>
     <header className={s.jobHeader}>
@@ -57,6 +60,7 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
       </section>)}
       {record && <div className={s.meta}><Icon name="spark" size={14}/>{record}</div>}
     </article>}
+    {rounds && job && <JobRoundsForm key={job.id} jobId={job.id} {...rounds} names={ROUND_NAMES}/>}
     {tab === "apply" && job && <section className={s.document}>
       <h2>Application preview</h2>
       <fieldset disabled className={s.fields}>

@@ -429,8 +429,8 @@ async function confirmSlot(
     const i = await lockInterview(t, found.id);
     // Whoever answers here still has to leave the other one time to notice.
     const notice = { candidate_token: config.scheduling.noticeHours, interviewer_token: config.scheduling.confirmHours, id: 0 }[key];
-    const [slot] = await t.query<{ status: Slot["status"]; upcoming: boolean }>(
-      "select status, starts_at > now() + make_interval(hours => $3) as upcoming from interview_slots where id::text = $1 and interview_id = $2",
+    const [slot] = await t.query<{ status: Slot["status"]; starts_at: Date; upcoming: boolean }>(
+      "select status, starts_at, starts_at > now() + make_interval(hours => $3) as upcoming from interview_slots where id::text = $1 and interview_id = $2",
       [slotId, i.id, notice],
     );
     // A second click on the same button.
@@ -446,6 +446,12 @@ async function confirmSlot(
     if (!slot || slot.status !== from || !slot.upcoming) throw new ScheduleError(GONE);
     if (key === "interviewer_token" && isInvited(i, slotId)) throw new ScheduleError(ANSWER_INVITE);
     if (booked) await leaveBooked(t, i, booked);
+    if (key === "interviewer_token") {
+      const { question } = questionOf(i);
+      const approved = { start: slot.starts_at.toISOString(), at: new Date().toISOString() };
+      i.requests = i.requests.map((r) => (r.picked && r.id === question?.id ? { ...r, approved } : r));
+      await saveRequests(t, i.id, i.requests);
+    }
     await book(t, i, slotId, timezone, note, booked);
     return i.id;
   });

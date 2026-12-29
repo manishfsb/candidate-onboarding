@@ -69,12 +69,10 @@ interface Line { text: string; bullet: boolean; source: number }
 /** The end of a sentence, but not "U.S.", "St." or "vs.". */
 const SENTENCE = /(?<=(?:\p{L}{2}|\p{N}|[)"”%])[.!?])(?<!(?:^|[^\p{L}])(?:[Vv]s|[Ii]ncl|[Aa]pprox|Inc|Ltd|Corp|Asst|[Dd]ept|St|Jr|Sr|Dr|Mrs?|Ms|No|Co)\.)\s+(?=\p{Lu})/u;
 
-const DEMAND = /\b(?:must|required?|needs?|needed|preferred|nice to have|a (?:\w+ )?(?:plus|bonus)|would be (?:great|nice|helpful|ideal))\b/i;
+const OPTIONAL = /\b(?:preferred|nice to have|optional|a (?:\w+ )?(?:plus|bonus)|would be (?:great|nice|helpful|ideal))\b/i;
+const DEMAND = /\b(?:must|required?|needs?|needed|should|at least|minimum|years?|(?:you|applicants?|candidates?) have)\b/i;
 /** "Run payroll. You must have three years of experience." is a task and a requirement in one bullet. */
-const mixed = (text: string) => {
-  const demands = text.split(SENTENCE).map((part) => DEMAND.test(part));
-  return demands.includes(true) && demands.includes(false);
-};
+const mixed = (text: string) => new Set(text.split(SENTENCE).map((part) => (OPTIONAL.test(part) ? "optional" : DEMAND.test(part) ? "demand" : "other"))).size > 1;
 
 /** The pasted text as short pieces, so that Claude can point at them instead of repeating them. */
 export function jobLines(text: string): Line[] {
@@ -152,7 +150,8 @@ const PAY_TERMS = /\bbase\b|equity|up to|\bfrom\b|starting/gi;
 /** Only if the amount does not already say its period, as in "$21 an hour, paid weekly". */
 const PERIOD_WORDS = /hour|\bhr\b|daily|\bday\b|week|month/gi;
 /** The amount is more than base pay. An offer must not promise all of it. */
-const MORE_THAN_BASE = /\bOTE\b|\bon[- ]target(?: earnings)?\b|\bcommissions?\b|\btotal(?: compensation| pay| earnings)?\b|\bearnings\b/i;
+const COMMISSION = /\bOTE\b|\bon[- ]target\b|\bcommissions?\b/i;
+const EARNINGS_HEADING = /^(?:(?:compensation|pay|salary)\s*[(:–-]\s*)?(?:OTE|(?:on[- ]target|total) (?:earnings|income|pay|compensation))(?:\s*\(OTE\))?\)?\s*:?$/i;
 
 /**
  * Pay with both ends of its range, its currency and its period, also when Claude left one of them out. If the sentence
@@ -175,12 +174,12 @@ function payInSource(value: string | null, lines: string[]): Found | null {
   const complete = [...terms(sentence)].every((term) => terms(amount).has(term));
   // "All amounts in CAD" can be a sentence of its own.
   const lostCurrency = isOtherCurrency(line, true) && !isOtherCurrency(amount, true);
-  const text = complete && !lostCurrency && !losesMeaning(sentence, amount) ? amount : (lostCurrency ? line : sentence).replace(/^(?:pay|salary|compensation|wage)\s*:\s*/i, "").trim();
-  // "On-target earnings" can also be the heading above the amount.
+  const text = complete && !lostCurrency && !losesMeaning(sentence, amount) ? amount : (lostCurrency ? line : sentence).replace(/^(?:pay|(?:base )?salary|base pay|compensation|wage)\s*:\s*/i, "").trim();
+  // "On-target earnings" can also be the heading above the amount. "No OTE" is not such a heading.
   const above = found.lines[0] - 1;
   const heading = lines[above] ?? "";
-  const label = !MORE_THAN_BASE.test(text) && heading.length <= 60 && !/\d/.test(heading) && MORE_THAN_BASE.exec(heading)?.[0];
-  if (label) return { ...found, text: `${text} (${label})`, lines: [above, found.lines[0]], parts: [text, heading], exact: false };
+  if (EARNINGS_HEADING.test(heading) && !COMMISSION.test(text) && !/\bbase\b/i.test(line))
+    return { ...found, text: `${heading.replace(/\s*:$/, "")}: ${text}`, lines: [above, found.lines[0]], parts: [text, heading], exact: false };
   return { ...found, text, parts: [text], exact: found.exact && text === found.text };
 }
 

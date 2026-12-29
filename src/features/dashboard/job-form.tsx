@@ -6,6 +6,7 @@ import Link from "next/link";
 import { MockLabel } from "@/components/panel";
 import type { Job } from "@/features/portal/jobs";
 import { standardWhy } from "@/features/portal/niural";
+import { isOptional } from "@/features/screening/rubric";
 import { publishJob, readJob, writeWhy } from "./actions";
 import { splitRequirements } from "@/lib/nice-to-have";
 import { aiRecord } from "./ai-record";
@@ -133,6 +134,8 @@ export function JobForm({ heading, people, defaults, standard, open, requestId }
   });
   const missing = <em className={j.missing}>Missing in your text</em>;
   const gaps = read ? EXPECTED_FIELDS.filter((name) => !text[name].trim()) : [];
+  /** Scoring goes by the wording. The recruiter should know when it differs from the list. */
+  const asBonus = text.requirements.split("\n").filter((line) => isOptional(line)).map((line) => `“${line.trim()}”`);
   const already = sameJobs(text, state?.open ?? open);
   const label = (name: JobTextField, hint = "") => <span>{JOB_LABELS[name]}{hint || (OPTIONAL_FIELDS.includes(name) && " (optional)")} {gaps.includes(name) && missing}
     {text[name].length > JOB_LIMITS[name] && <em className={j.missing}>
@@ -199,7 +202,7 @@ export function JobForm({ heading, people, defaults, standard, open, requestId }
       {failed && !reading && <p role="alert">{failed}</p>}
       <div role="status">
         {read && !reading && <p className={j.row}>
-          {failed ? "The form still shows the earlier result." : <><Icon name="check" size={16}/>The form is filled in.</>} {read.isMock && <MockLabel/>}
+          {failed ? "The form still shows the earlier result." : <><Icon name="check" size={16}/>The form is filled in.</>} {read.isMock && <><MockLabel/>Without Claude, two jobs in one text can be mixed up. Check every field.</>}
           <button type="button" className={s.outline} disabled={writing} onClick={() => previous && setDraft(previous)}>Undo</button>
         </p>}
         {read && !reading && gaps.length > 0 && <p className={j.none}>Missing in your text: {gaps.map((name) => JOB_LABELS[name]).join(", ")}</p>}
@@ -231,6 +234,7 @@ export function JobForm({ heading, people, defaults, standard, open, requestId }
       <label>{label("summary")}<textarea rows={3} {...field("summary")}/></label>
       {LISTS.map(name => <label key={name}>{label(name, OPTIONAL_FIELDS.includes(name) ? " (optional, one per line)" : " (one per line)")}
         <textarea rows={name === "nice_to_have" ? 4 : read ? 10 : 5} {...field(name)}/>
+        {name === "requirements" && asBonus.length > 0 && <small className={j.source}>Scored as a bonus because of the wording: {asBonus.join(", ")}</small>}
       </label>)}
       <div>
         <label>{label("why_niural")}<textarea rows={5} placeholder="Claude writes this for the role when you open the preview" {...field("why_niural")}/></label>
