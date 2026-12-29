@@ -88,8 +88,9 @@ export function buildHiringTimeline({ history, rounds, submitted, current, onboa
       const roundStart = i === 0 || !start ? start : new Date(Math.max(created, start.getTime()));
       visits.push({ stage: boardStage(status, round), round, start: roundStart, by: i === 0 ? by : null, note: i === 0 ? note : null });
     });
+    // The offer stage gets its date when the letter goes out.
     if (isCurrent && current.clearedAt)
-      visits.push({ stage: "offer", start: current.clearedAt, by: null, note: "Strong yes in every interview round" });
+      visits.push({ stage: "offer", start: null, by: null, note: "Strong yes in every interview round" });
   });
   visits.at(-1)!.stage = current.stage;
   // Onboarding starts with the signature. The status history has no step for it.
@@ -98,8 +99,9 @@ export function buildHiringTimeline({ history, rounds, submitted, current, onboa
     visits.splice(signed + 1, 0, { stage: "onboarding", start: visits[signed].start, by: null, note: null });
 
   const past = visits.map((visit, index): StageVisit => {
-    const next = visits[index + 1]?.start;
-    if (index === visits.length - 1) return { ...visit, days: current.days };
+    const unsent = current.status === "in_interview" ? current.clearedAt : null;
+    const next = visits[index + 1]?.start ?? (index === visits.length - 2 ? unsent : null);
+    if (index === visits.length - 1) return { ...visit, days: unsent ? null : current.days };
     const spent = visit.start && next ? next.getTime() - visit.start.getTime() : 0;
     return { ...visit, days: spent > 0 ? Math.floor(spent / DAY) : null };
   }).reverse();

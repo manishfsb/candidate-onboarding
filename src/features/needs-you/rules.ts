@@ -184,9 +184,9 @@ export function findNeeds(p: Facts, now: Date): Need[] {
         if (closed || waited(since)) add({
           kind: "offer_terms", group: closed || ignored ? "you" : "others", since, section: "offer", reminded: reminded_at ?? undefined,
           text: `${request.name} ${missing}${closed ? ", and their link has stopped working" : ""}.`,
-          suggestion: closed || ignored ? "Ask someone else, or do it yourself on the profile." : reminded_at ? "Give them today to answer the reminder." : "Nothing yet. A reminder goes out by itself." });
+          suggestion: closed || ignored ? "Ask someone else on the profile, or put in your own name." : reminded_at ? "Give them today to answer the reminder." : "Nothing yet. A reminder goes out by itself." });
       } else if (has_letter && waited(created_at)) add({
-        kind: "offer_draft", group: "you", since: created_at, section: "offer", text: "The offer letter is written, but nobody has approved it.", suggestion: "Read it and approve it, or ask the hiring manager to." });
+        kind: "offer_draft", group: "you", since: created_at, section: "offer", text: "The offer letter is written, but nobody has approved it.", suggestion: "Email it to the hiring manager from the profile." });
     }
     if (status === "sent" && sent_at) {
       const { signBy } = deadlines(sent_at, terms.start_date!);

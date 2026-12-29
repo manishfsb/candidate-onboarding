@@ -35,7 +35,9 @@ function columns() {
   return width < 490 ? 1 : width < 760 ? 2 : width < 1100 ? 3 : 4;
 }
 
-function Age({ days }: { days: number }) {
+/** The time in Offer starts when the letter goes out. */
+function Age({ row: { days, stage, status } }: { row: Pick<Row, "days" | "stage" | "status"> }) {
+  if (stage === "offer" && status === "in_interview") return null;
   return <small className={s.age} title="Time in this stage"><Icon name="clock" size={13}/>
     <span className="sr-only">Time in this stage: </span>{days} {days === 1 ? "day" : "days"}</small>;
 }
@@ -122,7 +124,7 @@ function StageBoard({ columns, size, board, onScroll, allJobs, showStage }: Boar
             <Link draggable={false} prefetch={false} className={s.person} href={`/admin/candidates/${row.id}`}>
               <div className={s.inline}>
                 <Avatar id={row.id}/>
-                <div><strong>{row.full_name}</strong><Age days={row.days}/></div>
+                <div><strong>{row.full_name}</strong><Age row={row}/></div>
                 {scored && <span className={s.badge} title="AI score">
                   <Icon name="spark" size={16}/><span className="sr-only">AI score </span><strong>{row.score}</strong>
                 </span>}
@@ -234,7 +236,7 @@ export function CandidateBoard({ rows, filters, hasCandidates, url }: Props) {
         <tbody>{matches.map(row => <tr key={row.id}>
           <td><Link href={`/admin/candidates/${row.id}`}>{row.full_name}</Link><Score row={row}/></td>
           <td>{row.title}</td><td><LocalTime at={row.submitted_at} dateOnly initialDate={row.initialDate}/></td>
-          <td>{stages[row.stage]}<Age days={row.days}/></td>
+          <td>{stages[row.stage]}<Age row={row}/></td>
         </tr>)}</tbody>
       </table> : <StageBoard columns={visible} size={size} board={board} onScroll={syncScroll}
         allJobs={!filters.role} showStage={stage => scrollToStage(visible.findIndex(bucket => bucket.stage === stage))}/>}
