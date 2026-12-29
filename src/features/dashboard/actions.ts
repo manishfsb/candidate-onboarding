@@ -8,7 +8,11 @@ import { beginScheduling, cancelInterviews } from "@/features/scheduling";
 import { beginResearch } from "@/features/screening";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { joinRequirements } from "@/lib/nice-to-have";
 import { STATUS_LABELS, STATUSES, transition, type Status } from "@/lib/status";
+import { JOB_LABELS, JOB_LIMITS, type JobTextField } from "./job-limits";
+import { sameJobs, type OpenJob } from "./same-job";
+import { JobTextError, readJobText, type ReadJob } from "./job-text";
 import { dashboardChoices, MAX_NOTE } from "./overrides";
 
 const change = z.object({
@@ -60,28 +64,51 @@ export async function changeStatus(form: FormData) {
   return result;
 }
 
+/** Sorts a pasted job description into the form's fields. Nothing is saved. */
+export async function readJob(text: string): Promise<ReadJob | { error: string }> {
+  await requireAdmin();
+  try {
+    return await readJobText(String(text));
+  } catch (error) {
+    if (error instanceof JobTextError) return { error: error.message };
+    // The text itself stays out of the logs.
+    console.error("[jobs] Reading a job description failed:", error instanceof Error ? error.name : "unknown error");
+    return { error: "Claude could not read this right now. Try again, or fill in the form yourself." };
+  }
+}
+
 const posting = z.object({
   requestId: z.uuid(),
-  title: z.string().trim().min(1).max(150),
-  team: z.string().trim().min(1).max(80),
-  location: z.string().trim().min(1).max(250),
-  experience_level: z.string().trim().min(1).max(120),
+  title: z.string().trim().min(1).max(JOB_LIMITS.title),
+  team: z.string().trim().min(1).max(JOB_LIMITS.team),
+  location: z.string().trim().min(1).max(JOB_LIMITS.location),
+  experience_level: z.string().trim().min(1).max(JOB_LIMITS.experience_level),
+  pay: z.string().trim().max(JOB_LIMITS.pay),
   interview_rounds: z.enum(["1", "2", "3"]),
   interviewer_1: z.uuid(),
   interviewer_2: z.uuid().or(z.literal("")),
   interviewer_3: z.uuid().or(z.literal("")),
-  summary: z.string().trim().min(1).max(5000),
-  responsibilities: z.string().trim().min(1).max(12000),
-  requirements: z.string().trim().min(1).max(12000),
+  summary: z.string().trim().min(1).max(JOB_LIMITS.summary),
+  responsibilities: z.string().trim().min(1).max(JOB_LIMITS.responsibilities),
+  requirements: z.string().trim().min(1).max(JOB_LIMITS.requirements),
+  nice_to_have: z.string().trim().max(JOB_LIMITS.nice_to_have),
+  /** The open jobs that the recruiter saw and wants to publish a second time. */
+  second_opening: z.string().max(4000),
+  /** The fields of Claude's draft that the recruiter changed, "none", or empty without a draft. */
+  ai_edits: z.string().max(200),
 });
 
-type PublishError = { error: string; fields: Record<string, string> };
+type PublishError = { error: string; fields: Record<string, string>; open?: OpenJob[] };
 
 export async function publishJob(_: PublishError | null, form: FormData): Promise<PublishError> {
   await requireAdmin();
   const fields = Object.fromEntries(Object.keys(posting.shape).map(key => [key, String(form.get(key) ?? "")]));
   const input = posting.safeParse(fields);
-  if (!input.success) return { error: "Complete every field with a valid value.", fields };
+  if (!input.success) {
+    const long = (Object.keys(JOB_LIMITS) as JobTextField[]).find((name) => fields[name].trim().length > JOB_LIMITS[name]);
+    if (long) return { error: `${JOB_LABELS[long]} is too long. Shorten it to ${JOB_LIMITS[long].toLocaleString("en-US")} characters.`, fields };
+    return { error: "Complete every field with a valid value.", fields };
+  }
   const job = input.data;
   // Fields of rounds that were switched off again are ignored.
   const interviewers = [job.interviewer_1, job.interviewer_2, job.interviewer_3].slice(0, Number(job.interview_rounds));
@@ -91,28 +118,37 @@ export async function publishJob(_: PublishError | null, form: FormData): Promis
   const slug = base + "-" + job.requestId.slice(0, 8);
   const values = [
     job.requestId, slug, job.title, job.team, job.location, job.experience_level, job.interviewer_1,
-    job.interview_rounds, job.summary, lines(job.responsibilities), lines(job.requirements),
+    job.interview_rounds, job.summary, lines(job.responsibilities), joinRequirements(lines(job.requirements), lines(job.nice_to_have)),
+    job.pay || null,
   ];
+  const seen = job.second_opening.split(",");
+  const edits = job.ai_edits ? (Object.keys(JOB_LABELS) as JobTextField[]).filter((name) => job.ai_edits.split(",").includes(name)) : null;
   try {
     const db = await getDb();
-    await db.tx(async (t) => {
+    const open = await db.tx(async (t) => {
+      // Two people publishing the same job at once must not both miss the other one.
+      await t.query("select pg_advisory_xact_lock(7242)");
+      const others = await t.query<OpenJob>("select id, title, location from jobs where status = 'open' and id <> $1", [job.requestId]);
+      if (sameJobs(job, others).some(({ id }) => !seen.includes(id))) return others;
       const [created] = await t.query(
         `insert into jobs (id, slug, title, team, location, experience_level, interviewer_id,
-                           interview_rounds, summary, responsibilities, requirements)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-         on conflict (id) do nothing returning id`, values,
+                           interview_rounds, summary, responsibilities, requirements, pay, ai_edits)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         on conflict (id) do nothing returning id`, [...values, edits],
       );
       if (created) await t.query(
         `insert into job_interviewers (job_id, round, interviewer_id)
          select $1, n, i from unnest($2::uuid[]) with ordinality as chosen (i, n)`, [job.requestId, interviewers],
       );
     });
+    if (open) return { error: "This job is already open. Look at it first, or confirm that you want a second opening.", fields, open };
     // A double click sends the same job twice. Going back and editing a published form is a different job.
     const [same] = await db.query(
       `select 1 from jobs where id = $1 and slug = $2 and title = $3 and team = $4 and location = $5
          and experience_level = $6 and interviewer_id = $7 and interview_rounds = $8 and summary = $9
          and responsibilities = $10 and requirements = $11
-         and array(select interviewer_id from job_interviewers where job_id = $1 order by round) = $12::uuid[]`,
+         and array(select interviewer_id from job_interviewers where job_id = $1 order by round) = $13::uuid[]
+         and pay is not distinct from $12`,
       [...values, interviewers],
     );
     if (!same) return { error: "This form was already used to publish a job. Open a new job form to publish another.", fields };

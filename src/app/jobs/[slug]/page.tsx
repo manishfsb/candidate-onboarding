@@ -1,7 +1,7 @@
 import { cache } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { findJob } from "@/features/portal/jobs";
+import { findJob, jobSections } from "@/features/portal/jobs";
 import { BackLink, Icon, JobInfo, Unavailable } from "@/features/portal/job-ui";
 import styles from "@/features/portal/portal.module.css";
 
@@ -19,10 +19,6 @@ export default async function JobPage({ params }: PageProps<"/jobs/[slug]">) {
   if (!job) notFound();
   if (job.status !== "open") return <Unavailable job={job} />;
 
-  const sections = job.posting?.sections ?? [
-    { heading: "Responsibilities", bullets: job.responsibilities },
-    { heading: "Requirements", bullets: job.requirements },
-  ];
   return (
     <article className={styles.portal}>
       <BackLink />
@@ -41,10 +37,10 @@ export default async function JobPage({ params }: PageProps<"/jobs/[slug]">) {
             <a className="text-blue-800 underline" href={job.posting.sourceUrl}>Original posting on Niural</a>
           </p>
         )}
-        {sections.map((section, index) => (
+        {jobSections(job).map((section, index) => (
           <section key={index} className="mt-7 space-y-3">
             {section.heading && <h2 className="text-xl font-bold text-slate-900">{section.heading}</h2>}
-            {"paragraphs" in section && section.paragraphs?.map((text, i) => <p key={i}>{text}</p>)}
+            {section.paragraphs?.map((text, i) => <p key={i}>{text}</p>)}
             {section.bullets && (
               <ul className="list-disc space-y-1.5 pl-5 marker:text-blue-600">
                 {section.bullets.map((item, i) => <li key={i}>{item}</li>)}

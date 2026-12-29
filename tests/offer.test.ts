@@ -21,7 +21,7 @@ import { migrate, openLocal } from "@/lib/db";
 import { seedDemo } from "./helpers/demo";
 import { approve, deliver, lookup, readLink, readRequest, requestTerms, saveDraft, sign, upToDate, withdraw } from "@/features/offer/service";
 import { BLANKS, FIELDS, matchesTerms, template, Terms, wording, type LetterTerms } from "@/features/offer/letter";
-import { findEquity, findPay, payWarning, readPost, suggest } from "@/features/offer/job-post";
+import { findEquity, findPay, payNote, payWarning, readPost, suggest } from "@/features/offer/job-post";
 import snapshot from "@/lib/db/fixtures/niural-jobs.json";
 import { sha256 } from "@/lib/crypto";
 import { createElement } from "react";
@@ -153,7 +153,19 @@ test("require admin before reading the form and reject non-decimal salary input"
 
 const alex = { full_name: "Alex Example", email: "alex@example.com", title: "Designer" };
 test("the editable letter has every field once and the same words as the saved letter", () => {
-  const post = readPost({ id: "", location: "New York City", summary: "", responsibilities: [], requirements: [] });
+  const written = { id: "", location: "New York City", summary: "", responsibilities: [], requirements: [] };
+  // A job from the form keeps its pay in its own field.
+  expect(readPost({ ...written, pay: "$80,000 to $95,000 per year" }).pay).toMatchObject({ low: 80_000, high: 95_000, kind: "year" });
+  expect(readPost({ ...written, pay: "$25 an hour" }).pay).toMatchObject({ low: 25, kind: "hour" });
+  // Another currency, or a place with its own dollars: a person enters both.
+  for (const other of [{ pay: "CAD $100,000 per year" }, { pay: "€60,000 per year" }, { pay: "cad $100,000 per year" }, { pay: "$100,000 per year", location: "Edmonton (Hybrid)" }, { pay: "$100,000 per year" }]) {
+    const found = readPost({ ...written, location: "Remote", ...other });
+    expect(suggest(found)).toMatchObject({ base_salary: undefined, currency: undefined });
+    expect(payNote(found)).toContain(other.pay);
+    expect(payWarning(found, { base_salary: 100_000, pay_period: "year", currency: "CAD" })).toBeNull();
+  }
+  expect(readPost({ ...written, location: "Toronto", pay: "USD $100,000 per year" }).pay).toMatchObject({ high: 100_000 });
+  const post = readPost(written);
   const full = { ...terms, base_salary: 1234567.5, bonus: "A bonus.", equity: "Some equity.", custom_terms: "More terms." };
   for (const region of ["us", "other"] as const) {
     const html = renderToStaticMarkup(createElement(TermsForm, { terms: { ...full, region }, candidate: alex.full_name, title: "Designer", post, action: async () => "" }));
