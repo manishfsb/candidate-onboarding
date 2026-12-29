@@ -8,6 +8,7 @@ import { approvalEmail, nudgeEmail, saidNoEmail } from "./emails";
 import { homeOf, isInvited, isPlaced } from "./events";
 import { clashingSlots } from "./open-times";
 import { mayReadAdjustments } from "./recruiter";
+import { remindBefore } from "./reminders";
 import { confirmFromInvite } from "./respond";
 import { dropTaken, settle } from "./settle";
 import {
@@ -48,7 +49,8 @@ async function checkInterview(db: Db, id: string): Promise<boolean> {
     let settled = await settle(id);
     if (await readConfirmation(db, id)) settled = await settle(id);
     await remind(db, id);
-    await checkInvite(db, id);
+    // Nobody is reminded of a call that one of them just said No to.
+    if (await checkInvite(db, id)) await remindBefore(db, id);
     return settled;
   } catch (error) {
     console.error(`Scheduling check failed for interview ${id}:`, error instanceof Error ? error.message : error);
@@ -236,12 +238,12 @@ async function helpAfterNo(db: Db, i: Interview, slot: { id: string; starts_at: 
   return (await deliver(db, { ...saidNoEmail(i, slot.starts_at, who), to, dedupeKey, applicationId: i.application_id })) === "sent";
 }
 
-/** Reads the Yes, No or Maybe of both people from Google Calendar. */
-async function checkInvite(db: Db, id: string) {
+/** Reads the Yes, No or Maybe of both people from Google Calendar. True when the booking stands and neither said No. */
+async function checkInvite(db: Db, id: string): Promise<boolean> {
   const i = await findInterview(db, "id", id);
-  if (!i || i.status !== "confirmed" || !isPlaced(i.calendar_event_id)) return;
+  if (!i || i.status !== "confirmed" || !isPlaced(i.calendar_event_id)) return false;
   const slot = (await slotsOf(db, id)).find((s) => s.status === "confirmed");
-  if (!slot || slot.ends_at < new Date()) return;
+  if (!slot || slot.ends_at < new Date()) return false;
   const event = i.calendar_event_id;
   // The booking can change while Google answers. An answer about an earlier one is worth nothing then.
   const ifSame = (change: (t: Db, now: Interview) => Promise<void>) => db.tx(async (t) => {
@@ -255,7 +257,7 @@ async function checkInvite(db: Db, id: string) {
   const answer = await calendar().rsvp(homeOf(i, event), event, i.candidate_email);
   if (answer === "cancelled") {
     await ifSame((t) => needPerson(t, id, "The interview was deleted in Google Calendar. Suggested: cancel it here, then send new times."));
-    return;
+    return false;
   }
   const same = await ifSame(async (t, now) => {
     await t.query("update interviews set candidate_rsvp = $2, rsvp_checked_at = now() where id = $1", [id, answer]);
@@ -263,7 +265,7 @@ async function checkInvite(db: Db, id: string) {
       await needPerson(t, id, `${i.candidate_name} ${DECLINED}. We sent them a link to choose another time. Suggested: call them if they do not.`);
     if (answer !== "declined" && now.attention?.includes(`${i.candidate_name} ${DECLINED}`)) await needPerson(t, id, null);
   });
-  if (!same) return;
+  if (!same) return false;
   if (answer === "declined") await helpAfterNo(db, i, slot, "candidate", () => ifSame(async () => {}));
 
   // The interviewer can say No after they confirmed. They choose other times on their page.
@@ -273,4 +275,5 @@ async function checkInvite(db: Db, id: string) {
   });
   if (still && theirs === "declined" && (await helpAfterNo(db, i, slot, "interviewer", () => ifSame(async () => {}))))
     await ifSame((t) => needPerson(t, id, `${i.interviewer_name} ${DECLINED}. We asked them for other times. Suggested: ask them directly if they do not answer.`));
+  return still && answer !== "declined" && theirs !== "declined";
 }

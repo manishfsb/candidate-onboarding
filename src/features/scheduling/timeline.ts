@@ -29,7 +29,8 @@ export async function sentFor(db: Db, i: Interview): Promise<Sent> {
       `select dedupe_key as key, sent_at from messages
        where application_id = $1 and status = 'sent' and sent_at is not null
          and (dedupe_key = any($3::text[]) or starts_with(dedupe_key, 'nudge:' || $2 || ':')
-              or dedupe_key in (select 'offer:' || id from interview_slots where interview_id::text = $2))`,
+              or dedupe_key in (select 'offer:' || id from interview_slots where interview_id::text = $2)
+              or starts_with(dedupe_key, 'soon:') and split_part(dedupe_key, ':', 2) in (select id::text from interview_slots where interview_id::text = $2))`,
       [i.application_id, i.id, requests],
     ),
     db.query<{ at: Date }>(
@@ -61,6 +62,9 @@ function pastSteps(i: Interview, slots: Slot[], { emails, booked_at }: Sent, now
     ...or(mailed("nudge"), i.nudge_sent_at).map((at): Step => ({ icon: "bell", label: "Reminder sent", at })),
     ...mailed("approve").map((at): Step => ({ icon: "calendarAsk", label: `Asked ${interviewer}`, at })),
     ...mailed("remind").map((at): Step => ({ icon: "bell", label: `Reminded ${interviewer}`, at })),
+    // Before the call itself. `soon` keys end with who got it.
+    ...emails.filter(({ key }) => key.startsWith("soon:"))
+      .map(({ key, sent_at }): Step => ({ icon: "bell", label: key.endsWith(":candidate") ? "Reminder sent" : `Reminded ${interviewer}`, at: sent_at })),
     ...mailed("fits").map((at): Step => ({ icon: "mail", label: "Matching time sent", at })),
     // Without a reminder, `flagged_at` means that an email may not have arrived. The notice says so.
     ...(i.nudge_sent_at && i.flagged_at && !i.requests.some((r) => r.from === "candidate" && new Date(r.at) > i.nudge_sent_at!) ? [{ icon: "hourglass", label: "No answer", at: i.flagged_at } satisfies Step] : []),
