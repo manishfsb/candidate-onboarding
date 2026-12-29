@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OPTIONAL_PREFIX } from "../nice-to-have";
 import type { Db } from "./index";
 import interviewerData from "./fixtures/interviewers.json";
 import snapshot from "./fixtures/niural-jobs.json";
@@ -25,17 +26,17 @@ const posting = z.object({
   })).min(1),
 });
 
-/** Jobs keep one list of requirements, so optional ones say so in their text. Scoring reads this wording. */
 const OPTIONAL_HEADING = /nice[ -]to[ -]have|bonus|preferred/i;
-export const OPTIONAL_PREFIX = "Nice to have: ";
 
 // Validate the bundled data before setup opens a transaction.
 const person = z.object({ id: z.int(), name: text, email: z.email() });
 const interviewers = z.tuple([person, person, person]).parse(interviewerData);
 const [general, engineering, recruiter] = interviewers;
 
-/** This role has three interviews, each with its own interviewer. The others have one. */
-const THREE_ROUNDS = { slug: "ai-product-operator-new-york-city", interviewers: [recruiter, general, engineering] };
+/** The three interviews of a job: recruiter screen, product, engineering. Every new job starts with them. */
+export const THREE_INTERVIEWERS = [recruiter, general, engineering].map((i) => uuid(i.id));
+/** This role has the three interviews. Niural's other posts have one. */
+const THREE_ROUNDS = "ai-product-operator-new-york-city";
 const parsed = z.array(posting).min(1).parse(snapshot.jobs);
 for (const key of ["id", "slug"] as const) {
   if (new Set(parsed.map((job) => job[key])).size !== parsed.length) {
@@ -57,7 +58,8 @@ const postings = parsed.map((job) => {
     location: `${job.locations.join(" or ")} (${job.workplace})`,
     experience_level: job.experience_level, summary: job.summary,
     responsibilities: bullets("responsibilities"), requirements: bullets("requirements"),
-    interviewer_id: uuid(job.team === "Engineering" ? engineering.id : general.id),
+    // The first interview is always the recruiter screen.
+    interviewer_id: uuid(recruiter.id),
   };
 });
 
@@ -87,13 +89,12 @@ export async function seed(db: Db): Promise<boolean> {
 
 /** Once per database. A job whose interviewers were already chosen is left alone. */
 async function addRounds(t: Db): Promise<boolean> {
-  const { slug, interviewers } = THREE_ROUNDS;
   const [job] = await t.query<{ id: string }>(
     `update jobs set interview_rounds = $2 where slug = $1 and not exists (select 1 from job_interviewers where job_id = jobs.id) returning id`,
-    [slug, interviewers.length],
+    [THREE_ROUNDS, THREE_INTERVIEWERS.length],
   );
   if (!job) return false;
-  for (const [n, i] of interviewers.entries())
-    await t.query("insert into job_interviewers (job_id, round, interviewer_id) values ($1, $2, $3)", [job.id, n + 1, uuid(i.id)]);
+  for (const [n, i] of THREE_INTERVIEWERS.entries())
+    await t.query("insert into job_interviewers (job_id, round, interviewer_id) values ($1, $2, $3)", [job.id, n + 1, i]);
   return true;
 }

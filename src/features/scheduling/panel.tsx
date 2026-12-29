@@ -12,6 +12,7 @@ import { isPlaced } from "./events";
 import { PhoneForm } from "./forms";
 import type { HeldTime } from "./held-days";
 import { HeldTimes, Timeline } from "./progress";
+import { interviewerHabit, type Habit } from "./preferences";
 import { interviewsOf, interviewType, offerOf, openNotices, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
 import { sentFor, stepsOf, type Step } from "./timeline";
 import { zoneLabel } from "./zones";
@@ -62,8 +63,8 @@ export async function schedulingParts(applicationId: string): Promise<Scheduling
           </form>
         )}
         {await Promise.all(open.map(async (i) => {
-          const [slots, sent] = await Promise.all([slotsOf(db, i.id), sentFor(db, i)]);
-          return <InterviewCard key={i.id} i={i} slots={slots} steps={stepsOf(i, slots, sent, now)} now={now} />;
+          const [slots, sent, habit] = await Promise.all([slotsOf(db, i.id), sentFor(db, i), interviewerHabit(db, i.interviewer_id, i.interviewer_timezone)]);
+          return <InterviewCard key={i.id} i={i} habit={habit} slots={slots} steps={stepsOf(i, slots, sent, now)} now={now} />;
         }))}
         {!isLive.google() && <p className={s.mock}><MockLabel /> No Google key, so calendar events and emails are not real.</p>}
       </div>
@@ -105,7 +106,7 @@ function blocked(slots: Slot[], now: Date): HeldTime[] {
     ? open.map(({ id, starts_at, ends_at, status }) => ({ id, starts_at, ends_at, status })) : [];
 }
 
-function InterviewCard({ i, slots, steps, now }: { i: Interview; slots: Slot[]; steps: Step[]; now: Date }) {
+function InterviewCard({ i, habit, slots, steps, now }: { i: Interview; habit: Habit | null; slots: Slot[]; steps: Step[]; now: Date }) {
   const notices = openNotices(i);
   const title = headline(i);
   return (
@@ -118,6 +119,12 @@ function InterviewCard({ i, slots, steps, now }: { i: Interview; slots: Slot[]; 
       ))}
       <Timeline steps={steps} now={now} />
       <HeldTimes slots={blocked(slots, now)} />
+      {habit && i.status === "awaiting_candidate" && !offerOf(i) && (
+        <p className={`${s.sub} ${s.habit}`}>
+          <Icon name="clock" size={14} />
+          <span>{i.interviewer_name} chose the {habit.part} {habit.times} of the last {habit.of} times, so new suggestions lean that way. The candidate can still choose any free time.</span>
+        </p>
+      )}
       {i.status === "confirmed" && (
         <p className={s.sub}>
           {isPlaced(i.calendar_event_id) ? RSVP[i.candidate_rsvp] : "Sending the calendar invite"}

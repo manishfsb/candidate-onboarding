@@ -21,7 +21,8 @@ import { migrate, openLocal } from "@/lib/db";
 import { seedDemo } from "./helpers/demo";
 import { approve, deliver, lookup, readLink, readRequest, requestTerms, saveDraft, sign, upToDate, withdraw } from "@/features/offer/service";
 import { BLANKS, FIELDS, matchesTerms, template, Terms, wording, type LetterTerms } from "@/features/offer/letter";
-import { findEquity, findPay, payWarning, readPost, suggest } from "@/features/offer/job-post";
+import { checkReading } from "@/features/dashboard/job-text";
+import { findEquity, findPay, payNote, payWarning, readPost, suggest } from "@/features/offer/job-post";
 import snapshot from "@/lib/db/fixtures/niural-jobs.json";
 import { sha256 } from "@/lib/crypto";
 import { createElement } from "react";
@@ -153,7 +154,19 @@ test("require admin before reading the form and reject non-decimal salary input"
 
 const alex = { full_name: "Alex Example", email: "alex@example.com", title: "Designer" };
 test("the editable letter has every field once and the same words as the saved letter", () => {
-  const post = readPost({ id: "", location: "New York City", summary: "", responsibilities: [], requirements: [] });
+  const written = { id: "", location: "New York City", summary: "", responsibilities: [], requirements: [] };
+  // A job from the form keeps its pay in its own field.
+  expect(readPost({ ...written, pay: "$80,000 to $95,000 per year" }).pay).toMatchObject({ low: 80_000, high: 95_000, kind: "year" });
+  expect(readPost({ ...written, pay: "$25 an hour" }).pay).toMatchObject({ low: 25, kind: "hour" });
+  // Another currency, or a place with its own dollars: a person enters both.
+  for (const other of [{ pay: "CAD $100,000 per year" }, { pay: "€60,000 per year" }, { pay: "cad $100,000 per year" }, { pay: "$100,000 per year", location: "Edmonton (Hybrid)" }, { pay: "$100,000 per year" }]) {
+    const found = readPost({ ...written, location: "Remote", ...other });
+    expect(suggest(found)).toMatchObject({ base_salary: undefined, currency: undefined });
+    expect(payNote(found)).toContain(other.pay);
+    expect(payWarning(found, { base_salary: 100_000, pay_period: "year", currency: "CAD" })).toBeNull();
+  }
+  expect(readPost({ ...written, location: "Toronto", pay: "USD $100,000 per year" }).pay).toMatchObject({ high: 100_000 });
+  const post = readPost(written);
   const full = { ...terms, base_salary: 1234567.5, bonus: "A bonus.", equity: "Some equity.", custom_terms: "More terms." };
   for (const region of ["us", "other"] as const) {
     const html = renderToStaticMarkup(createElement(TermsForm, { terms: { ...full, region }, candidate: alex.full_name, title: "Designer", post, action: async () => "" }));
@@ -248,6 +261,33 @@ test("read pay from jobs written in the dashboard", () => {
   expect(pay("We pay $30 to $40 per hour.")).toMatchObject({ high: 40, kind: "hour" });
   for (const text of ["We raised $52M in our Series A.", "Pay clients: manage $200M+ in payroll.", "Competitive salary", "Handle $500 refunds."])
     expect(pay(text), text).toBeNull();
+});
+
+test("pay from a pasted job stays what it was, up to the offer", () => {
+  const nothing = { jobs: 1, title: null, team: null, location: null, experience: null, summary: [], responsibilities: [], requirements: [], nice_to_have: [] };
+  const offer = (line: string, answer: string, location = "New York") => {
+    const { pay } = checkReading({ ...nothing, pay: answer }, [line]).fields;
+    const post = readPost({ id: "new", location, summary: "", responsibilities: [], requirements: [], pay });
+    return { ...suggest(post), note: payNote(post), warning: payWarning(post, { base_salary: 1, pay_period: "year", currency: "USD" }) };
+  };
+  expect(offer("OTE $85K - $110K", "$85K - $110K")).toMatchObject({ base_salary: undefined, currency: "USD", compensation_structure: expect.stringContaining("on-target earnings are up to USD 110,000") });
+  expect(offer("Pay is $85K - $110K including commission.", "$85K - $110K").base_salary).toBeUndefined();
+  expect(offer("On target earnings $85K - $110K", "$85K - $110K")).toMatchObject({ base_salary: undefined, compensation_structure: expect.stringContaining("on-target earnings") });
+  for (const line of ["Total compensation $85K - $110K", "Yearly earnings of $110K", "Pay package: $110K", "$110K including bonus"])
+    expect(offer(line, line.match(/\$.*K/)![0]).base_salary, line).toBeUndefined();
+  expect(offer("$5,000 per month", "$5,000").base_salary).toBeUndefined();
+  expect(offer("$20 - $25 per hour", "$20 - $25")).toMatchObject({ base_salary: 25, pay_period: "hour" });
+  expect(offer("$80,000 to $95,000", "$80,000 to $95,000")).toMatchObject({ base_salary: 95000, currency: "USD" });
+  for (const line of ["CAD $80,000 to $95,000 per year", "C$80,000 to C$95,000", "$80,000 to $95,000 CAD", "€60,000 - €70,000", "Salary: 90,000 NPR"])
+    expect(offer(line, line, "Toronto"), line).toMatchObject({ base_salary: undefined, currency: undefined, note: expect.stringContaining("Enter the base pay and the currency"), warning: null });
+  // Claude left the currency out.
+  for (const line of ["$80,000 to $95,000 CAD", "$80,000 to $95,000 CAD per year", "CAD $80,000 to $95,000", "$80,000 to $95,000 Canadian dollars", "$80,000 to $95,000. All amounts in CAD."])
+    for (const answer of ["$80,000 to $95,000", "80,000", "95,000"])
+      expect(offer(line, answer, "Toronto"), `${line} / ${answer}`).toMatchObject({ base_salary: undefined, currency: undefined });
+  for (const answer of ["$80,000 to $95,000", "80,000", "95,000"]) expect(offer("C$80,000 to C$95,000", answer, "Toronto").base_salary, answer).toBeUndefined();
+  // Other money in the job does not make the pay foreign.
+  expect(suggest(readPost({ id: "new", location: "New York", summary: "", responsibilities: ["Check €5,000 refunds", "Draw parts in CAD"], requirements: [], pay: "$80K - $95K" })))
+    .toMatchObject({ base_salary: 95000, currency: "USD" });
 });
 
 test("a bonus or an unclear amount never becomes base pay", () => {

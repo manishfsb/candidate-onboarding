@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
+import { signOut } from "@/features/signin/actions";
 import type { Role } from "./candidates";
 import { Icon, JobIcon } from "./icons";
 import styles from "./navigation.module.css";
@@ -17,7 +18,7 @@ const pages = [
   ["/admin/settings", "settings", "Settings"],
 ] as const;
 
-export function AdminNavigation({ roles }: { roles: Role[] }) {
+export function AdminNavigation({ roles, user }: { roles: Role[]; user: string }) {
   const path = usePathname();
   const roleId = useSearchParams().get("role");
   const [collapsed, setCollapsed] = useState(false);
@@ -38,12 +39,12 @@ export function AdminNavigation({ roles }: { roles: Role[] }) {
     <div className={styles.rail} data-open={open} data-folded={collapsed} onKeyDown={e => { if (e.key === "Escape") close(); }}>
       <div className={styles.mobileBar}>
         <button aria-label="Open navigation" aria-expanded={open} onClick={() => setOpen(true)}><Icon name="menu" /></button>
-        <strong>admin</strong>
+        <strong>{user}</strong>
       </div>
       {open && <button className={styles.overlay} aria-label="Dismiss navigation" onClick={close} />}
       <aside>
         <div className={styles.account}>
-          <span><Icon name="user" size={21} /></span><strong>admin</strong>
+          <span><Icon name="user" size={21} /></span><strong>{user}</strong>
           <button className={styles.desktop} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             onClick={() => setCollapsed(!collapsed)}><Icon name="sidebar" /></button>
           <button className={styles.mobile} aria-label="Close navigation" onClick={close}><Icon name="x"/></button>
@@ -53,6 +54,11 @@ export function AdminNavigation({ roles }: { roles: Role[] }) {
             aria-label={label} aria-current={path === href ? "page" : undefined}>
             <Icon name={name}/><span>{label}</span>
           </Link>)}
+          {/* The public site has no way back to here, so it opens in its own tab. */}
+          <a href="/careers" target="_blank" rel="noreferrer" onClick={close} title="Careers page (opens in a new tab)"
+            aria-label="Careers page (opens in a new tab)">
+            <Icon name="globe"/><span>Careers page</span><i className={styles.away}><Icon name="external" size={14}/></i>
+          </a>
         </nav>
         <div className={styles.jobHeading}>
           <h2>Your jobs</h2>
@@ -78,6 +84,9 @@ export function AdminNavigation({ roles }: { roles: Role[] }) {
           aria-expanded={showAll} aria-label={toggleLabel} onClick={() => setShowAll(!showAll)}>
           <span>{toggleLabel}</span><Icon name="down" size={14}/>
         </button>}
+        <form action={signOut} className={styles.logOut}>
+          <button title="Log out" aria-label="Log out"><Icon name="logout"/><span>Log out</span></button>
+        </form>
       </aside>
     </div>
   );

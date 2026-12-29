@@ -1,0 +1,60 @@
+.paste { margin-bottom: 22px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.row button { display: inline-flex; align-items: center; gap: 7px; }
+.row p { color: var(--sub); font-size: 13px; }
+.paste details { border-top: 1px solid var(--line); padding-top: 14px; font-size: 13px; }
+.none { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 14px; font-size: 13px; font-weight: 550; }
+.paste summary { cursor: pointer; font-weight: 550; }
+.paste ul { max-height: 260px; overflow-y: auto; margin-top: 8px; padding-left: 20px; list-style: disc; color: var(--sub); }
+.paste li { margin-bottom: 4px; }
+.missing { margin-left: 4px; border-radius: 6px; padding: 2px 7px; background: #fff0d2; color: #7a4f00; font-size: 12px; font-style: normal; font-weight: 550; }
+.source { color: var(--sub); font-size: 12px; font-weight: 400; }
+.source .missing { margin: 0 4px 0 0; }
+.fields { align-items: start; }
+.already { display: grid; gap: 8px; border-radius: 10px; padding: 14px 16px; background: #fff0d2; color: #7a4f00; font-size: 14px; }
+.already p { display: flex; align-items: center; gap: 8px; }
+.already ul { padding-left: 24px; }
+.already a { text-decoration: underline; }
+.already .second { display: flex; align-items: center; gap: 8px; font-weight: 550; }
+.already .second input { width: auto; }
+/* Always on the page for screen readers, but without a gap while it is empty. */
+.notice:empty { position: absolute; }
+.hint, .why { color: var(--sub); font-size: 13px; }
+.why { display: grid; gap: 8px; margin-top: 10px; line-height: 1.45; }
+.why summary { cursor: pointer; }
+.why ul { margin-top: 6px; padding-left: 20px; list-style: disc; }
+
+/* The preview: a bar of the dashboard above the careers page. */
+.bar {
+  position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 12px 20px; padding: 14px var(--pad); background: white; border-bottom: 1px solid var(--line);
+}
+.bar h1 { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 650; }
+.bar h1:focus { outline: none; }
+.bar > div:first-child p { color: var(--sub); font-size: 13px; }
+.bar > div:first-child span { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; }
+.bar p[role=alert] { flex-basis: 100%; color: #ab2437; }
+.bar > .notice:not(:empty) { flex-basis: 100%; }
+/* The width and text size that the careers page has outside the dashboard. */
+.site { max-width: 64rem; margin: 24px auto; padding: 2rem 1rem; border-radius: 16px; background: white; color: #1c1c1a; font-size: 1rem; line-height: 1.5; letter-spacing: normal; }
+.inert { cursor: default; }
+.inert:hover { background: var(--blue); }
+.part { position: relative; }
+.shown > * + * { margin-top: .75rem; }
+.shown[data-writing] { opacity: .6; }
+.pen {
+  position: absolute; top: 0; left: 100%; display: grid; place-items: center; width: 32px; height: 32px; margin-left: 4px;
+  border: 1px solid #dce2ed; border-radius: 9px; background: white; color: #2d51c8;
+}
+/* In the blue box, the pen stays next to the words and away from "Apply now". */
+.part[data-short] { width: fit-content; max-width: 100%; padding-right: 40px; }
+.part[data-short] .pen { top: 50%; left: auto; right: 0; transform: translateY(-50%); }
+.pen:hover { background: #e8efff; }
+.same { color: #606d83; font-size: 13px; }
+.inPlace { margin-block: 4px 12px; padding: 16px; font-size: 14px; line-height: 1.45; color: #192439; }
+.inPlace :is(input, textarea) { font-size: 14px; }
+@media (max-width: 1100px) {
+  .site { margin-inline: 12px; }
+  .part { padding-right: 40px; }
+  .pen { left: auto; right: 0; }
+}

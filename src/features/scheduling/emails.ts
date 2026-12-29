@@ -1,5 +1,6 @@
+import { joinLink } from "@/features/interview/join";
 import { config, isLive } from "@/lib/config";
-import { clocksDiffer, formatTime, outsideHours } from "./availability";
+import { clocksDiffer, formatTime, formatToday, outsideHours } from "./availability";
 import { adjustmentsOf, interviewType, offerOf, type Interview, type TimeRequest } from "./store";
 import { zonePlace } from "./zones";
 
@@ -21,8 +22,10 @@ export function compose(input: {
   quote?: string;
   button: { label: string; url: string };
   after?: string[];
+  /** A smaller button below the text, for a page that matters less than the main one. */
+  second?: { label: string; url: string };
 }) {
-  const { subject, name, before, times = [], quote, button, after = [] } = input;
+  const { subject, name, before, times = [], quote, button, after = [], second } = input;
   const greeting = `Hi ${name.trim().split(/\s+/, 1)[0]},`;
   const signature = "The Niural Recruiting Team";
   const p = (text: string) => `<p style="margin:0 0 16px">${bold(escape(text))}</p>`;
@@ -32,14 +35,16 @@ export function compose(input: {
       greeting, ...before,
       ...(quote ? [`"${quote}"`] : []),
       ...(times.length ? [times.map((t) => `- ${t}`).join("\n")] : []),
-      `${button.label}: ${button.url}`, ...after, `--\n${signature}`,
+      `${button.label}: ${button.url}`, ...after, ...(second ? [`${second.label}: ${second.url}`] : []), `--\n${signature}`,
     ].map(plain).join("\n\n"),
     html: `<div style="max-width:560px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#171631">
 ${p(greeting)}${before.map(p).join("")}${
       quote ? `<blockquote style="margin:0 0 16px;padding:8px 14px;border-left:3px solid #c9c2f5;color:#48455f;white-space:pre-wrap">${escape(quote)}</blockquote>` : ""
     }${times.length ? `<ul style="margin:0 0 20px;padding-left:20px">${times.map((t) => `<li style="margin:4px 0">${escape(t)}</li>`).join("")}</ul>` : ""}
 <p style="margin:0 0 20px"><a href="${escape(button.url)}" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#4b3bd1;color:#ffffff;text-decoration:none;font-weight:bold">${escape(button.label)}</a></p>
-${after.map(p).join("")}<p style="margin:24px 0 0;padding-top:14px;border-top:1px solid #e1deec;color:#4b3bd1;font-size:13px;font-weight:bold;letter-spacing:.02em">${signature}</p></div>`,
+${after.map(p).join("")}${
+      second ? `<p style="margin:0 0 16px"><a href="${escape(second.url)}" style="display:inline-block;padding:6px 12px;border:1px solid #c9c2f5;border-radius:6px;color:#4b3bd1;font-size:13px;text-decoration:none;font-weight:bold">${escape(second.label)}</a></p>` : ""
+    }<p style="margin:24px 0 0;padding-top:14px;border-top:1px solid #e1deec;color:#4b3bd1;font-size:13px;font-weight:bold;letter-spacing:.02em">${signature}</p></div>`,
   };
 }
 
@@ -105,6 +110,38 @@ export function nudgeEmail(i: Interview) {
       : `You have not chosen times for your ${roundName(i)} with ${i.interviewer_name} yet. It takes less than a minute.`],
     button: { label: offered ? "Choose one" : "Choose times", url: candidateLink(i) },
     after: ["If none of the times work, you can tell us on the same page."],
+  });
+}
+
+/** Before a booked interview. `dayBefore` = there is still time to answer the invite. `refused` = no recording. */
+export function soonEmail(i: Interview, at: Date, who: "candidate" | "interviewer", { dayBefore = false, refused = false, toRecruiter = false } = {}) {
+  const zone = who === "interviewer" ? i.interviewer_timezone : i.candidate_timezone ?? i.interviewer_timezone;
+  // Two hours before is nearly always the same day. Shortly after midnight it is not, and then the date is clearer.
+  const today = formatToday(at, zone);
+  const [inSubject, inText] = today ? [` ${today}`, strong(today)] : [`, ${formatTime(at, zone)}`, `on ${strong(formatTime(at, zone))}`];
+  if (who === "interviewer") return compose({
+    subject: `Reminder: interview with ${i.candidate_name}${inSubject}`,
+    name: i.interviewer_name,
+    before: [`Your ${roundName(i)} with ${strong(i.candidate_name)} for the ${i.job_title} role is ${inText}.`],
+    button: { label: "Join on Google Meet", url: joinLink(i.meet_link!, i.interviewer_email) },
+    after: [
+      ...adjustmentLines(i, toRecruiter),
+      ...(refused ? [`${strong(`${i.candidate_name} does not want to be recorded.`)} No notetaker joins. Please do not record the call.`]
+        : isLive.notetaker() ? [`The notetaker, ${strong("Fireflies")}, asks to join. Tell ${i.candidate_name.split(" ")[0]} before you let it in.`] : []),
+    ],
+    second: { label: "Open your plan and review form", url: `${config.appUrl()}/interview/feedback/${i.interviewer_token}` },
+  });
+  return compose({
+    subject: `Reminder: your ${i.job_title} interview${inSubject}`,
+    name: i.candidate_name,
+    before: [`Your ${strong(`${minutes}-minute`)} video ${roundName(i)} with ${strong(i.interviewer_name)} for the ${i.job_title} role is ${inText}.`],
+    button: dayBefore ? { label: "See your interview", url: candidateLink(i) } : { label: "Join on Google Meet", url: i.meet_link! },
+    after: [
+      ...(dayBefore && i.candidate_rsvp === "needs_action" ? ["You have not answered the calendar invite yet. Please answer Yes there, so we know that you are coming."] : []),
+      ...(dayBefore ? notetakerNotice("You can turn it off on your interview page.", refused) : []),
+      `If something came up, write to us on ${dayBefore ? "the same" : "your interview"} page.`,
+    ],
+    second: dayBefore ? undefined : { label: "Open your interview page", url: candidateLink(i) },
   });
 }
 

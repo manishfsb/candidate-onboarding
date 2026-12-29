@@ -46,6 +46,16 @@ async function undone(fn: (t: Db) => Promise<void>) {
 const statusOf = async (t: Db, id: string) =>
   (await t.query<{ status: Status }>("select status from applications where id = $1", [id]))[0].status;
 
+it("adds the newest columns to a database that already has the older ones", async () => {
+  const old = await openLocal();
+  await migrate(old);
+  await old.query("alter table jobs drop column ai_fields");
+  await old.query("delete from app_migrations where name = '20261228190000_job_ai_fields.sql'");
+  await migrate(old);
+  const columns = await old.query<{ name: string }>("select column_name as name from information_schema.columns where table_name = 'jobs'");
+  expect(columns.map(({ name }) => name)).toEqual(expect.arrayContaining(["pay", "why_niural", "ai_fields"]));
+});
+
 describe("database", () => {
   it("can be set up twice without changing anything", async () => {
     await migrate(db);

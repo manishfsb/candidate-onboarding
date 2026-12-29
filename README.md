@@ -16,8 +16,8 @@ npm run dev
 
 There are two separate areas:
 
-- **Hiring dashboard:** http://localhost:3000. Choose who to be and enter your `ADMIN_PASSWORD`. It stays closed until that is set. Admin and Dana, the recruiter, open the full dashboard. Rachel and Marcus open a page with only their own interviews: what waits for them, what is booked with suggested questions, and what is done. This is a demo sign-in: everyone shares one password, so it does not prove who someone is. A sign-in lasts 12 hours, or 30 days with "Remember me". Changing the password signs everyone out. The Google button is a placeholder and says so when clicked.
-- **Careers pages:** http://localhost:3000/careers. Open to everyone, with no links to the dashboard. The sign-in page links here.
+- **Hiring dashboard:** http://localhost:3000. Choose who to be and enter your `ADMIN_PASSWORD`. It stays closed until that is set. Dana, the admin and recruiter, opens the full dashboard. Rachel, the technical interviewer, and Marcus, the hiring manager, open a page with only their own interviews: what waits for them, what is booked with suggested questions, and what is done. This is a demo sign-in: everyone shares one password, so it does not prove who someone is. A sign-in lasts 12 hours, or 30 days with "Remember me". Changing the password signs everyone out. The Google button is a placeholder and says so when clicked.
+- **Careers pages:** http://localhost:3000/careers. Open to everyone, with no links to the dashboard.
 
 Useful to know:
 
@@ -25,6 +25,24 @@ Useful to know:
 - With `DATABASE_URL` set, run `npm run db:setup` to create the tables, the resume storage and 33 open roles. Repeat runs add only missing roles and keep your edits.
 - `npm run db:reset-local` deletes the local database. Stop the app first.
 - `npm run check` runs the type check, lint, tests and build.
+
+## Creating a job
+
+The recruiter pastes a job description or fills in the form, looks at the careers page as it will be, and publishes from there. Nothing is saved or public before that.
+
+| Step | Done by | Person decides |
+|---|---|---|
+| Sort a pasted text into the fields | Claude points at lines, code copies them word for word | The recruiter fills the gaps, which are marked |
+| Find a job that is already open | Rule: same title and place | The recruiter can publish a second opening |
+| Start with three interviews: recruiter, product, engineering | Rule | The recruiter can change people and rounds |
+| Add "About Niural" | Rule: the same text on every job | - |
+| Write "Why Niural" for the role | Claude writes it from the job, code checks numbers and promises. A pasted one is kept | The recruiter edits it on the preview |
+| Publish | - | The recruiter, on the preview |
+
+If Claude fails twice, a standard "Why Niural" is used and marked. Reloading the page loses a draft that is not published.
+
+- Run `npm test -- tests/job-text.test.ts tests/why-niural.test.ts` for the rules and the fallback.
+- Run `npm run eval:jobs` and `npm run eval:why` to check Claude's answers. They need a key and cost a few cents.
 
 ## Interview scheduling
 

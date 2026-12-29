@@ -46,7 +46,15 @@ export async function dropSummary(db: Db, interviewId: string) {
     `update interviews i set decision_summary = null from interviews changed
      where changed.id = $1 and i.application_id = changed.application_id and i.round >= changed.round returning i.id`, [interviewId]);
   await db.query("delete from interview_steps where step = 'summary' and interview_id = any($1::uuid[])", [rows.map((row) => row.id)]);
-  // Later plans build on this round too. One that the interviewer changed or was already emailed stays as it is.
+}
+
+/**
+ * The transcript or what Claude read in it changed. Later plans build on it, so they are drafted again. Feedback
+ * alone does not get here, because no plan may depend on it.
+ */
+export async function transcriptChanged(db: Db, interviewId: string) {
+  await dropSummary(db, interviewId);
+  // One that the interviewer changed or was already emailed stays as it is.
   const later = await db.query<{ id: string }>(
     `update interviews i set guide = i.guide || '{"outdated": true}' from interviews changed
      where changed.id = $1 and i.application_id = changed.application_id and i.round > changed.round and i.status in ('confirmed', 'awaiting_candidate', 'awaiting_interviewer')

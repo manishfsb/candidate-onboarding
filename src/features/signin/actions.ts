@@ -4,23 +4,23 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { checkPassword, dashboardPath, INTERVIEWER_HOME, newSession, SESSION_COOKIE, type Profile } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { listPeople, roleOf } from "./people";
+import { ADMIN, listInterviewers } from "./people";
 
 export type SignInState = { error: string; profile: string } | null;
 
 export async function signIn(_previous: SignInState, form: FormData): Promise<SignInState> {
   const chosen = String(form.get("profile") ?? "");
   if (!checkPassword(String(form.get("password") ?? ""))) return { error: "That password is not right.", profile: chosen };
-  let profile: Profile | undefined;
-  if (chosen !== "admin") {
-    const everyone = await getDb().then(listPeople).catch((error) => {
+  let profile: Profile = { id: ADMIN.id, role: "recruiter" };
+  if (chosen !== ADMIN.id) {
+    const interviewers = await getDb().then(listInterviewers).catch((error) => {
       console.error("Could not look up the profile:", error instanceof Error ? error.message : error);
       return null;
     });
-    if (!everyone) return { error: "We could not open this profile just now. Try again in a minute, or choose Admin.", profile: chosen };
-    const person = everyone.find((p) => p.id === chosen);
-    if (!person) return { error: "Choose who you are.", profile: "admin" };
-    profile = { id: person.id, role: await roleOf(person, everyone) };
+    if (!interviewers) return { error: "We could not open this profile just now. Try again in a minute, or choose Dana.", profile: chosen };
+    const person = interviewers.find((p) => p.id === chosen);
+    if (!person) return { error: "Choose who you are.", profile: ADMIN.id };
+    profile = { id: person.id, role: "interviewer" };
   }
   const remember = form.get("remember") === "on";
   const session = newSession(remember, profile);
@@ -32,7 +32,7 @@ export async function signIn(_previous: SignInState, form: FormData): Promise<Si
     // Without an age, the browser forgets the cookie when it closes.
     ...(remember && { maxAge: session.seconds }),
   });
-  redirect(profile?.role === "interviewer" ? INTERVIEWER_HOME : dashboardPath(form.get("next")));
+  redirect(profile.role === "interviewer" ? INTERVIEWER_HOME : dashboardPath(form.get("next")));
 }
 
 export async function signOut() {

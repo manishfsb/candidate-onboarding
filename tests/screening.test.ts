@@ -601,6 +601,11 @@ describe("score arithmetic", () => {
       ["required", "must have a payroll license"], ["bonus", "SQL preferred;"],
     ]);
     expect(kinds("Payroll experience is a strong plus").map(([kind]) => kind)).toEqual(["bonus"]);
+    // The recruiter put these in the requirements. The words are about the work.
+    for (const text of ["Experience managing employee bonus payments", "Works with our preferred vendors", "Experience administering preferred pricing programs"])
+      expect(kinds(text).map(([kind]) => kind), text).toEqual(["required"]);
+    for (const text of ["German is a bonus", "German would be considered a bonus", "Bonus if you know German", "Bonus: German", "Bonus points for German", "German (bonus)", "Knowing SQL would be a nice bonus"])
+      expect(kinds(text).map(([kind]) => kind), text).toEqual(["bonus"]);
   });
 
   it("says why a rating without evidence was lowered, and what is missing", async () => {

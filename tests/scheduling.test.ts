@@ -21,6 +21,7 @@ import { InterviewerView } from "@/features/scheduling/interviewer-view";
 import { runSchedulingJobs } from "@/features/scheduling/jobs";
 import { openTimes, reviewOf } from "@/features/scheduling/open-times";
 import { schedulingParts } from "@/features/scheduling/panel";
+import { habitOf, votesOf } from "@/features/scheduling/preferences";
 import { check } from "@/features/scheduling/reading";
 import { approveTime, askForTime, declineTimes, bookByPhone, giveUpTime, keepBooked, moveTime, offerTimes, pickTime, ScheduleError, sendTimes, withdrawApplication } from "@/features/scheduling/respond";
 import { heldDays } from "@/features/scheduling/held-days";
@@ -2910,6 +2911,141 @@ describe("when plans change", () => {
     });
   });
 
+  describe("reminders before the interview", () => {
+    /** Moves the booked interview to this many hours from now, and the booking itself to `ago` hours ago. */
+    const startsInHours = async (i: Interview, hours: number, ago = 48) => {
+      await db.query(
+        `update interview_slots set starts_at = now() + make_interval(secs => $2), ends_at = now() + make_interval(secs => $2 + 2700)
+         where interview_id = $1 and status = 'confirmed'`, [i.id, hours * 3600]);
+      const { requests } = await current(3);
+      const at = new Date(Date.now() - ago * HOUR).toISOString();
+      await db.query("update interviews set requests = $2 where id = $1", [i.id, JSON.stringify(requests.map((r) => ({ ...r, at })))]);
+    };
+    const reminders = () => mails("soon:%");
+
+    it("reminds the candidate a day before, and both two hours before, once each", async () => {
+      const { i } = await booked();
+      await startsInHours(i, 25);
+      await runSchedulingJobs();
+      expect(await reminders()).toEqual([]);
+      await startsInHours(i, 23.9);
+      await runSchedulingJobs();
+      await runSchedulingJobs();
+      expect(await reminders()).toMatchObject([{ recipient: "priya.nair@example.com", body: expect.stringMatching(/not answered the calendar invite[\s\S]*something came up/) }]);
+      await startsInHours(i, 2.1);
+      await runSchedulingJobs();
+      expect(await reminders()).toHaveLength(1);
+      await startsInHours(i, 1.9);
+      await runSchedulingJobs();
+      await runSchedulingJobs();
+      const sent = await reminders();
+      expect(sent.map((m) => m.recipient).sort()).toEqual(["priya.nair@example.com", "priya.nair@example.com", "rachel.stone@example.com"]);
+      expect(sent.at(-2)!.body).toContain("Join on Google Meet: https://meet.example.com/x");
+      expect(sent.at(-1)!.body).toContain(`/interview/feedback/${i.interviewer_token}`);
+    });
+
+    it("says today only on the reader's own day, and puts the page behind a small button", async () => {
+      const { soonEmail } = await import("@/features/scheduling/emails");
+      const { i } = await booked();
+      const candidate = { ...i, meet_link: "https://meet.example.com/x", candidate_timezone: "Asia/Kathmandu" };
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-12T16:30:00Z") });
+      try {
+        // 1:30 PM on Tuesday in New York is 12:15 AM on Wednesday in Kathmandu.
+        const at = new Date("2027-01-12T18:30:00Z");
+        const [to, from] = (["candidate", "interviewer"] as const).map((who) => soonEmail(candidate, at, who));
+        expect(from.subject).toBe(`Reminder: interview with ${i.candidate_name} today at 1:30 PM EST`);
+        expect(from.text).toContain("role is today at 1:30 PM EST.");
+        expect(to.subject).toMatch(/interview, Wednesday, January 13 at 12:15 AM/);
+        expect(to.text).toContain("role is on Wednesday, January 13");
+        for (const [mail, label, path] of [[to, "Open your interview page", `/interview/${i.candidate_token}`], [from, "Open your plan and review form", `/interview/feedback/${i.interviewer_token}`]] as const) {
+          expect(mail.text).toMatch(new RegExp(`${label}: \\S+${path}`));
+          // The address is only behind the button.
+          expect(mail.html.split(path)).toHaveLength(2);
+          expect(mail.html).toMatch(new RegExp(`href="[^"]+${path}"[^>]*>${label}<`));
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("never gives one person the private page of the other", async () => {
+      const { i } = await booked();
+      await startsInHours(i, 1);
+      await runSchedulingJobs();
+      const [candidate, interviewer] = await reminders();
+      expect(candidate.body).not.toContain(i.interviewer_token);
+      expect(interviewer.body).not.toContain(i.candidate_token);
+    });
+
+    it("reminds again when the interview moves, and not about the old time", async () => {
+      const { i, slot } = await booked();
+      await startsInHours(i, 1);
+      await runSchedulingJobs();
+      expect(await reminders()).toHaveLength(2);
+      const [other] = await db.query<{ id: string }>(
+        "insert into interview_slots (interview_id, interviewer_id, starts_at, ends_at, status, hold_event_id) select interview_id, interviewer_id, now() + interval '30 hours', now() + interval '31 hours', 'released', null from interview_slots where id = $1 returning id", [slot.id]);
+      await db.query("update interview_slots set status = 'released' where id = $1", [slot.id]);
+      await db.query("update interview_slots set status = 'confirmed' where id = $1", [other.id]);
+      await runSchedulingJobs();
+      expect(await reminders()).toHaveLength(2);
+      await startsInHours(i, 1);
+      await runSchedulingJobs();
+      expect(await reminders()).toHaveLength(4);
+    });
+
+    it("stays quiet after a No, a cancellation, a withdrawal, and just before or after the start", async () => {
+      const { i } = await booked();
+      await startsInHours(i, 1);
+      google.answer = "declined";
+      await runSchedulingJobs();
+      Object.assign(google, { answer: "accepted", host: "declined" });
+      await runSchedulingJobs();
+      google.host = "accepted";
+      await startsInHours(i, 0.1);
+      await runSchedulingJobs();
+      await startsInHours(i, -0.1);
+      await runSchedulingJobs();
+      await startsInHours(i, 1);
+      await withdrawApplication(db, i.candidate_token, "");
+      await runSchedulingJobs();
+      expect(await reminders()).toEqual([]);
+    });
+
+    it("skips the day-before reminder when it was only just booked, and when it is far too late for it", async () => {
+      const { i } = await booked();
+      await startsInHours(i, 23.5, 1);
+      await runSchedulingJobs();
+      await startsInHours(i, 12);
+      await runSchedulingJobs();
+      expect(await reminders()).toEqual([]);
+      await startsInHours(i, 1, 0.5);
+      await runSchedulingJobs();
+      expect(await reminders()).toHaveLength(2);
+    });
+
+    it("tells the interviewer not to record someone who refused", async () => {
+      const { i } = await booked();
+      await db.query("insert into interview_steps (interview_id, step, done_at) values ($1, 'no_recording', now())", [i.id]);
+      await startsInHours(i, 1);
+      await runSchedulingJobs();
+      const [candidate, interviewer] = await reminders();
+      expect(interviewer.body).toMatch(/does not want to be recorded/);
+      expect(candidate.body).not.toMatch(/notetaker|record/i);
+    });
+
+    it("tries again after Gmail fails, and shows the reminders in the recruiter's timeline", async () => {
+      const { i } = await booked();
+      await startsInHours(i, 1);
+      sendEmail.mockImplementationOnce(async () => { throw new Error("Gmail returned 500"); });
+      await runSchedulingJobs();
+      await runSchedulingJobs();
+      expect(await reminders()).toHaveLength(2);
+      const now = await current(3);
+      const labels = stepsOf(now, await slotsOf(db, i.id), await sentFor(db, now), new Date()).map((s) => s.label);
+      expect(labels).toEqual(expect.arrayContaining(["Reminder sent", "Reminded Rachel"]));
+    });
+  });
+
   describe("a No in the invite", () => {
     it("sends the candidate a link once, and keeps the booking", async () => {
       await booked();
@@ -3195,5 +3331,96 @@ describe("when plans change", () => {
     }
     expect(all.length).toBeGreaterThanOrEqual(21);
     for (const [n, time] of all.entries()) expect(all.slice(n + 1).some((o) => overlaps(o, time))).toBe(false);
+  });
+});
+
+describe("the hours an interviewer usually chooses", () => {
+  const at = (hour: number, n = 1) => atClock(day(n), hour * 60, NY)!;
+  const sent = (n: number) => new Date(Date.UTC(2026, 0, n)).toISOString();
+  /** The candidate sent these hours, and the interviewer said yes to `approved`, on day `n`. */
+  const picked = (hours: number[], approved?: number, n = 1) => ({ from: "candidate", picked: true, at: sent(1), proposed: hours.map((h) => at(h).toISOString()),
+    ...(approved && { approved: { start: at(approved).toISOString(), at: sent(n) } }) }) as never;
+  const gaveOn = (n: number, ...hours: number[]) => ({ from: "interviewer", offered: true, at: sent(n), proposed: hours.map((h) => at(h).toISOString()) }) as never;
+  const gave = (...hours: number[]) => gaveOn(1, ...hours);
+
+  it("counts only real choices", () => {
+    const votes = (...requests: never[]) => votesOf(requests, NY);
+    expect(votes(picked([10, 14, 15], 14))).toEqual(["afternoon"]);
+    // Only afternoons to choose from, or never confirmed.
+    expect(votes(picked([13, 14, 15], 14))).toEqual([]);
+    expect(votes(picked([10, 14, 15]))).toEqual([]);
+    expect(votes(gave(9, 14, 15))).toEqual(["mixed"]);
+    // Noon is the afternoon, on the interviewer's clock.
+    expect(votes(gave(12))).toEqual(["afternoon"]);
+    expect(votesOf([gave(14)], "America/Los_Angeles")).toEqual(["morning"]);
+  });
+
+  it("puts the latest choice first, whichever interview it was for", () => {
+    expect(votesOf([gaveOn(3, 14), gaveOn(9, 9), picked([10, 14], 14, 6)], NY)).toEqual(["morning", "afternoon", "afternoon"]);
+    // Ten afternoons first, then ten mornings for interviews that were created earlier.
+    const later = Array.from({ length: 10 }, (_, n) => gaveOn(15 + n, 9));
+    const earlier = Array.from({ length: 10 }, (_, n) => gaveOn(1 + n, 14));
+    expect(habitOf(votesOf([...earlier, ...later], NY))).toEqual({ part: "morning", times: 10, of: 10 });
+  });
+
+  it("counts a yes from the interviewer, not a booking that the recruiter made by phone", async () => {
+    const i = await offered();
+    const starts = [at(10, 6), at(14, 6), at(15, 7)].map((d) => d.toISOString());
+    await sendTimes(db, i.candidate_token, starts, NY);
+    await bookByPhone(db, i.id, day(6), "14:00");
+    expect((await active(i, "confirmed")).map((s) => s.starts_at.toISOString())).toEqual([starts[1]]);
+    expect(votesOf((await current(3)).requests, NY)).toEqual([]);
+
+    const j = await offered(4);
+    await sendTimes(db, j.candidate_token, [at(10, 8), at(14, 8), at(15, 9)].map((d) => d.toISOString()), NY);
+    const yes = (await active(j, "awaiting_interviewer")).find((s) => clock(s.starts_at, NY).minutes === 14 * 60)!;
+    await approveTime(db, j.interviewer_token, yes.id);
+    expect(votesOf((await current(4)).requests, NY)).toEqual(["afternoon"]);
+  });
+
+  it("needs enough choices that point one way, and follows a change of habit", () => {
+    const [m, a] = ["morning", "afternoon"] as const;
+    expect(habitOf([a, a])).toBeNull();
+    expect(habitOf([a, a, a])).toEqual({ part: a, times: 3, of: 3 });
+    expect(habitOf([a, a, a, m])).toEqual({ part: a, times: 3, of: 4 });
+    expect(habitOf([a, a, "mixed"])).toBeNull();
+    expect(habitOf([a, m, a, m])).toBeNull();
+    expect(habitOf([...Array(10).fill(m), ...Array(30).fill(a)])).toEqual({ part: m, times: 10, of: 10 });
+  });
+
+  it("leans the suggestions that way, keeps one of the others, and tells the recruiter", async () => {
+    const parts = async (i: Interview) => (await active(i)).map((s) => (clock(s.starts_at, NY).minutes < 720 ? "morning" : "afternoon"));
+    const before = await offered(3);
+    expect((await parts(before)).filter((p) => p === "morning").length).toBeGreaterThan(1);
+    expect(await scheduling(3)).not.toContain("lean that way");
+    await db.query("update interviews set requests = $2, status = 'cancelled' where id = $1", [before.id, JSON.stringify([gave(13, 14), gave(15), gave(14, 16)])]);
+    await db.query("update interview_slots set status = 'released' where interview_id = $1", [before.id]);
+    const after = await offered(4);
+    expect(after.interviewer_id).toBe(before.interviewer_id);
+    const found = await parts(after);
+    expect(found).toHaveLength(5);
+    expect(found.filter((p) => p === "morning")).toHaveLength(1);
+    expect(await scheduling(4)).toMatch(/Rachel Stone chose the afternoon 3 of the last 3 times/);
+    // The candidate can still choose any morning.
+    expect((await openTimes(db, after)).soon.some((b) => clock(b.start, NY).minutes < 720)).toBe(true);
+  });
+
+  it("finds the one other time on whichever day has it", () => {
+    const days = businessDays(new Date(), 5, NY);
+    // The day that would have the morning is busy until noon.
+    for (let busyDay = 0; busyDay < 5; busyDay++) {
+      const busy = [{ start: atClock(days[busyDay], 0, NY)!, end: atClock(days[busyDay], 12 * 60, NY)! }];
+      const picks = spread(freeTimes({ days, timezone: NY, busy }), 5, NY, "afternoon");
+      expect(picks).toHaveLength(5);
+      expect(picks.filter((t) => clock(t.start, NY).minutes < 720)).toHaveLength(1);
+      expect(new Set(picks.map((t) => clock(t.start, NY).day)).size).toBe(5);
+      expect(picks.some((t, n) => picks.some((o, m) => m !== n && overlaps(t, o)))).toBe(false);
+    }
+  });
+
+  it("still suggests mornings when nothing else is free", () => {
+    const days = businessDays(new Date(), 3, NY);
+    const busy = days.map((d) => ({ start: atClock(d, 12 * 60, NY)!, end: atClock(d, 17 * 60, NY)! }));
+    expect(spread(freeTimes({ days, timezone: NY, busy }), 5, NY, "afternoon")).toHaveLength(5);
   });
 });

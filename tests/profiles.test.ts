@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as letterRoute } from "@/app/api/admin/offers/[id]/letter/route";
@@ -7,10 +8,10 @@ import { GET as resumeRoute } from "@/app/api/admin/resumes/[id]/route";
 import LoginPage from "@/app/login/page";
 import MyInterviewsPage from "@/app/my-interviews/page";
 import { changeStatus } from "@/features/dashboard/actions";
-import { contextFrom } from "@/features/my-interviews/store";
-import { recruitingInbox } from "@/features/needs-you/digest";
+import { contextOf, InterviewerPage } from "@/features/interview/interviewer-page";
+import { joinLink } from "@/features/interview/join";
+import { roundsOf } from "@/features/interview/store";
 import { signIn } from "@/features/signin/actions";
-import { listPeople, roleOf } from "@/features/signin/people";
 import { isAdmin, newSession, profileOf, requireAdmin, SESSION_COOKIE, type Profile } from "@/lib/auth";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import { proxy } from "@/proxy";
@@ -24,7 +25,6 @@ vi.mock("next/navigation", () => ({
 const sent = vi.hoisted(() => ({ headers: new Headers() }));
 const jar = vi.hoisted(() => ({ set: vi.fn(), delete: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => sent.headers, cookies: async () => jar }));
-vi.mock("@/features/needs-you/digest", async (original) => ({ ...(await original<object>()), recruitingInbox: vi.fn() }));
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [RACHEL, MARCUS, DANA] = [1, 2, 3].map(uuid);
@@ -151,20 +151,18 @@ describe("an interviewer and the dashboard", () => {
 });
 
 describe("choosing a profile", () => {
-  it("shows a picture for each person and says that it is a demo", async () => {
+  it("shows only a picture for each person above the password", async () => {
     const html = renderToStaticMarkup(await LoginPage({ searchParams: Promise.resolve({}) }));
-    expect(html).toContain("Demo sign-in");
-    const [admin, dana, rachel, marcus] = ["Admin", "Dana", "Rachel", "Marcus"].map((name) => html.indexOf(`<strong>${name}</strong>`));
-    expect([admin, dana, rachel, marcus].every((at) => at > 0)).toBe(true);
-    expect([admin, dana, rachel, marcus]).toEqual([admin, dana, rachel, marcus].toSorted((a, b) => a - b));
+    for (const gone of ["Demo sign-in", "Looking for a job", "/careers"]) expect(html).not.toContain(gone);
+    const tiles = [...html.matchAll(/<strong>(.*?)<\/strong><small>(.*?)<\/small>/g)].map(([, name, job]) => [name, job]);
+    expect(tiles).toEqual([["Dana", "Admin/recruiter"], ["Rachel", "Technical interviewer"], ["Marcus", "Hiring manager"]]);
     expect(html).not.toContain("@example.com");
-    // A picture of each person, and the plain symbol for the shared account.
     for (const id of [DANA, RACHEL, MARCUS]) expect(html).toMatch(new RegExp(`value="${id}"/><svg[^>]*viewBox="0 0 40 40"`));
   });
 
-  it("still offers the admin account when the database does not answer", async () => {
+  it("still offers Dana when the database does not answer", async () => {
     vi.stubGlobal("__db", Promise.reject(new Error("down")));
-    expect(renderToStaticMarkup(await LoginPage({ searchParams: Promise.resolve({}) }))).toContain("<strong>Admin</strong>");
+    expect(renderToStaticMarkup(await LoginPage({ searchParams: Promise.resolve({}) }))).toContain("<strong>Dana</strong><small>Admin/recruiter</small>");
   });
 
   it("opens the dashboard for Dana and their own page for the others", async () => {
@@ -174,10 +172,10 @@ describe("choosing a profile", () => {
     expect([dana, rachel]).toEqual([{ id: DANA, role: "recruiter" }, { id: RACHEL, role: "interviewer" }]);
   });
 
-  it("says what to do when the database does not answer, and still opens the admin account", async () => {
+  it("says what to do when the database does not answer, and still opens the dashboard for Dana", async () => {
     vi.stubGlobal("__db", Promise.reject(new Error("down")));
-    expect(await submit(RACHEL)).toEqual({ error: expect.stringContaining("choose Admin"), profile: RACHEL });
-    await expect(submit("admin")).rejects.toThrow("redirect /admin");
+    expect(await submit(RACHEL)).toEqual({ error: expect.stringContaining("choose Dana"), profile: RACHEL });
+    await expect(submit(DANA)).rejects.toThrow("redirect /admin");
   });
 
   it("needs the password and a known person", async () => {
@@ -192,48 +190,6 @@ describe("choosing a profile", () => {
   });
 });
 
-describe("who the recruiter is, with Google", () => {
-  const roles = async () => {
-    const people = await listPeople(db);
-    return Object.fromEntries(await Promise.all(people.map(async (p) => [p.name.split(" ")[0], await roleOf(p, people)])));
-  };
-  const address = (id: string, email: string) => db.query("update interviewers set email = $2 where id = $1", [id, email]);
-  const nobody = { Dana: "interviewer", Rachel: "interviewer", Marcus: "interviewer" };
-  beforeEach(() => {
-    for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "x");
-    vi.mocked(recruitingInbox).mockResolvedValue("hiring@gmail.com");
-  });
-
-  it("is the person who uses the recruiting inbox", async () => {
-    await address(DANA, "hiring+dana.ellis@gmail.com");
-    expect(await roles()).toEqual({ ...nobody, Dana: "recruiter" });
-  });
-
-  it("is nobody when no address matches, or when two do", async () => {
-    expect(await roles()).toEqual(nobody);
-    await address(DANA, "hiring+dana@gmail.com");
-    await address(MARCUS, "hiring+marcus@gmail.com");
-    expect(await roles()).toEqual(nobody);
-  });
-
-  it("is nobody because of the demo inbox", async () => {
-    vi.stubEnv("DEMO_INBOX", "hiring@gmail.com");
-    expect(await roles()).toEqual(nobody);
-    vi.stubEnv("DEMO_INBOX", "");
-  });
-
-  it("is nobody when Google does not answer", async () => {
-    await address(DANA, "hiring+dana.ellis@gmail.com");
-    vi.mocked(recruitingInbox).mockRejectedValue(new Error("Google is down"));
-    expect(await roles()).toEqual(nobody);
-  });
-
-  it("does not take the made-up address for the recruiter", async () => {
-    vi.mocked(recruitingInbox).mockResolvedValue("recruiting@example.com");
-    expect(await roles()).toEqual(nobody);
-  });
-});
-
 describe("the page of an interviewer", () => {
   beforeEach(() => {
     for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "");
@@ -244,7 +200,7 @@ describe("the page of an interviewer", () => {
     signedIn(cookieOf(newSession().value));
     await expect(page()).rejects.toThrow("redirect /admin");
     signedIn(as(uuid(9)));
-    expect(await page()).toContain("Sign out");
+    expect(await page()).toContain("Log out");
   });
 
   it("shows Rachel nothing of Marcus's interviews, whatever the address says", async () => {
@@ -290,7 +246,7 @@ describe("the page of an interviewer", () => {
     }
   });
 
-  it("shows what is booked with the call, the questions and the earlier round, without anyone's opinion", async () => {
+  it("shows what is booked with the call and the plan page, and leaves the questions and earlier rounds to that page", async () => {
     await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
     await give(5, MARCUS, 24 * 60);
     await db.query("update interviews set round = 2, guide = $2 where id = $1", [uuid(305), JSON.stringify({
@@ -304,8 +260,8 @@ describe("the page of an interviewer", () => {
       open_questions: ["Who set the priorities?", "Do they have children?"], summary: "", is_mock: false })]);
     signedIn(as(MARCUS));
     const html = await page();
-    for (const text of ["Failed releases", "How did you find the cause?", "https://meet.example.com/demo-5", "with Dana Ellis", "Planning", "I planned each week with sales.", "Who set the priorities?"]) expect(html).toContain(text);
-    for (const text of ["Strong no", "not hire", "Weak on", "of 5", "thin answer", "not shown", "hard of hearing", "children", "danas-token"]) expect(html).not.toContain(text);
+    for (const text of ["Technical Interview", "https://meet.example.com/demo-5", `/interview/feedback/${await tokenOf(5)}`]) expect(html).toContain(text);
+    for (const text of ["Suggested questions", "Failed releases", "How did you find the cause?", "Dana Ellis", "Planning", "I planned each week with sales.", "Who set the priorities?", "Strong no", "not hire", "Weak on", "of 5", "thin answer", "not shown", "hard of hearing", "children", "danas-token"]) expect(html).not.toContain(text);
     expect(html).not.toMatch(/\bscore/i);
   });
 
@@ -321,6 +277,21 @@ describe("the page of an interviewer", () => {
     expect(html).toContain(`/interview/feedback/${await tokenOf(5)}`);
   });
 
+  it("joins with the interviewer's own Google account, on both pages", async () => {
+    await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
+    await give(5, RACHEL, -15);
+    await db.query("update interviews set meet_link = 'https://meet.google.com/abc-defg-hij' where id = $1", [uuid(305)]);
+    await db.query("update interviewers set email = 'rachel.demo+stone@gmail.com' where id = $1", [RACHEL]);
+    signedIn(as(RACHEL));
+    const link = "https://meet.google.com/abc-defg-hij?authuser=rachel.demo%40gmail.com";
+    const home = await page();
+    const round = (await roundsOf(db, app(5))).find(({ i }) => i.id === uuid(305))!;
+    const own = renderToStaticMarkup(createElement(InterviewerPage, { round, ...(await contextOf(db, round)) }));
+    expect(home).toContain(`href="${link}"`);
+    expect(own).toContain(`href="${link}"`);
+    expect(joinLink("https://meet.example.com/x", "rachel@example.com")).toBe("https://meet.example.com/x");
+  });
+
   it("says to tell the candidate about the notetaker, only when it comes", async () => {
     await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
     await give(5, RACHEL, 60);
@@ -334,35 +305,6 @@ describe("the page of an interviewer", () => {
     vi.stubEnv("FIREFLIES_API_KEY", "");
     expect(refused).toContain("Do not record");
     expect(refused).not.toContain("Fireflies");
-  });
-
-  it("says when the questions are samples, late, failed or out of date", async () => {
-    await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
-    await give(5, RACHEL, 60);
-    signedIn(as(RACHEL));
-    expect(await page()).toContain("still drafting");
-    const step = (tries: number) => db.query(
-      `insert into interview_steps (interview_id, step, tries, tried_at, error) values ($1, 'guide', $2, now(), 'No answer')
-       on conflict (interview_id, step) do update set tries = excluded.tries`, [uuid(305), tries]);
-    await step(1);
-    expect(await page()).toContain("could not draft them yet");
-    await step(3);
-    expect(await page()).toContain("use your own questions");
-    await step(1);
-    await db.query("update interviews set guide = $2 where id = $1", [uuid(305), JSON.stringify({
-      questions: [{ title: "Failed releases", question: "What broke?", topic: "gap", about: "x", listen_for: "x" }], model: "x", is_mock: true, outdated: true })]);
-    const updating = await page();
-    expect(updating).toContain("is updating them");
-    expect(updating).toContain("What broke?");
-    expect(updating).toMatch(/mock/i);
-    await step(3);
-    expect(await page()).toContain("miss the latest");
-    // Nothing is drafted any more once the call has started, whatever tries are left.
-    await step(1);
-    await give(5, RACHEL, -10);
-    expect(await page()).toContain("miss the latest");
-    await db.query("update interviews set guide = null where id = $1", [uuid(305)]);
-    expect(await page()).toContain("use your own questions");
   });
 
   it("warns when the candidate does not want to be recorded", async () => {
@@ -384,10 +326,4 @@ describe("the page of an interviewer", () => {
     signedIn(as(RACHEL));
     expect(await page()).not.toContain("Write feedback");
   });
-});
-
-it("leaves an opinion in a new field out of the context", () => {
-  const past = { round: 1, name: "Recruiter Screen", interviewer: "Dana Ellis", feedback: "Weak", open_questions: [], vote: "no", topics: [
-    { topic: "Planning", question: "", planned: false, shown: "none" as const, answer: null, note: "Thin", stars: 1 }] };
-  expect(contextFrom([past])).toEqual([{ name: "Recruiter Screen", interviewer: "Dana Ellis", topics: [{ topic: "Planning", answer: null }], open: [] }]);
 });

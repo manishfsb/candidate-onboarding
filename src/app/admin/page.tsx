@@ -8,6 +8,7 @@ import { LocalTime } from "@/features/dashboard/local-time";
 import { RecentActivity } from "@/features/dashboard/recent-activity";
 import { RefreshAt, RefreshOnReturn } from "@/features/dashboard/relative-time";
 import s from "@/features/dashboard/workspace.module.css";
+import { ADMIN } from "@/features/signin/people";
 import { WaitingLists, waitingRows } from "@/features/needs-you/waiting-lists";
 
 const templateTitles = {
@@ -40,7 +41,7 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
     <RefreshOnReturn/>
     {firstEnd && <RefreshAt at={firstEnd}/>}
     <header className={s.greeting}>
-      <div><h1>Hi, admin</h1><p>{open.length} open {open.length === 1 ? "job" : "jobs"} · {count} {count === 1 ? "application" : "applications"}</p></div>
+      <div><h1>Hi, {ADMIN.name}</h1><p>{open.length} open {open.length === 1 ? "job" : "jobs"} · {count} {count === 1 ? "application" : "applications"}</p></div>
       <div className={s.today}><Icon name="calendar" size={17}/><LocalTime at={now} dateOnly/></div>
     </header>
     <WaitingLists rows={waiting} now={now}/>

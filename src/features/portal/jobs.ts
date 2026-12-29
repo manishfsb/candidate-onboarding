@@ -1,5 +1,9 @@
 import { getDb } from "@/lib/db";
 import snapshot from "@/lib/db/fixtures/niural-jobs.json";
+import type { Section } from "./job-sections";
+
+/** A post from Niural's own careers page. */
+export interface OriginalPost { sourceUrl: string; sections: Section[] }
 
 const postings = new Map(snapshot.jobs.map((job) => [job.id, job]));
 
@@ -12,11 +16,15 @@ export interface Job {
   experience_level: string;
   summary: string;
   responsibilities: string[];
+  /** Optional ones start with OPTIONAL_PREFIX. */
   requirements: string[];
+  /** As the job post says it. Empty when it gives no amount. */
+  pay: string | null;
+  why_niural: string | null;
   status: "open" | "paused" | "closed";
 }
 
-export type Listing = Omit<Job, "summary" | "responsibilities" | "requirements" | "status">;
+export type Listing = Omit<Job, "summary" | "responsibilities" | "requirements" | "pay" | "why_niural" | "status">;
 
 export async function openJobs() {
   const db = await getDb();
@@ -29,7 +37,7 @@ export async function openJobs() {
 /** Everything a resume is compared with. */
 export async function openJobDetails() {
   const db = await getDb();
-  return db.query<Omit<Job, "status">>(
+  return db.query<Omit<Job, "status" | "pay" | "why_niural">>(
     `select id, slug, title, team, location, experience_level, summary, responsibilities, requirements
      from jobs where status = 'open' order by title, location`,
   );
@@ -38,7 +46,7 @@ export async function openJobDetails() {
 export async function findJob(slug: string) {
   const db = await getDb();
   const [job] = await db.query<Job>(
-    `select id, slug, title, team, location, experience_level, summary, responsibilities, requirements, status
+    `select id, slug, title, team, location, experience_level, summary, responsibilities, requirements, pay, why_niural, status
      from jobs where slug = $1`,
     [slug],
   );

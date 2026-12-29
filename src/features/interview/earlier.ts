@@ -2,7 +2,10 @@ import { interviewType } from "@/features/scheduling/store";
 import { contains, passage } from "./quotes";
 import { isSampleReview, realAnalysis, type Round } from "./store";
 
-/** What the rounds before this one asked, heard and thought. The next plan builds on it, and the next interviewer can read it. */
+/**
+ * What the rounds before this one asked and heard, from their transcripts only. What an earlier interviewer
+ * thought, wrote or rated never gets here, so it cannot sway the next interviewer or the questions Claude drafts.
+ */
 
 export interface EarlierTopic {
   topic: string;
@@ -10,22 +13,19 @@ export interface EarlierTopic {
   question: string;
   /** Nobody knows whether it was asked in these words. */
   planned: boolean;
-  /** Null when there is no real transcript. */
-  shown: "strong" | "some" | "none" | "not_asked" | "unclear" | null;
+  shown: "strong" | "some" | "none" | "not_asked" | "unclear";
   /** The candidate's exact words. */
   answer: string | null;
   note: string;
-  stars: number | null;
 }
 export interface Earlier {
   round: number;
   name: string;
-  interviewer: string;
   topics: EarlierTopic[];
   open_questions: string[];
-  /** Null until the wording check is settled. Personal remarks are cut out. */
-  feedback: string | null;
-  /** Shown to the interviewer. Claude is not told, because it would doubt everything else too. */
+  /** Nobody planned topics for that round, so these are the job's requirements. */
+  unplanned?: boolean;
+  /** A made-up interview of a demo candidate. People are told, Claude is not. */
   is_mock?: boolean;
 }
 
@@ -44,45 +44,43 @@ export function fairNotes(round: Pick<Round, "feedback">): string {
     }, feedback.notes);
 }
 
-/** The rounds before `round`, without samples and without feedback that is still being checked. */
+/** The sample transcript stands in for a real one only when the whole interview is made up. Anywhere else it is a different conversation. */
+function analysisOf(past: Round) {
+  const made_up = past.feedback && isSampleReview(past.feedback) && !past.transcript?.analysis?.is_mock;
+  return realAnalysis(past) ?? (made_up ? past.transcript?.analysis ?? null : null);
+}
+
+/** The rounds before `round` that have a transcript. */
 export function earlierThan(rounds: Round[], round: number): Earlier[] {
   return rounds.filter(({ i }) => i.round < round).flatMap((past): Earlier[] => {
-    const feedback = past.feedback?.settled_at ? past.feedback : null;
-    const analysis = realAnalysis(past);
+    const analysis = analysisOf(past);
+    if (!analysis) return [];
     const planned = past.guide?.questions ?? [];
-    const topics = [...new Set([...planned.map((q) => q.title), ...(analysis?.topics ?? []).map((t) => t.topic)])].flatMap((topic): EarlierTopic[] => {
-      const found = analysis?.topics.find((t) => t.topic === topic);
-      const stars = feedback?.ratings?.find((r) => r.topic === topic)?.stars ?? null;
-      // Without a transcript or a rating, nobody knows whether a planned question was asked.
-      if (!found && !stars) return [];
-      return [{
-        topic, stars, note: found?.note ?? "", answer: found && !found.unproven ? found.quote : null,
-        question: found?.asked || planned.find((q) => q.title === topic)?.question || "", planned: !found?.asked,
-        shown: !found ? null : found.unproven ? "unclear" : found.evidence,
-      }];
-    });
-    const open_questions = analysis?.open_questions ?? [];
-    if (!topics.length && !open_questions.length && !feedback) return [];
-    return [{ round: past.i.round, name: interviewType(past.i.round), interviewer: past.i.interviewer_name, topics, open_questions, feedback: feedback && fairNotes(past), ...(feedback && isSampleReview(feedback) && { is_mock: true }) }];
+    const topics = analysis.topics.map((found): EarlierTopic => ({
+      topic: found.topic, note: found.note, answer: found.unproven ? null : found.quote,
+      question: found.asked || planned.find((q) => q.title === found.topic)?.question || "", planned: !found.asked,
+      shown: found.unproven ? "unclear" : found.evidence,
+    }));
+    return [{
+      round: past.i.round, name: interviewType(past.i.round), topics, open_questions: analysis.open_questions,
+      ...(!planned.length && { unplanned: true }), ...(!realAnalysis(past) && { is_mock: true }),
+    }];
   });
 }
 
-/** What this leaves for the next interviewer to settle, newest round first. A topic that a later round showed is done. */
-export function leftOpen(earlier: Earlier[]): string[] {
+export interface OpenPoint { text: string; is_mock?: boolean }
+
+/**
+ * What this leaves for the next interviewer, newest round first. A topic that a later round showed is done.
+ * It never says how well an answer went: only that something was not asked, or is still open.
+ */
+export function leftOpen(earlier: Earlier[]): OpenPoint[] {
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-  return earlier.toReversed().flatMap(({ round, name, interviewer, topics, open_questions, feedback }) => {
-    const where = `the ${name.toLowerCase()}`;
-    return [
-      ...topics.filter((t) => !earlier.some((later) => later.round > round && later.topics.some((other) => same(other.topic, t.topic) && other.shown === "strong")))
-        .flatMap(({ topic, shown, stars }) => {
-          if (shown === "none") return [`Asked in ${where}, but the answer did not show it: ${topic}`];
-          if (shown === "some") return [`Only partly shown in ${where}: ${topic}`];
-          if (shown === "unclear") return [`The transcript of ${where} is not clear about: ${topic}`];
-          if (stars && stars <= 2) return [`Rated ${stars} of 5 in ${where}: ${topic}`];
-          return shown === "not_asked" ? [`Planned for ${where}, but not asked: ${topic}`] : [];
-        }),
-      ...open_questions,
-      ...(feedback ? [`From ${interviewer}'s feedback on ${where}`] : []),
-    ];
-  });
+  return earlier.toReversed().flatMap(({ round, name, topics, open_questions, unplanned, is_mock }) => [
+    ...open_questions,
+    // Without a plan these repeat the job's requirements, which are listed anyway. The open questions sum them up.
+    ...(unplanned ? [] : topics)
+      .filter((t) => t.shown !== "strong" && !earlier.some((later) => later.round > round && later.topics.some((other) => same(other.topic, t.topic) && other.shown === "strong")))
+      .map(({ topic, shown }) => `${shown === "not_asked" ? "Not asked" : "Left open"} in the ${name.toLowerCase()}: ${topic}`),
+  ].map((text) => ({ text, ...(is_mock && { is_mock }) })));
 }

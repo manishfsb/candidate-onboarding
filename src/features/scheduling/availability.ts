@@ -2,6 +2,7 @@ import type { TimeRange } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
 import { zoneShort } from "./zones";
 import { addDays, clock, START_STEP, startsIn, weekdayOf, type Weekday } from "./clock";
+import type { Part } from "./preferences";
 
 export { addDays, clock, roomFor, startsIn, weekdayOf, WEEKDAYS, type Weekday } from "./clock";
 export { isTimezone } from "./zones";
@@ -194,19 +195,45 @@ function touches(time: TimeRange, w: Window, timezone: string): boolean {
 /**
  * Picks times on different days and at different hours, so the options are a real choice. A good
  * hour can block two others. If that leaves too few, it picks from the fullest possible set.
+ * `lean` = the part of the day most of them should be in.
  */
-export function spread(free: TimeRange[], count: number, timezone: string): TimeRange[] {
-  const picks = pickVaried(free, count, timezone);
-  if (picks.length === count) return picks;
+export function spread(free: TimeRange[], count: number, timezone: string, lean?: Part): TimeRange[] {
+  const picks = pickVaried(free, count, timezone, lean);
+  if (picks.length === count) return lean ? keepOther(picks, free, timezone, lean) : picks;
   // Taking whatever ends first always gives the most times that do not overlap.
   const most: TimeRange[] = [];
   for (const time of [...free].sort((a, b) => a.end.getTime() - b.end.getTime()))
     if (!most.length || time.start >= most[most.length - 1].end) most.push(time);
-  return most.length > picks.length ? pickVaried(most, count, timezone) : picks;
+  const best = most.length > picks.length ? pickVaried(most, count, timezone, lean) : picks;
+  return lean ? keepOther(best, free, timezone, lean) : best;
 }
 
-function pickVaried(free: TimeRange[], count: number, timezone: string): TimeRange[] {
-  const aims = [10 * 60, 14 * 60, 11 * 60 + 30, 15 * 60 + 30];
+/** From 4 times on, one is in the other part of the day when the calendar has one. Swaps the last time that can make room for it. */
+function keepOther(picks: TimeRange[], free: TimeRange[], timezone: string, lean: Part): TimeRange[] {
+  const other = (time: TimeRange) => (clock(time.start, timezone).minutes < 12 * 60 ? "morning" : "afternoon") !== lean;
+  if (picks.length < 4 || picks.some(other)) return picks;
+  const day = (time: TimeRange) => clock(time.start, timezone).day;
+  const aim = AIMS[lean][3];
+  const distance = (time: TimeRange) => Math.abs(clock(time.start, timezone).minutes - aim);
+  const others = free.filter(other).sort((a, b) => distance(a) - distance(b));
+  const swaps = picks.toReversed().flatMap((pick) => {
+    const rest = picks.filter((p) => p !== pick);
+    return others.filter((time) => !rest.some((p) => overlaps(p, time))).map((time) => ({ rest, time, sameDay: day(time) === day(pick) }));
+  });
+  // On the same day, so the days stay as varied as they were.
+  const swap = swaps.find((s) => s.sameDay) ?? swaps[0];
+  return swap ? [...swap.rest, swap.time].sort((a, b) => a.start.getTime() - b.start.getTime()) : picks;
+}
+
+/** The hours to aim for, one after the other. One in four stays in the other part of the day, so it is still a choice. */
+const AIMS = {
+  both: [10 * 60, 14 * 60, 11 * 60 + 30, 15 * 60 + 30],
+  morning: [10 * 60, 11 * 60 + 15, 9 * 60, 14 * 60],
+  afternoon: [14 * 60, 15 * 60 + 30, 13 * 60, 10 * 60],
+};
+
+function pickVaried(free: TimeRange[], count: number, timezone: string, lean?: Part): TimeRange[] {
+  const aims = AIMS[lean ?? "both"];
   const byDay = new Map<string, TimeRange[]>();
   for (const time of free) {
     const { day } = clock(time.start, timezone);
@@ -237,4 +264,11 @@ export function formatTime(at: Date, timezone: string): string {
     timeZone: timezone, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
   });
   return `${time} ${zoneShort(timezone, at)}`;
+}
+
+/** "today at 9:30 AM EST" for an email that goes out on the same day, in that time zone. Null on any other day. */
+export function formatToday(at: Date, timezone: string, now = new Date()): string | null {
+  const day = (date: Date) => date.toLocaleDateString("en-CA", { timeZone: timezone });
+  if (day(at) !== day(now)) return null;
+  return `today at ${at.toLocaleTimeString("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit" })} ${zoneShort(timezone, at)}`;
 }

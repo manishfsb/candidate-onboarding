@@ -7,6 +7,7 @@ import { AdminNavigation } from "@/features/dashboard/navigation";
 import RootLayout, { metadata as publicMetadata } from "@/app/layout";
 import LoginPage from "@/app/login/page";
 import { signIn, signOut } from "@/features/signin/actions";
+import { ADMIN } from "@/features/signin/people";
 import { config as settings } from "@/lib/config";
 import { dashboardPath, isAdmin, isCronRequest, newSession, requireAdmin, SESSION_COOKIE } from "@/lib/auth";
 import { config, proxy } from "@/proxy";
@@ -83,13 +84,13 @@ describe.each(["development", "production"])("dashboard access in %s", (mode) =>
 
 function submit(fields: Record<string, string>) {
   const form = new FormData();
-  for (const [key, value] of Object.entries({ profile: "admin", password: "test-password", ...fields })) form.set(key, value);
+  for (const [key, value] of Object.entries({ profile: ADMIN.id, password: "test-password", ...fields })) form.set(key, value);
   return signIn(null, form);
 }
 const loginPage = async (next?: string) => renderToStaticMarkup(await LoginPage({ searchParams: Promise.resolve({ next }) }));
 
 describe("sign-in", () => {
-  it.each<Record<string, string>>([{ password: "wrong" }, { password: "" }, { profile: "someone" }, { profile: "" }])("refuses %o", async (fields) => {
+  it.each<Record<string, string>>([{ password: "wrong" }, { password: "" }, { profile: "someone" }, { profile: "admin" }, { profile: "" }])("refuses %o", async (fields) => {
     expect(await submit(fields)).toHaveProperty("error");
     expect(jar.set).not.toHaveBeenCalled();
   });
@@ -130,10 +131,10 @@ describe("sign-in", () => {
     expect(dashboardPath(next)).toBe("/admin");
   });
 
-  it("offers the open roles, and skips the form for a signed-in recruiter", async () => {
+  it("shows the form, and skips the form for a signed-in recruiter", async () => {
     const html = await loginPage();
-    for (const text of ['href="/careers"', "Admin", "Remember me", "Continue with Google"]) expect(html).toContain(text);
-    expect(html).toMatch(/<input[^>]*name="profile"[^>]*checked[^>]*value="admin"/);
+    for (const text of ["Admin/recruiter", "Remember me", "Continue with Google"]) expect(html).toContain(text);
+    expect(html).toMatch(new RegExp(`<input[^>]*name="profile"[^>]*checked[^>]*value="${ADMIN.id}"`));
     sent.headers = new Headers(recruiter());
     await expect(loginPage("/admin/outbox")).rejects.toThrow("redirect /admin/outbox");
   });
@@ -157,11 +158,15 @@ describe("navigation", () => {
   });
 
   it("keeps the recruiter navigation inside the dashboard", () => {
-    const html = renderToStaticMarkup(createElement(AdminNavigation, { roles: [] }));
+    const html = renderToStaticMarkup(createElement(AdminNavigation, { roles: [], user: "Dana" }));
+    expect(html).toMatch(/<button[^>]*aria-label="Log out"/);
     expect(html).toContain('href="/admin"');
     expect(html).toContain('href="/admin/candidates"');
     expect(html).not.toMatch(/notifications/i);
-    expect(html).not.toContain('href="/careers"');
+    // The only way out is the careers page, in its own tab.
+    const outside = [...html.matchAll(/<a [^>]*href="(?!\/admin)[^>]*>/g)].map(([tag]) => tag);
+    expect(outside).toHaveLength(1);
+    expect(outside[0]).toMatch(/href="\/careers" target="_blank"/);
   });
 });
 

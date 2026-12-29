@@ -125,7 +125,7 @@ textarea.filled { field-sizing: content; resize: none; }
 .columnsHead span:last-child { padding-left: 14px; }
 .topics > li { padding: 16px 0; border-bottom: 1px solid #ecf0f6; }
 .topics > li:last-child { border: 0; }
-.topics .filled { align-self: start; }
+.topics .filled { grid-column: 3; grid-row: 1; align-self: start; }
 .topics > li[data-wrong] { margin: 6px -14px; border: 0; border-radius: 12px; padding: 14px; background: #fdeaed; }
 .number { display: grid; place-items: center; width: 28px; height: 28px; margin-top: 3px; border-radius: 9px; background: #edf2ff; color: #36539a; font-size: 13px; font-weight: 650; }
 .ask { min-width: 0; }
@@ -133,14 +133,17 @@ textarea.filled { field-sizing: content; resize: none; }
 .ask :is(input, textarea):is(:hover, :placeholder-shown) { background: var(--field); }
 .ask input { font-size: 15px; font-weight: 650; letter-spacing: -.02em; }
 .ask textarea { field-sizing: content; resize: none; margin-top: 1px; color: #3c4960; }
-.ask small { margin-left: 8px; color: var(--sub); font-size: 12px; }
+/* Why this question is here: one line across both columns. The full text of a very long one shows on hover. */
+.why { grid-column: 2 / 4; display: flex; align-items: center; gap: 8px; margin-top: 7px; min-width: 0; }
+.why .chip { flex: none; margin-top: 0; }
+.why small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); font-size: 12px; }
 .chip { display: inline-block; margin-top: 6px; border-radius: 7px; padding: 2px 8px; background: #eef1f6; color: #55627a; font-size: 11.5px; font-weight: 600; letter-spacing: 0; }
 .chip[data-topic=gap] { background: #fff1d6; color: #855000; }
 .chip[data-topic=difference] { background: #ffe9e4; color: #9c3d22; }
 .chip[data-topic=requirement] { background: #edf2ff; color: #36539a; }
 .chip:is([data-topic=role], [data-topic=focus]) { background: #e2f6ef; color: #0c6b4d; }
 .chip[data-topic=open] { background: #efebff; color: #6349b3; }
-.rowTools { display: grid; align-content: start; gap: 2px; opacity: .35; transition: opacity .15s; }
+.rowTools { grid-column: 4; grid-row: 1 / span 2; display: grid; align-content: start; gap: 2px; opacity: .35; transition: opacity .15s; }
 .topics > li:is(:hover, :focus-within) .rowTools { opacity: 1; }
 .rowTools button { display: grid; place-items: center; height: 26px; border-radius: 7px; color: var(--sub); }
 .rowTools button:not(:disabled):hover { background: #edf3ff; color: var(--blue); }
@@ -183,13 +186,7 @@ textarea.filled { field-sizing: content; resize: none; }
 .chat > div { max-width: 88%; justify-self: start; border-radius: 4px 13px 13px; padding: 8px 12px; background: var(--field); font-size: 13px; }
 .chat > div[data-other] { justify-self: end; border-radius: 13px 4px 13px 13px; background: #e6edff; }
 .chat b { color: var(--sub); font-size: 11.5px; font-weight: 600; }
-.earlier { margin-bottom: 14px; }
-.earlier li { padding: 11px 0; border-top: 1px solid #ecf0f6; font-size: 13px; }
-.earlier li:first-child { border-top: 0; }
-.earlier p { margin-top: 2px; color: var(--sub); }
-.earlier blockquote { margin-top: 7px; border-radius: 11px; padding: 9px 13px; background: var(--field); }
-.earlier .level { margin-right: 6px; }
-.earlier + h4, .fold h4 { margin-bottom: 7px; }
+.fold h4 { margin-bottom: 7px; }
 .aim { display: flex; gap: 9px; margin: 12px 0 8px; }
 .aim svg { margin-top: 3px; color: var(--blue); }
 .evidence { margin-top: 12px; }
@@ -330,8 +327,10 @@ textarea.filled { field-sizing: content; resize: none; }
   .answer label:nth-child(3) { grid-column: span 6; }
   .columnsHead { display: none; }
   .topics > li { grid-template-columns: 28px minmax(0, 1fr); row-gap: 10px; }
-  .topics .filled { grid-column: 1 / -1; }
-  .rowTools { grid-column: 1 / -1; display: flex; opacity: 1; }
+  .why { grid-column: 2; flex-wrap: wrap; margin-top: 0; }
+  .why small { white-space: normal; }
+  .topics .filled { grid-column: 1 / -1; grid-row: auto; }
+  .rowTools { grid-column: 1 / -1; grid-row: auto; display: flex; opacity: 1; }
   .rowTools button { width: 38px; height: 34px; }
   .add { margin-left: 0; }
   .foot { display: grid; justify-content: stretch; }

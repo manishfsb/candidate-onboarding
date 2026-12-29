@@ -21,6 +21,7 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
    - The new invite goes out first. Then the old event is cancelled and Google tells both guests.
 10. A timed job sends the reminders, reads the answers from Google Calendar, and finishes anything that failed.
     - An interviewer who does not answer gets one reminder 24 hours after the first email went out. 24 hours later a recruiter is told.
+    - Before a booked interview, both get a reminder with the Join link. A moved interview gets new ones. Nobody is reminded after a No, a cancellation or a withdrawal.
     - A chosen time is dropped when it is less than 4 hours away. If all are dropped, the interviewer's page asks for other times and a recruiter is told.
 
 11. An interviewer who cannot make a booked interview opens the same link and sends 3 to 5 other times. The booking ends at once, because they will not be there, and the candidate chooses one of the new times.
@@ -28,6 +29,9 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
 13. A No in the invite of a booked interview sends that person a link to choose another time. The booking stays until then.
 14. A recruiter gets a short email when a booked interview may move. Nothing waits for them.
 15. The last resort is a phone call between the recruiter and the candidate. When the app says "Needs you", the recruiter can enter the time they agreed. Any free time works, also in the evening. Open questions and requests for an adjustment stay open until the recruiter marks them as handled.
+
+### Learning the interviewer's hours
+Suggested times lean to the morning or the afternoon once an interviewer clearly prefers one (`preferences.ts`). It is a count, without Claude. Two things are counted: the time they confirmed, when the candidate had sent both mornings and afternoons, and the times they gave themselves. A time that the recruiter booked by phone does not count. It starts at 3 choices, needs 75% of the last 10, and from 4 suggestions on, one stays in the other part of the day when it has a free time. The candidate can always choose any free time. The recruiter sees the count next to the suggestions.
 
 ## What the recruiter sees
 
@@ -54,6 +58,7 @@ The candidate's current stage shows each step from left to right: times sent, re
 | Withdrawal, question, adjustment or unclear message | Claude sorts it | Recruiter replies |
 | Remind the candidate after 48 hours, flag after 48 more | Rule | Recruiter |
 | Remind the interviewer after 24 hours, flag after 24 more | Rule | Recruiter |
+| Remind the candidate 24 hours and 2 hours before the interview, and the interviewer 2 hours before | Rule | - |
 | Detect Yes, No or a deleted event | Rule | Recruiter, for No or deleted |
 | Free the times when someone is rejected or withdraws | Rule | - |
 | Drop times that something else took, and ask the candidate again when none are left | Rule | - |
