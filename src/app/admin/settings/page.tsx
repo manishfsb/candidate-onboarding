@@ -9,7 +9,7 @@ export default function Settings() {
     <header className={s.greeting}><h1>Settings</h1></header>
     <div className={s.paper}>
       <div className={s.event}><strong>Signed in as</strong><span>admin</span>
-        <form action={signOut}><button className={s.outline}>Sign out</button></form></div>
+        <form action={signOut}><button className={s.outline}>Log out</button></form></div>
       <TimePreference />
       <div className={s.event}><strong>Emails and Slack messages sent by the app</strong>
         <Link href="/admin/outbox" className={s.outline}><Icon name="mail"/>Outbox</Link></div>

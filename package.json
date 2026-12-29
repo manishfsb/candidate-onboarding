@@ -12,6 +12,7 @@
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
     "eval:screening": "tsx --env-file-if-exists=.env.local scripts/eval-screening.ts",
     "eval:careers": "tsx --env-file-if-exists=.env.local scripts/eval-careers.ts",
+    "eval:jobs": "tsx --env-file-if-exists=.env.local scripts/eval-jobs.ts",
     "eval:scheduling": "tsx --env-file-if-exists=.env.local scripts/eval-scheduling.ts",
     "eval:interview": "tsx --env-file-if-exists=.env.local scripts/eval-interview.ts",
     "eval:research": "tsx --env-file-if-exists=.env.local scripts/eval-research.ts",
