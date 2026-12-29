@@ -346,6 +346,9 @@ describe("the page of an interviewer", () => {
        on conflict (interview_id, step) do update set tries = excluded.tries`, [uuid(305), tries]);
     await step(1);
     expect(await page()).toContain("could not draft them yet");
+    await step(3);
+    expect(await page()).toContain("use your own questions");
+    await step(1);
     await db.query("update interviews set guide = $2 where id = $1", [uuid(305), JSON.stringify({
       questions: [{ title: "Failed releases", question: "What broke?", topic: "gap", about: "x", listen_for: "x" }], model: "x", is_mock: true, outdated: true })]);
     const updating = await page();
@@ -354,6 +357,12 @@ describe("the page of an interviewer", () => {
     expect(updating).toMatch(/mock/i);
     await step(3);
     expect(await page()).toContain("miss the latest");
+    // Nothing is drafted any more once the call has started, whatever tries are left.
+    await step(1);
+    await give(5, RACHEL, -10);
+    expect(await page()).toContain("miss the latest");
+    await db.query("update interviews set guide = null where id = $1", [uuid(305)]);
+    expect(await page()).toContain("use your own questions");
   });
 
   it("warns when the candidate does not want to be recorded", async () => {

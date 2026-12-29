@@ -23,6 +23,7 @@ const PLANS: Record<PlanState, string | null> = {
   ready: null,
   drafting: "Claude is still drafting them.",
   failed: "Claude could not draft them yet. We will try again.",
+  missing: "Claude could not draft them. Please use your own questions.",
   updating: "Something changed in an earlier interview. Claude is updating them.",
   outdated: "Claude could not update them. They miss the latest from the earlier interviews.",
 };

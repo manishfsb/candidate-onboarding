@@ -51,12 +51,13 @@ export interface Upcoming extends Meeting {
 }
 export interface Finished extends Meeting { answer: Pick<Feedback, "recommendation" | "strong"> | null; not_held: boolean }
 
-export type PlanState = "ready" | "drafting" | "failed" | "updating" | "outdated";
-/** The same conditions as on the plan page. */
-export function planState({ guide, steps }: Pick<Round, "guide" | "steps">): PlanState {
-  if (!guide) return steps.guide?.error ? "failed" : "drafting";
+export type PlanState = "ready" | "drafting" | "failed" | "missing" | "updating" | "outdated";
+/** Claude only works on a plan until the interview starts, and until its last try has failed. After that, nothing new is promised. */
+export function planState({ guide, steps, slot }: Pick<Round, "guide" | "steps" | "slot">, now: Date): PlanState {
+  const coming = Boolean(slot && slot.starts_at > now) && !givenUp(steps, "guide");
+  if (!guide) return !coming ? "missing" : steps.guide?.error ? "failed" : "drafting";
   if (!guide.outdated) return "ready";
-  return givenUp(steps, "guide") ? "outdated" : "updating";
+  return coming ? "updating" : "outdated";
 }
 
 /** An earlier round without anyone's opinion: no stars, no written feedback, no yes or no. */
@@ -125,7 +126,7 @@ export async function interviewsFor(db: Db, interviewerId: string, now: Date): P
     return [{
       ...meetingOf(row), starts_at: slot.starts_at, ends_at: slot.ends_at, meet_link: i.meet_link,
       recording: steps.no_recording ? "refused" : canRecord(round) ? "on" : "off",
-      questions: guide?.questions.map(({ title, question }) => ({ title, question })) ?? [], is_mock: Boolean(guide?.is_mock), plan: planState(round),
+      questions: guide?.questions.map(({ title, question }) => ({ title, question })) ?? [], is_mock: Boolean(guide?.is_mock), plan: planState(round, now),
       earlier: contextFrom(earlierThan(rounds, i.round)),
     }];
   }));
