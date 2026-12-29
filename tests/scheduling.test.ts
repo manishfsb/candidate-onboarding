@@ -2911,6 +2911,117 @@ describe("when plans change", () => {
     });
   });
 
+  describe("reminders before the interview", () => {
+    /** Moves the booked interview to this many hours from now, and the booking itself to `ago` hours ago. */
+    const startsInHours = async (i: Interview, hours: number, ago = 48) => {
+      await db.query(
+        `update interview_slots set starts_at = now() + make_interval(secs => $2), ends_at = now() + make_interval(secs => $2 + 2700)
+         where interview_id = $1 and status = 'confirmed'`, [i.id, hours * 3600]);
+      const { requests } = await current(3);
+      const at = new Date(Date.now() - ago * HOUR).toISOString();
+      await db.query("update interviews set requests = $2 where id = $1", [i.id, JSON.stringify(requests.map((r) => ({ ...r, at })))]);
+    };
+    const reminders = () => mails("soon:%");
+
+    it("reminds the candidate a day before, and both two hours before, once each", async () => {
+      const { i } = await booked();
+      await startsInHours(i, 25);
+      await runSchedulingJobs();
+      expect(await reminders()).toEqual([]);
+      await startsInHours(i, 23.9);
+      await runSchedulingJobs();
+      await runSchedulingJobs();
+      expect(await reminders()).toMatchObject([{ recipient: "priya.nair@example.com", body: expect.stringMatching(/not answered the calendar invite[\s\S]*something came up/) }]);
+      await startsInHours(i, 2.1);
+      await runSchedulingJobs();
+      expect(await reminders()).toHaveLength(1);
+      await startsInHours(i, 1.9);
+      await runSchedulingJobs();
+      await runSchedulingJobs();
+      const sent = await reminders();
+      expect(sent.map((m) => m.recipient).sort()).toEqual(["priya.nair@example.com", "priya.nair@example.com", "rachel.stone@example.com"]);
+      expect(sent.at(-2)!.body).toContain("Join on Google Meet: https://meet.example.com/x");
+      expect(sent.at(-1)!.body).toContain(`/interview/feedback/${i.interviewer_token}`);
+    });
+
+    it("never gives one person the private page of the other", async () => {
+      const { i } = await booked();
+      await startsInHours(i, 1);
+      await runSchedulingJobs();
+      const [candidate, interviewer] = await reminders();
+      expect(candidate.body).not.toContain(i.interviewer_token);
+      expect(interviewer.body).not.toContain(i.candidate_token);
+    });
+
+    it("reminds again when the interview moves, and not about the old time", async () => {
+      const { i, slot } = await booked();
+      await startsInHours(i, 1);
+      await runSchedulingJobs();
+      expect(await reminders()).toHaveLength(2);
+      const [other] = await db.query<{ id: string }>(
+        "insert into interview_slots (interview_id, interviewer_id, starts_at, ends_at, status, hold_event_id) select interview_id, interviewer_id, now() + interval '30 hours', now() + interval '31 hours', 'released', null from interview_slots where id = $1 returning id", [slot.id]);
+      await db.query("update interview_slots set status = 'released' where id = $1", [slot.id]);
+      await db.query("update interview_slots set status = 'confirmed' where id = $1", [other.id]);
+      await runSchedulingJobs();
+      expect(await reminders()).toHaveLength(2);
+      await startsInHours(i, 1);
+      await runSchedulingJobs();
+      expect(await reminders()).toHaveLength(4);
+    });
+
+    it("stays quiet after a No, a cancellation, a withdrawal, and just before or after the start", async () => {
+      const { i } = await booked();
+      await startsInHours(i, 1);
+      google.answer = "declined";
+      await runSchedulingJobs();
+      Object.assign(google, { answer: "accepted", host: "declined" });
+      await runSchedulingJobs();
+      google.host = "accepted";
+      await startsInHours(i, 0.1);
+      await runSchedulingJobs();
+      await startsInHours(i, -0.1);
+      await runSchedulingJobs();
+      await startsInHours(i, 1);
+      await withdrawApplication(db, i.candidate_token, "");
+      await runSchedulingJobs();
+      expect(await reminders()).toEqual([]);
+    });
+
+    it("skips the day-before reminder when it was only just booked, and when it is far too late for it", async () => {
+      const { i } = await booked();
+      await startsInHours(i, 23.5, 1);
+      await runSchedulingJobs();
+      await startsInHours(i, 12);
+      await runSchedulingJobs();
+      expect(await reminders()).toEqual([]);
+      await startsInHours(i, 1, 0.5);
+      await runSchedulingJobs();
+      expect(await reminders()).toHaveLength(2);
+    });
+
+    it("tells the interviewer not to record someone who refused", async () => {
+      const { i } = await booked();
+      await db.query("insert into interview_steps (interview_id, step, done_at) values ($1, 'no_recording', now())", [i.id]);
+      await startsInHours(i, 1);
+      await runSchedulingJobs();
+      const [candidate, interviewer] = await reminders();
+      expect(interviewer.body).toMatch(/does not want to be recorded/);
+      expect(candidate.body).not.toMatch(/notetaker|record/i);
+    });
+
+    it("tries again after Gmail fails, and shows the reminders in the recruiter's timeline", async () => {
+      const { i } = await booked();
+      await startsInHours(i, 1);
+      sendEmail.mockImplementationOnce(async () => { throw new Error("Gmail returned 500"); });
+      await runSchedulingJobs();
+      await runSchedulingJobs();
+      expect(await reminders()).toHaveLength(2);
+      const now = await current(3);
+      const labels = stepsOf(now, await slotsOf(db, i.id), await sentFor(db, now), new Date()).map((s) => s.label);
+      expect(labels).toEqual(expect.arrayContaining(["Reminder sent", "Reminded Rachel"]));
+    });
+  });
+
   describe("a No in the invite", () => {
     it("sends the candidate a link once, and keeps the booking", async () => {
       await booked();

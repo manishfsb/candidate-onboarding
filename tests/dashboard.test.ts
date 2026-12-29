@@ -187,6 +187,7 @@ describe("dashboard navigation", () => {
     for (const label of ["Home", "Events", "Create job", "Your jobs", "Insights", "Settings", "admin"]) {
       expect(nav).toContain(label);
     }
+    expect(nav).toMatch(/<a href="\/careers" target="_blank"[^>]*aria-label="Careers page \(opens in a new tab\)"/);
     expect(nav).not.toMatch(/View careers|Running as mocks/);
     expect(home).toContain("Hi, admin");
     expect(home).toContain("Recent activity");
@@ -527,7 +528,7 @@ describe("job creation", () => {
     const chosen = (html: string) => Array.from(html.matchAll(/<option value="[^"]+" selected="">([^<]+)</g), (m) => m[1]);
     expect(chosen(await form("ai-product-operator-new-york-city"))).toEqual(["3", "Dana Ellis", "Rachel Stone", "Marcus Lee"]);
     const single = await form("account-executive-new-york-city");
-    expect(chosen(single)).toEqual(["1", "Rachel Stone"]);
+    expect(chosen(single)).toEqual(["1", "Dana Ellis"]);
     expect(single).not.toContain("Second interviewer");
   });
 

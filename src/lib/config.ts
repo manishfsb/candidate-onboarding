@@ -45,6 +45,15 @@ export const config = {
     habitFrom: 3,
     habitShare: 0.75,
     habitLast: 10,
+    /**
+     * Emails before a booked interview, in hours before it starts. `until` = skipped when it would go out later than this.
+     * `quietHours` = not this soon after someone booked or moved it. The interviewer gets their plan a day before.
+     */
+    reminders: [
+      { who: "candidate", hours: 24, until: 20, quietHours: 6 },
+      { who: "candidate", hours: 2, until: 0.25, quietHours: 0 },
+      { who: "interviewer", hours: 2, until: 0.25, quietHours: 0 },
+    ] as { who: "candidate" | "interviewer"; hours: number; until: number; quietHours: number }[],
   },
 };
 

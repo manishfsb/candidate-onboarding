@@ -53,6 +53,11 @@ export function AdminNavigation({ roles }: { roles: Role[] }) {
             aria-label={label} aria-current={path === href ? "page" : undefined}>
             <Icon name={name}/><span>{label}</span>
           </Link>)}
+          {/* The public site has no way back to here, so it opens in its own tab. */}
+          <a href="/careers" target="_blank" rel="noreferrer" onClick={close} title="Careers page (opens in a new tab)"
+            aria-label="Careers page (opens in a new tab)">
+            <Icon name="globe"/><span>Careers page</span><i className={styles.away}><Icon name="external" size={14}/></i>
+          </a>
         </nav>
         <div className={styles.jobHeading}>
           <h2>Your jobs</h2>
