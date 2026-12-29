@@ -265,3 +265,10 @@ export function formatTime(at: Date, timezone: string): string {
   });
   return `${time} ${zoneShort(timezone, at)}`;
 }
+
+/** "today at 9:30 AM EST" for an email that goes out on the same day, in that time zone. Null on any other day. */
+export function formatToday(at: Date, timezone: string, now = new Date()): string | null {
+  const day = (date: Date) => date.toLocaleDateString("en-CA", { timeZone: timezone });
+  if (day(at) !== day(now)) return null;
+  return `today at ${at.toLocaleTimeString("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit" })} ${zoneShort(timezone, at)}`;
+}
