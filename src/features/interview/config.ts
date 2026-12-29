@@ -7,6 +7,8 @@ export const limits = {
   /** With a notetaker, feedback is asked for once Claude has read the transcript. Without a transcript, this long after the planned end. */
   askWithoutNotesMinutes: 45,
   remindAfterHours: 24,
+  /** The notetaker is asked this long before the start, because it took about two minutes to reach a call. */
+  notetakerMinutesBefore: 2,
   lateAfterReminderHours: 24,
   /**
    * Fireflies reports a transcript by webhook. In case that gets lost, it is asked too: from some minutes into the

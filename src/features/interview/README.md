@@ -19,7 +19,7 @@ From a booked interview to a page that helps a hiring manager decide.
 
 ## Choices
 
-- **Fireflies** was chosen because one API call sends it into a live meeting and a signed webhook reports the transcript. Its bot can only join a call that has started, and three requests are allowed per 20 minutes.
+- **Fireflies** was chosen because one API call sends it into a live meeting and a signed webhook reports the transcript. The app asks for its bot 2 minutes before the start, because the bot took about 2 minutes to reach a call in a test. The interviewer opens the call early and lets it in. Three requests are allowed per 20 minutes.
 - **The interviewer writes first.** Next to the form they see a neutral overview and how far each topic was discussed: enough to judge it, only touched on, or not at all. How well the answers support each topic appears only after their own opinion is saved.
 - **The next interviewer never sees what an earlier one thought.** No stars, no written feedback, no yes or no, and Claude does not get them either when it drafts the next plan. Their page only lists what was not asked or is still open, taken from the transcript, without saying how well an answer went. The recruiter and the hiring manager still see every review on the profile.
 - **A plan is drafted again** when the transcript of an earlier round changes, unless the interviewer edited it or was already emailed. The email waits for the new plan. After three failed tries the old one goes out, and its page says what it lacks.

@@ -427,16 +427,32 @@ describe("before and during the interview", () => {
     expect(await panel()).toContain("The plan could not be drafted.");
   });
 
-  it("sends the notetaker only to a real call that is running", async () => {
+  it("sends the notetaker once to a real call, two minutes before it starts", async () => {
     await startsIn(-5);
     await runInterviewJobs();
     expect(joinMeeting).not.toHaveBeenCalled(); // No key.
     await recorded();
     await startsIn(5);
     await runInterviewJobs();
-    expect(joinMeeting).not.toHaveBeenCalled(); // Not started.
-    await startsIn(-1);
+    expect(joinMeeting).not.toHaveBeenCalled(); // Too early.
+    await startsIn(2);
     await Promise.all([runInterviewJobs(), runInterviewJobs()]);
+    expect(joinMeeting).toHaveBeenCalledTimes(1);
+    expect(findMeeting).not.toHaveBeenCalled(); // No transcript to look for yet.
+    await startsIn(-1);
+    await runInterviewJobs();
+    expect(joinMeeting).toHaveBeenCalledTimes(1); // Not a second bot once it starts.
+  });
+
+  it("still sends the notetaker when the timed job was late, and not to someone who refused just before", async () => {
+    await recorded();
+    const { i } = await startsIn(1);
+    await setRecording(db, i.id, false);
+    await runInterviewJobs();
+    expect(joinMeeting).not.toHaveBeenCalled();
+    await setRecording(db, i.id, true);
+    await startsIn(-10);
+    await runInterviewJobs();
     expect(joinMeeting).toHaveBeenCalledTimes(1);
   });
 

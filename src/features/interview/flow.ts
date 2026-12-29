@@ -94,8 +94,8 @@ async function before(db: Db, round: Round) {
 async function during(db: Db, round: Round) {
   const { i, slot } = round;
   const now = new Date();
-  if (i.status !== "confirmed" || !slot || slot.starts_at > now || slot.ends_at < now || !canRecord(round)) return;
-  // The bot can only join once the call is open, so a few tries are normal. Fireflies allows 3 per 20 minutes.
+  if (i.status !== "confirmed" || !slot || -hoursSince(slot.starts_at) * 60 > limits.notetakerMinutesBefore || slot.ends_at < now || !canRecord(round)) return;
+  // Fireflies can refuse a request, so a few tries are normal. It allows 3 per 20 minutes.
   await runStep(db, i.id, "notetaker", () => sendNotetaker(db, round), { waitMinutes: 7 });
   if (round.steps.notetaker?.done_at && !realTranscript(round) && hoursSince(slot.starts_at) * 60 >= limits.lookAfterMinutes) await lookForNotes(db, round);
 }
