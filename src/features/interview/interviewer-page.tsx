@@ -13,7 +13,7 @@ import { factsFor, type Fact } from "./guide";
 import { joinLink } from "./join";
 import { canRecord } from "./notes";
 import { AnswerPill, CameUp, countEvidence, Evidence, Face, Flags, GuideList, Overview, ReviewView, Transcript } from "./parts";
-import { ANSWERS, backgroundOf, isSampleReview, jobOf, realAnalysis, realTranscript, roundsOf, topicsOf, type Job, type Round } from "./store";
+import { ANSWERS, backgroundOf, hasEnded, isSampleReview, jobOf, realAnalysis, realTranscript, roundsOf, topicsOf, type Job, type Round } from "./store";
 import { givenUp } from "./steps";
 import { Glyph } from "./symbols";
 import s from "./interview.module.css";
@@ -37,10 +37,10 @@ export function InterviewerPage({ round, job, facts, followsUp }: { round: Round
   const open = ["confirmed", "completed"].includes(i.status) && i.application_status === "in_interview";
   const started = i.status === "completed" || !slot || slot.starts_at <= now;
   const status = feedback ? (feedback.settled_at || !feedback.bias_check?.flags.length ? "Review sent" : "Needs another look")
-    : !open ? "Closed" : !started ? "Planned" : slot && slot.ends_at > now && i.status === "confirmed" ? "Happening now" : "Waiting for your review";
+    : !open ? "Closed" : !started ? "Planned" : !hasEnded(round, now) ? "Happening now" : "Waiting for your review";
   return (
     <div className={s.page}>
-      <Meeting round={round} status={status} join={open && !feedback && i.status === "confirmed" && Boolean(slot && slot.ends_at > now)} />
+      <Meeting round={round} status={status} join={open && !feedback && Boolean(slot) && !hasEnded(round, now)} />
       {feedback ? <Reviewed round={round} job={job} />
         : !open ? <div className={s.grid}><section className={s.card}><p>Nothing is needed from you for this interview.</p></section></div>
         : started ? <Review round={round} job={job} />

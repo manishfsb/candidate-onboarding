@@ -11,6 +11,10 @@ interface Row extends Pick<Interview, "id" | "application_id" | "application_sta
   not_held_at: Date | null;
   starts_at: Date | null;
   ends_at: Date | null;
+  /** When the real transcript arrived. The call is over then, also before its planned end. */
+  transcribed_at: Date | null;
+  /** Claude has read that transcript. */
+  assessed: boolean;
   /** Times that still wait for this interviewer's answer. */
   asked: string[];
   /** Their own answer, never someone else's. */
@@ -33,7 +37,7 @@ export interface Meeting {
   timePage: string;
   reviewPage: string;
 }
-export interface Task extends Meeting { kind: TaskKind; since: Date }
+export interface Task extends Meeting { kind: TaskKind; since: Date; /** Claude's overview is on the page behind the button. */ assessed: boolean }
 export interface Upcoming extends Meeting {
   starts_at: Date;
   ends_at: Date;
@@ -56,31 +60,36 @@ export function tasksOf(row: Row, now: Date): Pick<Task, "kind" | "since">[] {
   }
   if (row.application_status !== "in_interview" || !isOver(row, now)) return tasks;
   if (!row.feedback_at) {
-    if (!row.not_held_at) tasks.push({ kind: "feedback", since: row.ends_at ?? now });
+    if (!row.not_held_at) tasks.push({ kind: "feedback", since: endOf(row, now) ?? now });
   } else if (!row.settled_at && row.bias_check && openFlags(row.bias_check).length) {
     tasks.push({ kind: "wording", since: row.feedback_at });
   }
   return tasks;
 }
 
+/** The same rule as `hasEnded` on the interviewer's page. */
 const isOver = (row: Row, now: Date) =>
-  row.status === "completed" || (row.status === "confirmed" && (!row.ends_at || row.ends_at <= now));
+  row.status === "completed" || (row.status === "confirmed" && (!row.ends_at || row.ends_at <= now || isTranscribed(row, now)));
+const isTranscribed = (row: Row, now: Date) => Boolean(row.transcribed_at && row.starts_at && row.starts_at <= now);
+const endOf = (row: Row, now: Date) => (isTranscribed(row, now) && row.ends_at && row.transcribed_at! < row.ends_at ? row.transcribed_at : row.ends_at);
 
 export async function interviewsFor(db: Db, interviewerId: string, now: Date): Promise<{ tasks: Task[]; upcoming: Upcoming[]; finished: Finished[] }> {
   const rows = await db.query<Row>(
     `select i.id, i.application_id, a.status as application_status, i.round, i.status, i.interviewer_token, c.full_name as candidate_name,
             j.title as job_title, i.requests, i.not_held_at, s.starts_at, s.ends_at,
             array(select w.id::text from interview_slots w where w.interview_id = i.id and w.status = 'awaiting_interviewer' and w.starts_at > $2) as asked,
+            t.created_at as transcribed_at, t.analysis is not null and not coalesce((t.analysis->>'is_mock')::boolean, false) as assessed,
             f.recommendation, f.strong, f.bias_check, f.settled_at, f.created_at as feedback_at
      from interviews i
      join applications a on a.id = i.application_id join candidates c on c.id = a.candidate_id join jobs j on j.id = a.job_id
      left join interview_slots s on s.interview_id = i.id and s.status = 'confirmed'
      left join feedback f on f.interview_id = i.id
+     left join transcripts t on t.interview_id = i.id and not t.is_mock
      where i.interviewer_id = $1 and i.status <> 'cancelled' order by s.starts_at, i.created_at`, [interviewerId, now]);
 
-  const tasks = rows.flatMap((row) => tasksOf(row, now).map((task): Task => ({ ...meetingOf(row), ...task })))
+  const tasks = rows.flatMap((row) => tasksOf(row, now).map((task): Task => ({ ...meetingOf(row), ...task, assessed: task.kind === "feedback" && row.assessed })))
     .sort((a, b) => a.since.getTime() - b.since.getTime());
-  const booked = rows.filter((row) => row.application_status === "in_interview" && row.status === "confirmed" && !row.feedback_at && !row.not_held_at && row.ends_at && row.ends_at > now);
+  const booked = rows.filter((row) => row.application_status === "in_interview" && row.status === "confirmed" && !row.feedback_at && !row.not_held_at && !isOver(row, now));
   const upcoming = await Promise.all(booked.map(async (row): Promise<Upcoming[]> => {
     const rounds = await roundsOf(db, row.application_id);
     const round = rounds.find(({ i }) => i.id === row.id);

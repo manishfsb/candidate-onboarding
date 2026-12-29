@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as aiAdapter from "@/lib/adapters/ai";
 import * as notetaker from "@/lib/adapters/notetaker";
 import { POST as cron } from "@/app/api/cron/interviews/route";
@@ -11,9 +11,10 @@ import { finishWithoutFeedback, reportNotHeld, settleFeedback, submitFeedback } 
 import { advance, runInterviewJobs } from "@/features/interview/flow";
 import { earlierThan, fairNotes, leftOpen } from "@/features/interview/earlier";
 import { checkGuide, factsFor, withFocus, writeGuide, type Fact, type Question } from "@/features/interview/guide";
-import { purposeOf } from "@/features/interview/config";
+import { limits, purposeOf } from "@/features/interview/config";
 import { contextOf, InterviewerPage } from "@/features/interview/interviewer-page";
 import { saveNotes, setRecording } from "@/features/interview/notes";
+import { coverageOf } from "@/features/interview/labels";
 import { savePlan } from "@/features/interview/plan";
 import { InterviewPanel, roundCards } from "@/features/interview/panel";
 import { assumedSpeaker, contains, personalQuestion, personalTopics, turnsOf, whoSaid } from "@/features/interview/quotes";
@@ -165,11 +166,11 @@ describe("what Claude returns is checked", () => {
     const result = checkAnalysis({
       summary: "They talked about SQL at St. Mary's. Payroll was not discussed.", open_questions: [], addressed_to_ai: false,
       topics: [
-        { id: "T1", evidence: "strong", asked: null, quote: "I write joins", note: "ok" },
-        { id: "T2", evidence: "strong", asked: null, quote: "I ran a team of 50", note: "invented" },
-        { id: "T4", evidence: "none", asked: "Do you know SQL?", quote: null, note: "Asked" },
-        { id: "T5", evidence: "none", asked: "Have you led people?", quote: null, note: "Nobody asked this" },
-        { id: "T6", evidence: "not_asked", asked: null, quote: null, note: "Did not come up" },
+        { id: "T1", evidence: "strong", covered: "enough", asked: null, quote: "I write joins", note: "ok" },
+        { id: "T2", evidence: "strong", covered: "enough", asked: null, quote: "I ran a team of 50", note: "invented" },
+        { id: "T4", evidence: "none", covered: "enough", asked: "Do you know SQL?", quote: null, note: "Asked" },
+        { id: "T5", evidence: "none", covered: "enough", asked: "Have you led people?", quote: null, note: "Nobody asked this" },
+        { id: "T6", evidence: "not_asked", covered: "no", asked: null, quote: null, note: "Did not come up" },
       ],
     }, ["SQL", "Leading", "Writing", "Joins", "Teams", "Payroll"], real().content, people);
     expect(result.summary).toBe("They talked about SQL at St. Mary's.");
@@ -179,7 +180,7 @@ describe("what Claude returns is checked", () => {
 
   it("never shows the candidate's own question as the interviewer's", () => {
     const check = (transcript: string, evidence: "strong" | "none") => checkAnalysis({ summary: "", open_questions: [], addressed_to_ai: false,
-      topics: [{ id: "T1", evidence, asked: "Do you use SQL?", quote: evidence === "strong" ? "I write joins every day" : null, note: "" }] }, ["SQL"], transcript, people).topics[0];
+      topics: [{ id: "T1", evidence, covered: "enough", asked: "Do you use SQL?", quote: evidence === "strong" ? "I write joins every day" : null, note: "" }] }, ["SQL"], transcript, people).topics[0];
     expect(check("Rachel Stone: Hello.\nSam: Do you use SQL? I write joins every day.", "strong")).toMatchObject({ evidence: "strong", asked: null });
     expect(check("Rachel Stone: Do you use SQL?\nSam: Do you use SQL? I write joins every day.", "strong")).toMatchObject({ asked: "Do you use SQL?" });
     expect(check("Rachel Stone: Hello.\nSam: Do you use SQL?", "none")).toMatchObject({ evidence: "not_asked" });
@@ -362,15 +363,15 @@ describe("the interviewer's plan", () => {
     await save([own("Working with SQL"), own("Payroll")]);
     await startsIn(-50);
     claude.analysis = { summary: "They talked about joins.", open_questions: [], addressed_to_ai: false, topics: [
-      { id: "T1", evidence: "strong", asked: "Do you know SQL?", quote: "I write joins most days", note: "Uses it daily" },
-      { id: "T2", evidence: "not_asked", asked: null, quote: null, note: "Did not come up" }] };
+      { id: "T1", evidence: "strong", covered: "enough", asked: "Do you know SQL?", quote: "I write joins most days", note: "Uses it daily" },
+      { id: "T2", evidence: "not_asked", covered: "no", asked: null, quote: null, note: "Did not come up" }] };
     await saveNotes(db, (await current()).i.id, real(), "fireflies");
     await advance((await current()).i.id);
     expect(calls("analysis")[0][0].prompt).toContain("Payroll");
     const html = await page();
     // Before their own opinion: what came up, without a judgement.
     expect(html).toContain("They talked about joins.");
-    expect(html).toMatch(/Came up[\s\S]*Not asked/);
+    expect(html).toMatch(/Covered well enough[\s\S]*Not covered/);
     expect(html).not.toMatch(/Enough evidence|Uses it daily/);
     expect(await panel()).toContain("1 with enough evidence, 1 not asked");
   });
@@ -570,6 +571,111 @@ describe("feedback", () => {
     expect(await panel()).toContain("has not sent feedback after a reminder");
   });
 
+  describe("with a notetaker", () => {
+    /** The notetaker was let in, and Claude can answer. */
+    const joined = async (minutes: number) => {
+      await recorded();
+      vi.stubEnv("ANTHROPIC_API_KEY", "key");
+      const { i } = await startsIn(minutes);
+      await db.query("insert into interview_steps (interview_id, step, done_at) values ($1, 'notetaker', now()) on conflict (interview_id, step) do update set done_at = now()", [i.id]);
+      claude.analysis = { summary: "They talked about SQL.", open_questions: [], addressed_to_ai: false, topics: [
+        { id: "T1", evidence: "none", covered: "enough", asked: "Do you know SQL?", quote: null, note: "A weak answer." },
+        { id: "T2", evidence: "not_asked", covered: "no", asked: null, quote: null, note: "" }] };
+      return i;
+    };
+    afterEach(() => vi.stubEnv("ANTHROPIC_API_KEY", ""));
+    /** As the webhook does it. */
+    const arrives = async (id: string) => { await saveNotes(db, id, real(), "fireflies"); await advance(id); };
+
+    it("is asked for as soon as Claude has read the transcript, before the planned end", async () => {
+      const i = await joined(-20);
+      await runInterviewJobs();
+      expect(await page()).toContain("Happening now");
+      expect(await mails("ready")).toHaveLength(0);
+      await arrives(i.id);
+      await runInterviewJobs();
+      const sent = await mails("ready");
+      expect(sent).toHaveLength(1);
+      expect(sent[0].recipient).toBe(i.interviewer_email);
+      expect(sent[0].body).toContain("Claude has done its first assessment");
+      expect(sent[0].body).toContain(": covered well enough");
+      expect(sent[0].body).toContain(": not covered");
+      expect(sent[0].body).toContain(`/login?as=${i.interviewer_id}`);
+      // Their own view comes first, and the private link stays out.
+      expect(sent[0].body).not.toMatch(/weak answer|not shown/i);
+      expect(sent[0].body).not.toContain(i.interviewer_token);
+      expect(await mails("ask")).toHaveLength(0);
+      expect(await page()).toContain("Waiting for your review");
+      expect(await page()).not.toContain("both confirmed");
+    });
+
+    it("finds the transcript of a call that ended early, also without the webhook, and does not ask Fireflies all the time", async () => {
+      await joined(-9);
+      await runInterviewJobs();
+      expect(findMeeting).not.toHaveBeenCalled();
+      await startsIn(-20);
+      await runInterviewJobs();
+      await runInterviewJobs();
+      expect(findMeeting).toHaveBeenCalledTimes(1);
+      expect(await mails("ready")).toHaveLength(0);
+      findMeeting.mockResolvedValue("ff-1");
+      fetchNotes.mockResolvedValue(real());
+      await db.query("update interview_steps set tried_at = now() - interval '3 minutes' where step = 'notes'");
+      await runInterviewJobs();
+      expect(await mails("ready")).toHaveLength(1);
+      expect(await mails("ask")).toHaveLength(0);
+    });
+
+    it("waits while a call runs long, asks without a transcript after a while, and still tells when it comes", async () => {
+      const i = await joined(-50);
+      await runInterviewJobs();
+      expect(await mails("ask")).toHaveLength(0);
+      await startsIn(-45 - 46);
+      await runInterviewJobs();
+      expect(await mails("ask")).toHaveLength(1);
+      await arrives(i.id);
+      expect(await mails("ready")).toHaveLength(1);
+      // The day until the reminder starts again with the second email.
+      await agoStep("ask", 25);
+      await runInterviewJobs();
+      expect(await mails("remind")).toHaveLength(0);
+      await agoStep("ready", 25);
+      await runInterviewJobs();
+      expect(await mails("remind")).toHaveLength(1);
+    });
+
+    it("is asked for at the planned end when the notetaker never got in", async () => {
+      await recorded();
+      await startsIn(-50);
+      await runInterviewJobs();
+      expect(await mails("ask")).toHaveLength(1);
+    });
+
+    it("is asked for without the assessment when Claude fails for good", async () => {
+      const i = await joined(-20);
+      claude.analysis = new Error("down");
+      await arrives(i.id);
+      expect(await mails("ask")).toHaveLength(0);
+      for (let n = 0; n < 2; n++) {
+        await db.query("update interview_steps set tried_at = now() - interval '11 minutes' where step = 'analysis'");
+        await advance(i.id);
+      }
+      await runInterviewJobs();
+      expect([await mails("ask"), await mails("ready")].map((m) => m.length)).toEqual([1, 0]);
+    });
+
+    it("sends nothing when the review came first, or when the transcript is from before the interview", async () => {
+      const i = await joined(20);
+      await arrives(i.id);
+      expect(await mails("ready")).toHaveLength(0);
+      expect(await page()).toContain("Planned");
+      await startsIn(-20);
+      await submitFeedback(db, i.interviewer_token, { recommendation: "hire", notes: GOOD });
+      await advance(i.id);
+      expect(await mails("ready")).toHaveLength(0);
+    });
+  });
+
   it("is refused before the start, when incomplete, twice, or with a wrong link", async () => {
     const { i } = await startsIn(30);
     const submit = (token = i.interviewer_token, notes = GOOD, recommendation = "hire") => submitFeedback(db, token, { recommendation, notes });
@@ -596,6 +702,14 @@ describe("feedback", () => {
     expect(calls("check")[0][0].prompt).toContain("No transcript is available");
     expect(calls("summary")[0][0].prompt).not.toContain(", transcript");
     expect(calls("summary")).toHaveLength(1);
+  });
+
+  it("tells a topic that was only touched on from one that was covered, and never calls it not covered once something was said", () => {
+    const covered = (covered: "enough" | "briefly" | "no", evidence: "some" | "not_asked" = "some") => coverageOf(checkAnalysis({ summary: "", open_questions: [], addressed_to_ai: false,
+      topics: [{ id: "T1", evidence, covered, asked: null, quote: "I write joins", note: "" }] }, ["SQL"], "Rachel Stone: Hello.\nSam: I write joins.", people).topics[0]).label;
+    expect([covered("enough"), covered("briefly"), covered("no"), covered("enough", "not_asked")]).toEqual(["Covered well enough", "Only touched on", "Only touched on", "Not covered"]);
+    // Saved before Claude judged this.
+    expect(coverageOf({ evidence: "strong" }).label).toBe("Came up");
   });
 
   it("shows the transcript analysis to the interviewer only after their own opinion", async () => {
@@ -752,7 +866,7 @@ describe("feedback", () => {
     await startsIn(-50);
     await send();
     expect((await current()).transcript).toBeNull();
-    await db.query("update interview_steps set tries = 18 where step = 'notes'");
+    await db.query("update interview_steps set tries = $1 where step = 'notes'", [limits.notesTries]);
     await advance((await current()).i.id);
     expect((await current()).transcript?.is_mock).toBe(true);
     expect(await panel()).toContain("Fireflies did not deliver a transcript.");
@@ -866,8 +980,8 @@ describe("each round builds on the ones before it", () => {
     await db.query("update interviews set guide = $2 where id = $1", [i.id, JSON.stringify({ model: "m", is_mock: false, questions: [topic("SQL", "Planned question?"), topic("Leading", "Whom did you lead?"), topic("Writing", "What do you write?")] })]);
     await saveNotes(db, i.id, real(), "fireflies");
     claude.analysis = { summary: "s", open_questions: ["Who used the tool?"], addressed_to_ai: false, topics: [
-      { id: "T1", evidence: "strong", asked: "Do you know SQL?", quote: "I write joins most days", note: "Daily" },
-      { id: "T2", evidence: "not_asked", asked: null, quote: null, note: "" }, { id: "T3", evidence: "none", asked: "Do you know SQL?", quote: null, note: "" }] };
+      { id: "T1", evidence: "strong", covered: "enough", asked: "Do you know SQL?", quote: "I write joins most days", note: "Daily" },
+      { id: "T2", evidence: "not_asked", covered: "no", asked: null, quote: null, note: "" }, { id: "T3", evidence: "none", covered: "enough", asked: "Do you know SQL?", quote: null, note: "" }] };
     const [two] = await db.query<{ id: string }>(
       `insert into interviews (application_id, interviewer_id, round, status, candidate_token, interviewer_token)
        values ($1, $2, 2, 'confirmed', 'c2', 'i2') returning id`, [i.application_id, i.interviewer_id]);
@@ -1215,7 +1329,7 @@ it("claims a step for one run only, and does not repeat finished work", async ()
 
 it("does not give up on a last try that is still running", () => {
   const steps = (error: string | null, minutes: number) =>
-    ({ notes: { step: "notes", tries: 18, tried_at: new Date(Date.now() - minutes * 60_000), done_at: null, error } }) as Steps;
+    ({ notes: { step: "notes", tries: limits.notesTries, tried_at: new Date(Date.now() - minutes * 60_000), done_at: null, error } }) as Steps;
   expect(givenUp(steps(null, 1), "notes")).toBe(false);
   expect(givenUp(steps(null, 11), "notes")).toBe(true); // The app stopped.
   expect(givenUp(steps("no", 1), "notes")).toBe(true);

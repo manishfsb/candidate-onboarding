@@ -32,7 +32,8 @@ export async function signIn(_previous: SignInState, form: FormData): Promise<Si
     // Without an age, the browser forgets the cookie when it closes.
     ...(remember && { maxAge: session.seconds }),
   });
-  redirect(profile?.role === "interviewer" ? INTERVIEWER_HOME : dashboardPath(form.get("next")));
+  const next = form.get("next");
+  redirect(profile && (profile.role === "interviewer" || next === INTERVIEWER_HOME) ? INTERVIEWER_HOME : dashboardPath(next));
 }
 
 export async function signOut() {

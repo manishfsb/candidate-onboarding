@@ -102,6 +102,13 @@ export async function loadRound(db: Db, interviewId: string): Promise<Round | nu
   };
 }
 
+/**
+ * Whether the call is over. Interviews run short or long, so the notetaker decides: its transcript only comes
+ * after the call. The planned end counts when there is no transcript.
+ */
+export const hasEnded = ({ i, slot, transcript }: Pick<Round, "i" | "slot" | "transcript">, now = new Date()) =>
+  i.status === "completed" || Boolean(slot && (slot.ends_at <= now || (slot.starts_at <= now && realTranscript({ transcript }))));
+
 /** The sample transcript is not this conversation, so it never counts for or against anyone. */
 export const realTranscript = ({ transcript }: Pick<Round, "transcript">) => (transcript && !transcript.is_mock ? transcript : null);
 

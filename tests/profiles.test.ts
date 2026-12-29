@@ -189,6 +189,24 @@ describe("choosing a profile", () => {
     expect(jar.set).not.toHaveBeenCalled();
   });
 
+  it("opens from an email with the interviewer chosen, also when someone else is signed in", async () => {
+    const login = async (query: Record<string, string>) => renderToStaticMarkup(await LoginPage({ searchParams: Promise.resolve(query) }));
+    const chosen = (html: string) => /<input[^>]*checked=""[^>]*value="([^"]+)"|<input[^>]*value="([^"]+)"[^>]*checked=""/.exec(html)?.slice(1).find(Boolean);
+    expect(chosen(await login({}))).toBe("admin");
+    expect(chosen(await login({ as: RACHEL }))).toBe(RACHEL);
+    signedIn(cookieOf(newSession().value));
+    expect(chosen(await login({ as: RACHEL }))).toBe(RACHEL);
+    signedIn(as(MARCUS));
+    expect(chosen(await login({ as: RACHEL }))).toBe(RACHEL);
+    signedIn(as(RACHEL));
+    await expect(login({ as: RACHEL })).rejects.toThrow("redirect /my-interviews");
+    // An unknown person changes nothing.
+    await expect(login({ as: uuid(9) })).rejects.toThrow("redirect /my-interviews");
+    // The recruiter interviews too, and lands on their own interviews.
+    await expect(submit(DANA, { next: "/my-interviews" })).rejects.toThrow("redirect /my-interviews");
+    await expect(submit("admin", { next: "/my-interviews" })).rejects.toThrow("redirect /admin");
+  });
+
   it("skips the form for someone who is signed in", async () => {
     signedIn(as(RACHEL));
     await expect(LoginPage({ searchParams: Promise.resolve({ next: "/admin" }) })).rejects.toThrow("redirect /my-interviews");
@@ -272,6 +290,18 @@ describe("the page of an interviewer", () => {
     const html = await page();
     expect(html).not.toContain("Write feedback");
     expect(html).toContain("Strong yes");
+  });
+
+  it("moves an interview to what waits as soon as its transcript is there, before the planned end", async () => {
+    await give(5, RACHEL, -20);
+    signedIn(as(RACHEL));
+    const waiting = async () => (await page()).split("<h2>Upcoming")[0];
+    expect(await waiting()).not.toContain("Write feedback");
+    await db.query("insert into transcripts (interview_id, external_id, source, content, summary, is_mock) values ($1, 'ff-9', 'fireflies', 'Rachel Stone: Hi.', '', false)", [uuid(305)]);
+    expect(await waiting()).toContain("Write feedback");
+    expect(await waiting()).not.toContain("Overview ready");
+    await db.query("update transcripts set analysis = '{\"summary\": \"x\", \"topics\": [], \"is_mock\": false}' where interview_id = $1", [uuid(305)]);
+    expect(await waiting()).toContain("Overview ready");
   });
 
   it("asks for a time, for an answer to the invite and for the wording", async () => {

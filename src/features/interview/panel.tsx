@@ -14,7 +14,7 @@ import { limits, purposeOf } from "./config";
 import { canRecord } from "./notes";
 import { AnswerMark, AnswerPill, Chat, countEvidence, Evidence, Face, Flags, GuideList, Overview, ReviewView } from "./parts";
 import { givenUp, type StepName } from "./steps";
-import { backgroundOf, isLate, isSampleReview, jobOf, roundsOf, topicsOf, unbookedOf, type Job, type Round } from "./store";
+import { backgroundOf, hasEnded, isLate, isSampleReview, jobOf, roundsOf, topicsOf, unbookedOf, type Job, type Round } from "./store";
 import { actionLabel, plainDisagreements, whyPaused, withoutIds, type Disagreement, type SuggestedAction, type Summary } from "./summary";
 import { Glyph } from "./symbols";
 import { Wide } from "./wide";
@@ -187,8 +187,8 @@ function Stages({ stages, finished }: { stages: StagePoints[]; finished: Round[]
 function RoundCard({ round, job }: { round: Round; job: Job }) {
   const { i, slot, guide, transcript, feedback, steps, not_held_at } = round;
   const now = new Date();
-  const live = i.status === "confirmed" && slot && slot.starts_at <= now && slot.ends_at > now;
-  const over = i.status === "completed" || Boolean(slot && slot.ends_at < now);
+  const over = hasEnded(round, now);
+  const live = !over && slot && slot.starts_at <= now;
   return (
     <article>
       <header className={s.roundHead}>
@@ -207,6 +207,7 @@ function RoundCard({ round, job }: { round: Round; job: Job }) {
       {!over && !live && <Failed round={round} step="guide" text="The plan could not be drafted." />}
       {!over && !live && <Failed round={round} step="guide_email" text="The plan was not emailed." />}
       {!feedback && <Failed round={round} step="ask" text="The feedback request was not sent." />}
+      {!feedback && <Failed round={round} step="ready" text="The email about Claude's assessment was not sent." />}
       {!feedback?.settled_at && <Failed round={round} step="remind" text="The reminder was not sent." />}
       <Failed round={round} step="check" text="The feedback could not be checked." />
       <Failed round={round} step="compare" text="The feedback could not be compared with the transcript." />

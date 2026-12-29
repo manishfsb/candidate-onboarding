@@ -132,7 +132,7 @@ export function findNeeds(p: Facts, now: Date): Need[] {
           suggestion: `Ask ${i.interviewer} to edit the flagged words or say why they stay.` });
       }
       // The emails among them are reported by `messages`.
-      const broken = i.broken.filter((step) => !["ask", "remind", "guide_email", "notetaker", "notes"].includes(step));
+      const broken = i.broken.filter((step) => !["ask", "ready", "remind", "guide_email", "notetaker", "notes"].includes(step));
       if (broken.length) add({
         kind: "step_failed", group: "you", since: i.feedback_at ?? i.ends_at ?? i.created_at, text: `Claude could not finish the ${broken.includes("check") ? "wording check" : broken.includes("guide") ? "interview guide" : broken.includes("summary") ? "decision summary" : "interview notes"} for the ${type}.`,
         suggestion: "Press “Try again” on the profile, or go on without it.",

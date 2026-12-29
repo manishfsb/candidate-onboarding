@@ -90,7 +90,7 @@ async function admin(interviewId: string, change: (db: Db) => Promise<unknown>) 
   revalidatePath("/admin", "layout");
 }
 
-const RETRY: StepName[] = ["guide", "guide_email", "notetaker", "notes", "ask", "remind", "analysis", "analysis_again", "check", "compare", "summary"];
+const RETRY: StepName[] = ["guide", "guide_email", "notetaker", "notes", "ask", "ready", "remind", "analysis", "analysis_again", "check", "compare", "summary"];
 
 export async function retry(interviewId: string, step: StepName) {
   await admin(interviewId, async (db) => { if (RETRY.includes(step)) await resetSteps(db, interviewId, [step]); });
