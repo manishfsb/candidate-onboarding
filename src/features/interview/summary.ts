@@ -88,12 +88,15 @@ export interface Disagreement { text: string; gap?: boolean }
 /** Disagreements that need no judgement. Shown first, and also when Claude fails. */
 export function plainDisagreements(rounds: Round[], { screening }: Background): Disagreement[] {
   const found: Disagreement[] = [];
-  const opinions = rounds.flatMap(({ feedback }) =>
-    (feedback ? [{ author: feedback.author, says: feedback.recommendation, answer: answerOf(feedback).toLowerCase() }] : []));
+  const opinions = rounds.flatMap(({ i, feedback }) =>
+    (feedback ? [{ name: interviewType(i.round), author: feedback.author, says: feedback.recommendation, answer: answerOf(feedback).toLowerCase() }] : []));
   for (const { i, feedback } of rounds)
     if (i.status === "completed" && !feedback) found.push({ text: `There is no feedback from ${i.interviewer_name} for the ${interviewType(i.round)}.` });
-  if (new Set(opinions.map((o) => o.says)).size > 1)
-    found.push({ text: `The interviewers disagree: ${opinions.map((o) => `${o.author} ${o.answer}`).join(", ")}.` });
+  if (new Set(opinions.map((o) => o.says)).size > 1) {
+    // The last interviewer also holds an extra round, so a name alone can stand for two answers.
+    const again = new Set(opinions.map((o) => o.author)).size < opinions.length;
+    found.push({ text: `${again ? "The answers differ between rounds" : "The interviewers disagree"}: ${opinions.map((o) => `${o.author} ${again ? `(${o.name}) ` : ""}${o.answer}`).join(", ")}.` });
+  }
   for (const { author, says, answer } of opinions) {
     if (!screening) break;
     if (says === "hire" && screening.score < screening.threshold)

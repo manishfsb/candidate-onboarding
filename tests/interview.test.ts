@@ -1035,6 +1035,7 @@ describe("the summary by stage", () => {
     expect(readLabel("Research")).toMatchObject({ round: 0, kind: "online" });
     expect(readLabel("Technical Interview, transcript")).toMatchObject({ round: 2, kind: "transcript" });
     expect(readLabel("Interview Round 4, Marcus Lee")).toMatchObject({ round: 4, kind: "person" });
+    expect(readLabel("Interview Round 7, transcript")).toMatchObject({ round: 7, kind: "transcript" });
     expect([0, 1, 4, 9].map(stageName)).toEqual(["Resume", "First interview", "Fourth interview", "Interview 9"]);
   });
 
@@ -1116,32 +1117,40 @@ describe("an interview that is being arranged", () => {
     expect([await drafted(), await drafted()]).toEqual([1, 0]);
     await dropSummary(db, i.id);
     expect((await loadRound(db, two))!.guide).toMatchObject({ outdated: true });
+    expect(await card(2)).toMatch(/Claude is updating these questions[\s\S]*<ol/);
     expect([await drafted(), await drafted()]).toEqual([1, 0]);
     expect((await loadRound(db, two))!.guide).not.toHaveProperty("outdated");
+    expect(await card(2)).not.toContain("updating");
   });
 
   it("adds an extra interview only when a person asks, with the last interviewer", async () => {
     await settings(1);
     const { i } = await startsIn(-50);
-    claude.summary = { headline: "h", disagreements: [], for: [], against: [], open_questions: ["Who ran it?"], action: "another_interview", action_reason: "Depth is unclear." };
+    claude.summary = { headline: "h", disagreements: [{ text: "Ownership is disputed.", sources: ["S1", "S2"] }], for: [], against: [], open_questions: ["Who ran it?"], action: "another_interview", action_reason: "Depth is unclear." };
     await submitFeedback(db, i.interviewer_token, { recommendation: "hire", notes: GOOD });
     await advance(i.id);
+    expect(await panel()).toMatch(/Ownership is disputed\.<\/p>[\s\S]{0,120}aria-label="From: Resume/); // A disagreement shows its sources.
     expect(await panel()).toMatch(/Hold another interview[\s\S]*Depth is unclear[\s\S]*Send [^<]*&#x27;s times/);
     expect(await openInterview(db, app(5))).toBeNull();
     // The interviewer of the job is someone else by now.
     const [other] = await db.query<{ id: string }>("insert into interviewers (name, email) values ('Other Person', 'other@example.com') returning id");
     await db.query("update jobs set interviewer_id = $1", [other.id]);
-    const extra = await openInterview(db, app(5), { extra: true });
-    expect(await openInterview(db, app(5), { extra: true })).toBe(extra); // Pressed twice.
+    expect(await openInterview(db, app(5), { extraAfter: other.id })).toBeNull();
+    // Pressed twice at once.
+    const [extra, again] = await Promise.all([1, 2].map(() => openInterview(db, app(5), { extraAfter: i.id })));
+    expect(extra).toBe(again);
     expect((await loadRound(db, extra!))!.i).toMatchObject({ round: 2, interviewer_id: i.interviewer_id, status: "awaiting_candidate" });
     expect(await panel()).not.toMatch(/Send [^<]*&#x27;s times/);
     await advance(extra!);
     expect(calls("guide").at(-1)![0].prompt).toContain("earlier_interviews");
+    // The extra round is over and Claude suggests an offer. A page from before that still has the button.
+    await db.query("update interviews set status = 'completed', decision_summary = '{\"action\": \"offer\"}' where id = $1", [extra]);
+    for (const extraAfter of [i.id, extra!]) expect(await openInterview(db, app(5), { extraAfter })).toBeNull();
     // Cancelled: the button is back.
     await db.query("update interviews set status = 'cancelled' where id = $1", [extra]);
     expect(await panel()).toMatch(/Send [^<]*&#x27;s times/);
     await db.query("update applications set status = 'rejected' where id = $1", [app(5)]);
-    await beginScheduling(app(5), { extra: true });
+    await beginScheduling(app(5), { extraAfter: i.id });
     expect(await db.query("select 1 from interviews where status = 'awaiting_candidate'")).toHaveLength(0);
   });
 });
@@ -1157,7 +1166,9 @@ describe("plain disagreements", () => {
 
   it("compares interviewers with each other and with the transcript", () => {
     expect(plain([round(1, "hire")], none)).toEqual([]);
-    expect(plain([round(1, "hire"), round(2, "no_hire")], none)[0]).toContain("The interviewers disagree");
+    const byMany = (...authors: string[]) => plain(authors.map((author, n) => { const r = round(n + 1, n ? "no_hire" : "hire"); return { ...r, feedback: { ...r.feedback, author } } as Round; }), none)[0];
+    expect(byMany("Dana Ellis", "Marcus Lee")).toMatch(/^The interviewers disagree: Dana Ellis .*, Marcus Lee /);
+    expect(byMany("Marcus Lee", "Marcus Lee")).toMatch(/^The answers differ between rounds: Marcus Lee \(Recruiter Screen\) .*, Marcus Lee \(Technical Interview\) /);
     expect(plain([round(1, "hire", "none")], none)).toEqual([expect.stringMatching(/does not show them: SQL\.$/)]);
     expect(plain([{ ...round(1, "hire", "none"), transcript: { ...round(1, null, "none").transcript, is_mock: true } } as Round], none)).toEqual([]);
     // Never asked is not a point against anyone.

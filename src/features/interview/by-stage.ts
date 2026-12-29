@@ -15,10 +15,10 @@ export const stageName = (round: number) => (round === 0 ? "Resume" : ORDINALS[r
 
 /** Labels are written by `sourcesFor`, such as "Resume gap" or "Technical Interview, transcript". */
 export function readLabel(label: string): PointSource & { round: number } {
-  for (let round = ORDINALS.length; round > 0; round--) {
-    const start = `${interviewType(round)}, `;
-    if (label.startsWith(start)) return { round, label, kind: label.slice(start.length) === "transcript" ? "transcript" : "person" };
-  }
+  const at = label.indexOf(", ");
+  const name = label.slice(0, Math.max(at, 0));
+  const round = [1, 2, 3].find((n) => interviewType(n) === name) ?? Number(name.match(/^Interview Round (\d+)$/)?.[1] ?? 0);
+  if (round) return { round, label, kind: label.slice(at + 2) === "transcript" ? "transcript" : "person" };
   return { round: 0, label, kind: label.startsWith("Research") ? "online" : "resume" };
 }
 

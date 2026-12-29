@@ -254,7 +254,9 @@ textarea.filled { field-sizing: content; resize: none; }
 .headline { font-size: 15px; line-height: 1.5; letter-spacing: -.012em; }
 .disagree { display: grid; gap: 6px; }
 .disagree li { display: flex; gap: 9px; border-radius: 11px; padding: 8px 13px; background: #fff1d6; color: #6f4700; }
-.disagree svg { margin-top: 3px; }
+.disagree > li > svg { margin-top: 3px; }
+.disagree p { flex: 1; min-width: 0; }
+.disagree .from { padding-top: 3px; color: #8a6420; }
 .asks { display: grid; gap: 7px; }
 .asks li { display: flex; gap: 9px; }
 .asks svg { margin-top: 2px; color: #8065cc; }
@@ -273,7 +275,8 @@ textarea.filled { field-sizing: content; resize: none; }
 .byStage ul i { flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-top: 2px; border-radius: 50%; background: #d5f2e7; color: #0c6b4d; }
 .byStage ul i svg { stroke-width: 3; }
 .byStage li[data-kind=against] i { background: #fde7c4; color: #855000; }
-.from { flex: none; display: flex; gap: 5px; padding-top: 4px; color: #8290a7; }
+.from { flex: none; display: flex; gap: 6px; padding-top: 4px; color: #8290a7; }
+.from > span { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; line-height: 14px; }
 .mark { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #e2f6ef; color: #0c6b4d; }
 .mark[data-answer=strong_yes] { background: var(--green); color: white; }
 .mark[data-answer=unsure] { background: #fff1d6; color: #855000; }

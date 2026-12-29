@@ -2,13 +2,14 @@ import { cache } from "react";
 import { MockLabel, Panel } from "@/components/panel";
 import { Icon, type IconName } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
+import { startNow } from "@/features/scheduling/actions";
 import { interviewType } from "@/features/scheduling/store";
 import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { RunButton } from "@/features/screening/run-button";
 import { isLive } from "@/lib/config";
 import { getDb } from "@/lib/db";
-import { markFinished, pasteTranscript, recordingFor, retry, scheduleNext, useSample as loadSampleNotes } from "./actions";
-import { pointsByStage, stageName, type SourceKind, type StagePoints } from "./by-stage";
+import { markFinished, pasteTranscript, recordingFor, retry, scheduleExtra, useSample as loadSampleNotes } from "./actions";
+import { pointsByStage, readLabel, stageName, type PointSource, type SourceKind, type StagePoints } from "./by-stage";
 import { limits, purposeOf } from "./config";
 import { canRecord } from "./notes";
 import { AnswerMark, AnswerPill, Chat, countEvidence, Evidence, Face, Flags, GuideList, Overview, ReviewView } from "./parts";
@@ -43,6 +44,8 @@ function NextRound({ round, job }: { round: Round; job: Job }) {
       <h3><Glyph name="ask" size={18} />Suggested questions {guide?.is_mock && <MockLabel />}</h3>
       <p className={s.sub}>{purposeOf(i.round, job.rounds).aim}</p>
       <Failed round={round} step="guide" text="The questions could not be drafted." />
+      {guide?.outdated && !steps.guide?.error && <p role="status" className={s.warning}>An earlier interview changed, so Claude is updating these questions. <AutoRefresh /></p>}
+      {guide?.outdated && steps.guide?.error && <p className={s.warning}>These questions are from before an earlier interview changed.</p>}
       {guide ? <GuideList guide={guide} /> : !steps.guide?.error && <p role="status" className={s.sub}>Claude is drafting the questions. <AutoRefresh /></p>}
     </article>
   );
@@ -95,7 +98,7 @@ const ACTION_ICONS: Record<SuggestedAction, IconName> = { offer: "check", anothe
 function Decision({ round, finished, disagreements, rounds, free }: { round: Round; finished: Round[]; disagreements: Disagreement[]; rounds: number; free: boolean }) {
   const { feedback, i, steps } = round;
   const summary = round.decision_summary && readable(round.decision_summary);
-  const all = [...disagreements, ...(summary?.disagreements ?? [])];
+  const all = [...disagreements.map(({ text }) => ({ text, sources: [] as string[] })), ...(summary?.disagreements ?? [])];
   const planned = i.round < rounds;
   const paused = free && planned && summary && feedback
     ? feedback.recommendation === "hire" ? whyPaused(finished, disagreements, summary) : `${feedback.author} did not clearly recommend hiring.` : null;
@@ -111,7 +114,7 @@ function Decision({ round, finished, disagreements, rounds, free }: { round: Rou
             <p><strong>{actionLabel(summary)}</strong><span title="A person makes every offer and rejection"><Icon name="spark" size={13} />Claude suggests, you decide</span>{summary.is_mock && <MockLabel />}</p>
             <p>{summary.action_reason}</p>
           </div>
-          {extra && <form action={scheduleNext.bind(null, i.application_id, true)}>
+          {extra && <form action={scheduleExtra.bind(null, i.application_id, i.id)}>
             <RunButton label={`Send ${i.interviewer_name}'s times`} busy="Finding times..." icon={<Icon name="mail" size={15} />} />
           </form>}
         </div>
@@ -119,12 +122,12 @@ function Decision({ round, finished, disagreements, rounds, free }: { round: Rou
       {paused && (
         <div className={s.warning}>
           <p><strong>Next round on hold.</strong> {paused}</p>
-          <form action={scheduleNext.bind(null, i.application_id, false)}><RunButton label="Send interview times" busy="Finding times..." icon={<Icon name="mail" size={15} />} /></form>
+          <form action={startNow.bind(null, i.application_id)}><RunButton label="Send interview times" busy="Finding times..." icon={<Icon name="mail" size={15} />} /></form>
         </div>
       )}
       {summary && <p className={s.headline}>{summary.headline}</p>}
       {all.length > 0 && <ul className={s.disagree} aria-label="Where the evidence disagrees">
-        {all.map(({ text }) => <li key={text}><Icon name="flag" size={15} />{text}</li>)}
+        {all.map(({ text, sources }) => <li key={text}><Icon name="flag" size={15} /><p>{text}</p><Sources sources={sources.map(readLabel)} named /></li>)}
       </ul>}
       <Stages stages={pointsByStage(summary, finished.map((r) => r.i.round))} finished={finished} />
       {summary && summary.open_questions.length > 0 && <ul className={s.asks} aria-label="Still open">
@@ -138,6 +141,17 @@ function Decision({ round, finished, disagreements, rounds, free }: { round: Rou
 }
 
 const SOURCE_ICONS: Record<SourceKind, IconName> = { resume: "post", online: "globe", transcript: "chat", person: "user" };
+
+/** `named` = the stage is not clear from where it stands, so its number is shown too. */
+function Sources({ sources, named }: { sources: (PointSource & { round?: number })[]; named?: boolean }) {
+  return (
+    <span className={s.from}>
+      {sources.map(({ kind, label, round }) => (
+        <span key={label} role="img" aria-label={`From: ${label}`} title={label}>{named && Boolean(round) && <b>{round}</b>}<Icon name={SOURCE_ICONS[kind]} size={14} /></span>
+      ))}
+    </span>
+  );
+}
 
 /** One line per stage, in the order of the hiring stages: what speaks for the candidate and what against. */
 function Stages({ stages, finished }: { stages: StagePoints[]; finished: Round[] }) {
@@ -158,7 +172,7 @@ function Stages({ stages, finished }: { stages: StagePoints[]; finished: Round[]
                   <li key={text} data-kind={point.for ? "for" : "against"}>
                     <i>{point.for ? <Icon name="check" size={12} /> : <Glyph name="minus" size={12} />}<span className="sr-only">{point.for ? "For: " : "Against: "}</span></i>
                     <p>{text}</p>
-                    <span className={s.from}>{sources.map(({ kind, label }) => <span key={label} role="img" aria-label={`From: ${label}`} title={label}><Icon name={SOURCE_ICONS[kind]} size={14} /></span>)}</span>
+                    <Sources sources={sources} />
                   </li>
                 ))}
               </ul>

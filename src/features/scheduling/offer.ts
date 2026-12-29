@@ -6,9 +6,9 @@ import { settle } from "./settle";
 /**
  * Starts scheduling for someone who was just shortlisted, or who finished one round and has another.
  * Safe to call again: it continues what is already there. Never throws, so it cannot undo the caller's work.
- * `extra`: a person asked for one more interview than the job has.
+ * `extraAfter`: a person asked for one more interview than the job has, after reading the summary of this finished one.
  */
-export async function beginScheduling(applicationId: string, options: { extra?: boolean } = {}): Promise<void> {
+export async function beginScheduling(applicationId: string, options: { extraAfter?: string } = {}): Promise<void> {
   try {
     const id = await openInterview(await getDb(), applicationId, options);
     if (id) await settle(id);
@@ -19,7 +19,7 @@ export async function beginScheduling(applicationId: string, options: { extra?: 
 }
 
 /** Creates the interview for the next round, or returns the one that is already open. */
-export async function openInterview(db: Db, applicationId: string, { extra = false } = {}): Promise<string | null> {
+export async function openInterview(db: Db, applicationId: string, { extraAfter }: { extraAfter?: string } = {}): Promise<string | null> {
   return db.tx(async (t) => {
     const [application] = await t.query<{ status: Status; rounds: number }>(
       `select a.status, j.interview_rounds as rounds
@@ -36,7 +36,13 @@ export async function openInterview(db: Db, applicationId: string, { extra = fal
       "select count(distinct round)::int + 1 as round from interviews where application_id = $1 and status = 'completed'",
       [applicationId],
     );
-    if (round > application.rounds && !extra) return null;
+    if (round > application.rounds) {
+      // A page that was opened earlier can still show the button, so what it was based on has to be true now.
+      const [last] = await t.query<{ id: string; suggested: boolean }>(
+        `select id, coalesce(decision_summary->>'action' = 'another_interview', false) as suggested from interviews
+         where application_id = $1 and status = 'completed' order by round desc, created_at desc limit 1`, [applicationId]);
+      if (!extraAfter || last?.id !== extraAfter || !last.suggested) return null;
+    }
     const [created] = await t.query<{ id: string }>(
       `insert into interviews (application_id, interviewer_id, round, candidate_token, interviewer_token)
        select a.id, coalesce((select p.interviewer_id from job_interviewers p

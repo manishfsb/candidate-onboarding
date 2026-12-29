@@ -684,10 +684,11 @@ describe("stage details", () => {
   const slots = { screening: "SCREENING", research: "RESEARCH" };
 
   it("opens on the current stage, with the decision above the stages", async () => {
-    const html = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), scheduling: { now: "ARRANGE", past: {} } }));
+    const html = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), ...slots, scheduling: { now: "ARRANGE", past: {} } }));
     expect(html.match(/aria-expanded="true"/g)).toHaveLength(1);
     expect(html).toMatch(/aria-current="step"><button type="button" aria-expanded="true"/);
-    expect(aside(html)).toMatch(/^Shortlisted/);
+    expect(aside(html)).toMatch(/^Shortlisted[\s\S]*SCREENING/);
+    expect(html).toContain("Score 88 meets the threshold");
     expect(aside(html)).not.toContain("<textarea");
     expect(html.indexOf("<textarea")).toBeGreaterThan(0);
     expect(html.indexOf("<textarea")).toBeLessThan(html.indexOf("Hiring stages"));

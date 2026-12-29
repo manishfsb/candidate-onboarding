@@ -100,11 +100,11 @@ export async function recordingFor(interviewId: string, allowed: boolean) {
   await admin(interviewId, (db) => setRecording(db, interviewId, allowed === true));
 }
 
-/** The candidate gets the interviewer's free times by email, the same way as for a planned round. */
-export async function scheduleNext(applicationId: string, extra: boolean) {
+/** One interview more than planned. The candidate gets the interviewer's free times by email, the same way as for a planned round. */
+export async function scheduleExtra(applicationId: string, afterInterviewId: string) {
   await requireAdmin();
-  if (!UUID.test(String(applicationId))) throw new Error("Invalid id");
-  await beginScheduling(applicationId, { extra: extra === true });
+  if (!UUID.test(String(applicationId)) || !UUID.test(String(afterInterviewId))) throw new Error("Invalid id");
+  await beginScheduling(applicationId, { extraAfter: afterInterviewId });
   revalidatePath("/admin", "layout");
 }
 
