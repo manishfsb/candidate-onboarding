@@ -1,58 +1,42 @@
+import { type Github, GithubError, type GithubRepo, type GithubUser, liveGithub } from "@/lib/adapters/github";
 import { HttpError, requestJson } from "@/lib/adapters/http";
 import { isLive } from "@/lib/config";
 
-/** Public facts from GitHub's own API. They show who an account belongs to when its name gives no clue. */
-export interface GithubAccount {
-  url: string;
-  name: string | null;
-  company: string | null;
-  location: string | null;
-  bio: string | null;
-  website: string | null;
-  x_url: string | null;
-  public_repos: number;
+/** What Claude gets to see about an account. It shows who an account belongs to when its name gives no clue. */
+export interface GithubAccount extends GithubUser {
   recent_repos: { name: string; description: string | null; language: string | null; stars: number }[];
 }
+export type Lookup =
+  | { state: "found"; account: GithubAccount; repos: GithubRepo[] }
+  | { state: "missing" }
+  /** GitHub did not answer. `until` is when it will, if it said so. */
+  | { state: "limit" | "failed"; until: string | null };
 
-interface User {
-  html_url: string; name: string | null; company: string | null; location: string | null; bio: string | null;
-  blog: string | null; twitter_username: string | null; public_repos: number;
-}
-interface Repo {
-  name: string; description: string | null; language: string | null; stargazers_count: number; fork: boolean;
-}
-
-/** Needs no key (60 requests an hour). Runs only when research is live. Returns null if it fails. */
-export async function lookUpGithub(username: string): Promise<GithubAccount | "missing" | null> {
-  if (!isLive.ai() || !/^[a-z\d][a-z\d-]{0,38}$/i.test(username)) return null;
-  const api = `https://api.github.com/users/${username}`;
+/** Runs only when research is live, or with invented accounts. Never throws. */
+export async function lookUpGithub(username: string, github: Github | null = isLive.ai() ? liveGithub : null): Promise<Lookup> {
+  if (!github) return { state: "failed", until: null };
   try {
-    const [user, repos] = await Promise.all([
-      requestJson<User>("GitHub", api),
-      requestJson<Repo[]>("GitHub", `${api}/repos?sort=updated&per_page=20`),
-    ]);
+    const { user, repos } = await github.account(username);
+    const recent = repos.filter((repo) => !repo.fork).slice(0, 8);
     return {
-      url: user.html_url,
-      name: user.name,
-      company: user.company,
-      location: user.location,
-      bio: user.bio,
-      website: user.blog || null,
-      x_url: user.twitter_username ? `https://x.com/${user.twitter_username}` : null,
-      public_repos: user.public_repos,
-      recent_repos: repos
-        .filter((repo) => !repo.fork)
-        .slice(0, 8)
-        .map((r) => ({ name: r.name, description: r.description, language: r.language, stars: r.stargazers_count })),
+      state: "found",
+      account: { ...user, recent_repos: recent.map(({ name, description, language, stars }) => ({ name, description, language, stars })) },
+      repos,
     };
   } catch (error) {
-    if (isMissing(error)) return "missing";
-    console.error(`GitHub lookup failed: ${error instanceof Error ? error.message : error}`);
-    return null;
+    const { kind, until } = problemOf(error);
+    return kind === "missing" ? { state: "missing" } : { state: kind, until };
   }
 }
 
-const isMissing = (error: unknown) => error instanceof HttpError && error.status === 404;
+export function problemOf(error: unknown): { kind: GithubError["kind"]; until: string | null } {
+  if (error instanceof GithubError) {
+    if (error.kind !== "missing") console.error(`GitHub lookup failed: ${error.message}`);
+    return { kind: error.kind, until: error.until?.toISOString() ?? null };
+  }
+  console.error(`GitHub lookup failed: ${error instanceof Error ? error.message : error}`);
+  return { kind: "failed", until: null };
+}
 
 /**
  * Asks X's public embed service, which needs no key, if an account exists. It says nothing about the owner.
@@ -64,7 +48,8 @@ export async function isMissingOnX(address: string): Promise<boolean> {
     await requestJson("X", `https://publish.x.com/oembed?omit_script=1&url=${encodeURIComponent(address)}`);
     return false;
   } catch (error) {
-    if (!isMissing(error)) console.error(`X lookup failed: ${error instanceof Error ? error.message : error}`);
-    return isMissing(error);
+    const missing = error instanceof HttpError && error.status === 404;
+    if (!missing) console.error(`X lookup failed: ${error instanceof Error ? error.message : error}`);
+    return missing;
   }
 }

@@ -5,10 +5,11 @@ import { LocalTime } from "@/features/dashboard/local-time";
 import { Overlay } from "@/features/dashboard/overlay";
 import { getDb } from "@/lib/db";
 import { OUT, type Status } from "@/lib/status";
-import { researchNow, screenNow } from "./actions";
+import { githubNow, researchNow, screenNow } from "./actions";
 import { AutoRefresh } from "./auto-refresh";
 import { experienceWarning } from "./experience";
-import { isConfirmed, resumeBrief, STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
+import { canReadGithub, isConfirmed, resumeBrief, STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
+import { GithubProblems, GithubProjects } from "./github-projects";
 import { RunButton } from "./run-button";
 import { heldAtCap, isOptional, MAIN_WORK, MISSING_REQUIREMENT_CAP, pointsLost, scoreOf, shortName, waysToPass, type Level } from "./rubric";
 import { NO_SUMMARY, type StoredScreening } from "./score";
@@ -322,6 +323,11 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
         {state === "stopped" && <p>Research stopped before it finished.</p>}
         {state === "failed" && <Problem title="Research failed. The screening is not affected." detail={row?.result.error} />}
         {state === "done" && <Findings row={row!} />}
+        {allowed && state === "done" && !row!.is_mock && canReadGithub(row!.result) && (
+          <form action={githubNow.bind(null, applicationId)}>
+            <RunButton icon={<Icon name="github" size={16} />} label={row!.result.github ? "Read GitHub again" : "Read GitHub projects"} busy="Reading GitHub..." />
+          </form>
+        )}
         {allowed && state !== "running" && state !== "done" && (
           <form action={researchNow.bind(null, applicationId)}>
             <RunButton label={row ? "Try again" : "Research now"} busy="Researching..." />
@@ -341,7 +347,7 @@ function PlatformMark({ platform }: { platform: keyof typeof PLATFORMS }) {
 }
 
 function Findings({ row }: { row: ResearchRow }) {
-  const { profiles, discrepancies } = row.result;
+  const { profiles, discrepancies, github } = row.result;
   const confirmed = profiles.filter(isConfirmed);
   const others = profiles.filter((profile) => !isConfirmed(profile));
   return (
@@ -365,9 +371,12 @@ function Findings({ row }: { row: ResearchRow }) {
       {confirmed.map((profile, i) => (
         <section key={i} className={s.found}>
           <h3><PlatformMark platform={profile.platform} />{PLATFORMS[profile.platform]} <Source url={profile.url} label="Open profile" /></h3>
-          <Bullets items={profile.findings.length ? profile.findings : [profile.match_reason]} />
+          {profile.platform === "github" && github?.projects.length
+            ? <GithubProjects report={github} />
+            : <Bullets items={profile.findings.length ? profile.findings : [profile.match_reason]} />}
         </section>
       ))}
+      {github && <GithubProblems report={github} />}
       {confirmed.length > 0 && others.length > 0 && (
         <p className={s.nothing}>
           {others.map(({ platform }) => <PlatformMark key={platform} platform={platform} />)}

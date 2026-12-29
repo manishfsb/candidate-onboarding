@@ -1201,7 +1201,7 @@ describe("identity checks", () => {
       const id = await newApplication();
       vi.stubEnv("ANTHROPIC_API_KEY", "test");
       const fetch = vi.fn(async (url: string) =>
-        Response.json(
+        /readme|search|oembed/.test(url) ? new Response("", { status: 404 }) : Response.json(
           url.includes("/repos")
             ? [{ name: "ledger", description: null, language: "Go", stargazers_count: 2, fork: false }]
             : { html_url: github, name: "Owl", company: "@Fernhill Labs", location: null, bio: null, blog: "", twitter_username: "quietbuilder", public_repos: 1 },

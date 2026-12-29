@@ -70,3 +70,17 @@
 @media (max-width: 640px) {
   .columns, .ratings { grid-template-columns: 1fr; }
 }
+.projects { display: grid; gap: 10px; margin-top: 10px; }
+.projects > li { border: 1px solid var(--line); border-radius: 11px; padding: 10px 13px; line-height: 1.5; }
+.projects p + p { margin-top: 5px; }
+.project { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 13px; color: var(--sub); font-size: 12.5px; }
+.project > strong { color: var(--ink); font-size: 14px; }
+.project > strong a { font-size: 14px; font-weight: 650; }
+.project > span { display: inline-flex; align-items: center; gap: 4px; }
+.claim, .compared, .merged { display: flex; gap: 8px; font-size: 13px; }
+:is(.claim, .compared, .merged) > svg { flex: none; margin-top: 3px; }
+.claim { color: var(--sub); }
+.compared[data-result=agrees] > svg { color: #12a56c; stroke-width: 3; }
+.compared[data-result=differs] > svg { color: #d17f1b; }
+.compared[data-result=unclear] { color: var(--sub); }
+.merged { margin-top: 12px; }
