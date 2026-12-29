@@ -4,15 +4,17 @@ From a booked interview to a page that helps a hiring manager decide.
 
 | Step | Done by | A person decides |
 |---|---|---|
-| Interview plan: 4 to 6 topics with questions about resume gaps, differences found online and points left open earlier. Each round has its own purpose: the recruiter screen covers motivation and experience, the second interview product design and skills, the last one engineering rigor. Later rounds build on what was asked, answered and written before | Claude. Code drops personal questions and anything not tied to a listed point | Interviewer changes, removes and adds topics until the interview starts, and can reuse their own for everyone in the job. Questions drafted from earlier interviews stay with that candidate |
+| Interview plan: 4 to 6 topics with questions about resume gaps, differences found online and points left open earlier. Each round has its own purpose: the recruiter screen covers motivation, behavior and experience, the second interview product design and skills, the last one engineering rigor. Later rounds build on what was asked, answered and written before | Claude. Code drops personal questions and anything not tied to a listed point | Interviewer changes, removes and adds topics until the interview starts, and can reuse their own for everyone in the job. Questions drafted from earlier interviews stay with that candidate |
+| Plan drafted as soon as an interview is being arranged, and shown on the profile before a time is chosen. It waits up to 15 minutes for online research that is still running | Rule | - |
 | Plan emailed 24 hours ahead, feedback requested after the interview, one reminder after 24 hours | Rule | - |
 | Fireflies joins the Google Meet call and records it | Rule, on a timer | Candidate can refuse with one click |
 | Transcript and summary saved with the interview | Fireflies webhook, or a search for the meeting when the webhook is lost | - |
 | Transcript compared with the planned topics only: enough evidence, some, asked but not shown, or not asked | Claude. Code checks that every quote is real, that the candidate said it, and that the question was asked | - |
 | Review: takeaways, stars per topic, and a five-step answer on whether to continue | - | Interviewer |
 | Review checked for personal remarks, vague judgements and claims the transcript contradicts | Claude, backed by a word list | Interviewer edits or keeps each passage. Edits are checked again |
-| Decision summary, disagreements first. It knows which interviews are still planned, and never suggests an offer before the last one | Rules find plain disagreements, Claude writes the rest and must cite sources | Hiring manager |
+| Decision summary, grouped by the stage that showed each point. It knows which interviews are still planned, and never suggests an offer before the last one | Rules find plain disagreements, Claude writes the rest and must cite sources | Hiring manager |
 | Next round started after a clear "Hire" that nothing contradicts | Rule | Recruiter, in every other case |
+| One more interview after the last planned one | Claude suggests it. One button emails the last interviewer's free times, two weeks and then two more. No offer goes out while it is open | Recruiter |
 
 ## Choices
 

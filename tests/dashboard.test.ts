@@ -9,7 +9,7 @@ import Home from "@/app/admin/page";
 import Insights from "@/app/admin/insights/page";
 import NewJob from "@/app/admin/jobs/new/page";
 import { calendarEvents, recentActivity, upcomingEvents } from "@/features/dashboard/activity";
-import { stageKeys, stages } from "@/features/dashboard/stages";
+import { stageKeys, stages, visitName } from "@/features/dashboard/stages";
 import { GET } from "@/app/api/admin/resumes/[id]/route";
 import { GET as GET_TEXT } from "@/app/api/admin/resumes/[id]/text/route";
 import { changeStatus, publishJob } from "@/features/dashboard/actions";
@@ -17,7 +17,7 @@ import { listCandidates, listRoles, type SearchParams } from "@/features/dashboa
 import { AdminNavigation } from "@/features/dashboard/navigation";
 import { boardMoves } from "@/features/dashboard/overrides";
 import { ProfilePanel } from "@/features/dashboard/panel";
-import { buildHiringTimeline, type HistoryEntry, type Round } from "@/features/dashboard/hiring-timeline";
+import { buildHiringTimeline, currentIndex, type HistoryEntry, type Round } from "@/features/dashboard/hiring-timeline";
 import { buildTimeline } from "@/features/dashboard/timeline";
 import { readStoredFile } from "@/lib/adapters/storage";
 import { newSession, SESSION_COOKIE } from "@/lib/auth";
@@ -604,6 +604,22 @@ describe("hiring timeline", () => {
       .toEqual(["onboarding 7", "offer_signed null", "offer 1", "third 3", "second 4"]);
   });
 
+  it("shows the first interview above the current stage while it is being arranged", () => {
+    const waiting = [round(4, 1, "awaiting_candidate")];
+    const items = show(start.slice(0, 3), waiting, "shortlisted", "shortlisted");
+    expect(items.map(({ stage, upcoming, days }) => [stage, upcoming, days])).toEqual([["first", true, null], ["shortlisted", undefined, 7], ["applied", undefined, 2]]);
+    expect(currentIndex(items)).toBe(1);
+    expect(names(start.slice(0, 3), [round(4, 1, "cancelled")], "shortlisted", "shortlisted")).toEqual(["shortlisted 7", "applied 2"]);
+    // A later round is the current stage at once, as on the board.
+    const later = show(start, [round(5, 1), round(8, 2, "awaiting_candidate")], "in_interview", "second");
+    expect([currentIndex(later), later[0].stage]).toEqual([0, "second"]);
+  });
+
+  it("gives an extra round its own name", () => {
+    const items = show(start, [1, 2, 3, 4].map((n) => round(5 + n, n)), "in_interview", "third");
+    expect(items.slice(0, 2).map(visitName)).toEqual(["Fourth Interview", "Third Interview"]);
+  });
+
   it("agrees with the board when every interviewer said strong yes", () => {
     const items = show(start, [round(5, 1)], "in_interview", "offer", day(9));
     expect(items.slice(0, 2)).toMatchObject([{ stage: "offer", start: day(9), note: "Strong yes in every interview round" }, { stage: "first", days: 3 }]);
@@ -670,11 +686,11 @@ describe("stage details", () => {
   const slots = { screening: "SCREENING", research: "RESEARCH" };
 
   it("opens on the current stage, with the decision above the stages", async () => {
-    const html = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), scheduling: { now: "ARRANGE", past: {} } }));
+    const html = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), ...slots, scheduling: { now: "ARRANGE", past: {} } }));
     expect(html.match(/aria-expanded="true"/g)).toHaveLength(1);
     expect(html).toMatch(/aria-current="step"><button type="button" aria-expanded="true"/);
-    expect(aside(html)).toContain('data-status="shortlisted"');
-    expect(aside(html)).toContain("Score 88 meets the threshold");
+    expect(aside(html)).toMatch(/^Shortlisted[\s\S]*SCREENING/);
+    expect(html).toContain("Score 88 meets the threshold");
     expect(aside(html)).not.toContain("<textarea");
     expect(html.indexOf("<textarea")).toBeGreaterThan(0);
     expect(html.indexOf("<textarea")).toBeLessThan(html.indexOf("Hiring stages"));
@@ -694,8 +710,12 @@ describe("stage details", () => {
     const parts = { now: "ARRANGE", past: { 1: "MESSAGES" } };
     const where = (html: string, text: string) => panels(html).filter(panel => panel.text.includes(text)).map(({ name }) => name);
     const shortlisted = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), scheduling: parts }));
-    // A first interview that was never booked has no stage of its own.
-    expect([where(shortlisted, "ARRANGE"), where(shortlisted, "MESSAGES")]).toEqual([["Shortlisted"], ["Shortlisted"]]);
+    // The first interview has its own stage while it is being arranged.
+    expect([where(shortlisted, "ARRANGE"), where(shortlisted, "MESSAGES")]).toEqual([["First Interview"], ["First Interview"]]);
+    await db.query("update interviews set status = 'cancelled' where application_id = $1", [id(203)]);
+    const cancelled = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), scheduling: parts }));
+    await db.query("update interviews set status = 'awaiting_candidate' where application_id = $1", [id(203)]);
+    expect([where(cancelled, "ARRANGE"), where(cancelled, "MESSAGES")]).toEqual([["Shortlisted"], ["Shortlisted"]]);
 
     const { rows } = await listCandidates();
     const signed = rows.find(({ status }) => status === "offer_signed")!;
@@ -710,7 +730,7 @@ describe("stage details", () => {
 
   it("puts the background under Applied, the screening under Shortlisted, and the research next to the résumé", async () => {
     const html = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), ...slots }));
-    const [shortlisted, applied] = [panels(html)[0], panels(html).at(-1)!];
+    const [shortlisted, applied] = [panels(html).find(({ hidden }) => !hidden)!, panels(html).at(-1)!];
     expect([shortlisted.name, shortlisted.hidden, applied.name, applied.hidden]).toEqual(["Shortlisted", false, "Applied", true]);
     expect(shortlisted.text).toContain("SCREENING");
     expect(html.match(/RESEARCH/g)).toHaveLength(1);

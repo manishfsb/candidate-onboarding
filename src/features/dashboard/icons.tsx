@@ -61,7 +61,8 @@ const icons = {
   phone: "M5 3h4l2 5-3 2q2 4 6 6l2-3 5 2v4q0 2-2 2C10 21 3 14 3 5q0-2 2-2Z",
 };
 
-export function Icon({ name, size = 18 }: { name: keyof typeof icons; size?: number }) {
+export type IconName = keyof typeof icons;
+export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
     stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
     <path d={icons[name]} />

@@ -2,6 +2,8 @@
 export const limits = {
   /** The guide is emailed this long before the interview. */
   guideHoursBefore: 24,
+  /** The questions wait this long for online research that is still running. */
+  researchMinutes: 15,
   remindAfterHours: 24,
   lateAfterReminderHours: 24,
   /** Fireflies usually needs some minutes after a meeting. Asked every 10 minutes for 3 hours. */
@@ -27,7 +29,7 @@ export interface Purpose {
 
 const MOTIVATION: Purpose["ask"] = {
   topic: "role", text: "Why this role interests them, and what they want to do next",
-  standard: { title: "Interest in this role", question: "What interests you about this role, and what do you want to do next?", listen_for: "A specific reason that fits this role and their own plans." },
+  standard: { title: "Interest in this role", question: "What interests you about this role and this company, and what do you want to do next?", listen_for: "A specific reason that fits the role, the company and their own plans." },
 };
 
 /**
@@ -42,12 +44,12 @@ export const PURPOSES = {
   },
   screen: {
     aim: "Motivation, relevant experience, and how clearly they explain their own work.",
-    focus: "This is a recruiter screen, and more interviews follow. The interviewer is a recruiter and not an engineer. Cover motivation for the role, relevant experience, how they explain their own work to someone outside their field, how they work with others, and what is unclear on the resume. Leave technical detail and design problems to the next round. A strong answer must be something a recruiter can recognize without technical knowledge.",
+    focus: "This is a recruiter screen, and more interviews follow. The interviewer is a recruiter and not an engineer. Ask about behavior and motivation: why this company and this role, how they work with people who are not technical, how they explain their own work to them, and how they get things done when plans change quickly and there is little structure, which matters most for someone who comes from a large company. Also cover relevant experience and what is unclear on the resume. Leave technical detail and design problems to the next round. A strong answer must be something a recruiter can recognize without technical knowledge.",
     ask: MOTIVATION,
   },
   skills: {
     aim: "How they turn a need into something that works: scope, design, trade-offs and required skills.",
-    focus: "This is a product design and skills interview. See how they get from a vague need to something people use: who it is for, what they build first, how they design it and why, what can go wrong, and how they know that it works. Go deep on the most important required skills through their own projects. Leave motivation and general background out, because the recruiter screen covered them.",
+    focus: "This is a product design and skills interview. See how they get from a vague need to something people use: who it is for, what they build first, how they design it and why, what can go wrong, and how they know that it works. Go deep on the most important required skills through their own projects. Ask about one project that they started themselves, in any setting such as a job, a course or on their own: who it was for, why they chose it, and what they changed after people used it. Leave motivation and general background out, because the recruiter screen covered them.",
     ask: {
       topic: "focus", text: "How they would solve a realistic problem from this job, from the need to a first working version",
       standard: { title: "From a need to a first version", question: "Tell me about something you built from a vague request. How did you decide what to build first?", listen_for: "Who it was for, what they left out and why, and how they knew that it worked." },

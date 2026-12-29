@@ -234,25 +234,63 @@ textarea.filled { field-sizing: content; resize: none; }
 .roundHead { display: flex; align-items: center; gap: 14px; }
 .roundHead > div { flex: 1; min-width: 0; }
 .panel .roundHead .face > svg { width: 42px; height: 42px; border-radius: 13px; }
-.headline { margin-top: 14px; font-size: 16px; line-height: 1.5; letter-spacing: -.015em; }
-.suggestion { display: flex; gap: 10px; margin-top: 14px; border-radius: 12px; padding: 13px 16px; background: #e6edff; }
-.suggestion svg { margin-top: 2px; color: var(--blue); }
-.columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
-.columns > div { border-radius: 12px; padding: 14px 16px 16px; background: #f0faf6; }
-.columns > div[data-kind=against] { background: #fff7ea; }
-.panel .columns h4, .panel .open h4 { margin: 0 0 8px; }
-.points { display: grid; gap: 9px; }
-.points li { position: relative; padding-left: 17px; }
-.points li::before { content: ""; position: absolute; left: 1px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: #1da57a; }
-.points[data-kind=against] li::before { background: #ee9334; }
-.points[data-kind=warn] li { border-radius: 11px; padding: 10px 14px; background: #fff1d6; }
-.points[data-kind=warn] li::before { content: none; }
-.points small { display: block; margin-top: 1px; color: var(--sub); font-size: 11.5px; }
+.decision { display: grid; gap: 16px; }
+.decision .warning { margin-top: 0; }
+.suggestion { display: flex; align-items: center; gap: 13px; border-radius: 14px; padding: 14px 16px; background: #e6edff; }
+.suggestion > i { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: var(--blue); color: white; }
+.suggestion[data-action=offer] { background: #e2f6ef; }
+.suggestion[data-action=offer] > i { background: var(--green); }
+.suggestion[data-action=discuss] { background: #fff1d6; }
+.suggestion[data-action=discuss] > i { background: #b36b00; }
+.suggestion[data-action=do_not_continue] { background: #fdeaed; }
+.suggestion[data-action=do_not_continue] > i { background: #ba3048; }
+.suggestion > div { flex: 1; min-width: 0; }
+.suggestion p:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 10px; }
+.suggestion strong { font-size: 15px; font-weight: 650; letter-spacing: -.015em; }
+.suggestion p > span { display: inline-flex; align-items: center; gap: 5px; color: #4d5b75; font-size: 12px; }
+.suggestion p + p { color: #35425b; font-size: 13px; }
+.suggestion form { flex: none; }
+.decision form button { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); }
+.headline { font-size: 15px; line-height: 1.5; letter-spacing: -.012em; }
+.disagree { display: grid; gap: 6px; }
+.disagree li { display: flex; gap: 9px; border-radius: 11px; padding: 8px 13px; background: #fff1d6; color: #6f4700; }
+.disagree > li > svg { margin-top: 3px; }
+.disagree p { flex: 1; min-width: 0; }
+.disagree .from { padding-top: 3px; color: #8a6420; }
+.asks { display: grid; gap: 7px; }
+.asks li { display: flex; gap: 9px; }
+.asks svg { margin-top: 2px; color: #8065cc; }
+.byStage { border: 1px solid var(--line); border-radius: 14px; }
+.byStage > li { display: grid; grid-template-columns: 178px minmax(0, 1fr); gap: 8px 16px; padding: 12px 16px; }
+.byStage > li + li { border-top: 1px solid var(--line); }
+.stageName { display: flex; align-items: center; align-self: start; gap: 9px; min-height: 24px; font-size: 13px; }
+.stageName strong { font-weight: 600; }
+.stageName > i { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; background: #e6f4f6; color: #04616f; font-size: 12px; font-style: normal; font-weight: 700; }
+.stageName > i[data-round="1"] { background: #f1e8fc; color: #6d35b3; }
+.stageName > i[data-round="2"] { background: #fdf0dd; color: #8a5200; }
+.stageName > i[data-round="3"] { background: #fbe6f2; color: #a02c72; }
+.byStage ul { display: grid; gap: 7px; }
+.byStage ul > li { display: flex; gap: 10px; min-height: 24px; line-height: 1.45; }
+.byStage ul p { flex: 1; min-width: 0; padding-top: 2px; }
+.byStage ul i { flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-top: 2px; border-radius: 50%; background: #d5f2e7; color: #0c6b4d; }
+.byStage ul i svg { stroke-width: 3; }
+.byStage li[data-kind=against] i { background: #fde7c4; color: #855000; }
+.from { flex: none; display: flex; gap: 6px; padding-top: 4px; color: #8290a7; }
+.from > span { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; line-height: 14px; }
+.mark { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #e2f6ef; color: #0c6b4d; }
+.mark[data-answer=strong_yes] { background: var(--green); color: white; }
+.mark[data-answer=unsure] { background: #fff1d6; color: #855000; }
+.mark[data-answer=no_hire] { background: #fdeaed; color: #ab2437; }
+.mark[data-answer=strong_no] { background: #ba3048; color: white; }
 
 /* One round, below the hiring stages */
 .stage { margin-top: 18px; gap: 0; font-size: 13.5px; overflow-wrap: anywhere; }
 .stage h3 { font-size: 14.5px; line-height: 1.35; }
 .stage .roundHead { flex-wrap: wrap; }
+.next { border-top: 1px solid var(--line); padding-top: 18px; }
+.next h3 { display: flex; align-items: center; gap: 8px; }
+.next h3 > svg { color: #8065cc; }
+.next h3 + .sub { margin-top: 2px; }
 .panel .byline { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
 .byline > span + span { color: var(--sub); font-size: 12.5px; font-weight: 400; }
 .stage .questions { margin-top: 12px; }
@@ -281,7 +319,9 @@ textarea.filled { field-sizing: content; resize: none; }
   .meeting { display: grid; padding: 17px; }
   .join { justify-content: center; }
   .card { padding: 21px 18px; }
-  .rows > li, .evidence > li, .columns { grid-template-columns: minmax(0, 1fr); }
+  .rows > li, .evidence > li, .byStage > li { grid-template-columns: minmax(0, 1fr); }
+  .suggestion { flex-wrap: wrap; }
+  .suggestion form { flex-basis: 100%; }
   .rows > li { gap: 9px; padding: 14px 0; border-top: 1px solid #ecf0f6; }
   .stars { justify-self: start; }
   .stars .clear { top: 6px; right: auto; left: calc(100% + 10px); font-size: 13px; }

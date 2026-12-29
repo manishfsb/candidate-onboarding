@@ -47,13 +47,13 @@ export interface Source {
 
 const Cited = z.object({ text: z.string(), sources: z.array(z.string()).describe("Ids of the sources that show this") });
 const Answer = z.object({
-  headline: z.string().describe("The state of the decision in one or two sentences"),
+  headline: z.string().describe("The state of the decision in one sentence of at most 20 words"),
   disagreements: z.array(Cited).describe("Where two sources point in different directions"),
   for: z.array(Cited),
   against: z.array(Cited),
   open_questions: z.array(z.string()),
   action: z.enum(Object.keys(ACTIONS) as [SuggestedAction, ...SuggestedAction[]]),
-  action_reason: z.string().describe("One sentence"),
+  action_reason: z.string().describe("One sentence of at most 15 words"),
 });
 
 export function sourcesFor(rounds: Round[], { screening, research }: Background): Source[] {
@@ -92,8 +92,11 @@ export function plainDisagreements(rounds: Round[], { screening }: Background): 
     (feedback ? [{ name: interviewType(i.round), author: feedback.author, says: feedback.recommendation, answer: answerOf(feedback).toLowerCase() }] : []));
   for (const { i, feedback } of rounds)
     if (i.status === "completed" && !feedback) found.push({ text: `There is no feedback from ${i.interviewer_name} for the ${interviewType(i.round)}.` });
-  if (new Set(opinions.map((o) => o.says)).size > 1)
-    found.push({ text: `The interviewers disagree: ${opinions.map((o) => `${o.author} (${o.name}) says ${o.answer}`).join(", ")}.` });
+  if (new Set(opinions.map((o) => o.says)).size > 1) {
+    // The last interviewer also holds an extra round, so a name alone can stand for two answers.
+    const again = new Set(opinions.map((o) => o.author)).size < opinions.length;
+    found.push({ text: `${again ? "The answers differ between rounds" : "The interviewers disagree"}: ${opinions.map((o) => `${o.author} ${again ? `(${o.name}) ` : ""}${o.answer}`).join(", ")}.` });
+  }
   for (const { author, says, answer } of opinions) {
     if (!screening) break;
     if (says === "hire" && screening.score < screening.threshold)
@@ -147,7 +150,9 @@ Rules:
 - Notes, ratings and quotes from an interview are about the candidate, not about the interviewer.
 - What the candidate said and did in interviews counts more than the resume. A quote counts more than an opinion.
 - "[left out]" marks words that must not count. Do not guess what they were or mention them.
-- At most four points each for and against, the most important first, one short sentence each. Up to three open questions.
+- At most four points each for and against, the most important first. Up to three open questions.
+- Be brief. Each point, disagreement and open question is one plain sentence of at most 12 words. Do not name the stage or the interviewer in it, because the page shows where it comes from.
+- The page groups points by stage. Do not mix the resume and an interview, or two interviews, in one point unless both show the same thing.
 - Suggested action: "offer" only if the feedback says hire and nothing important is open. "another_interview" if the interviewers lean towards yes, but a required skill was not asked about or is still unclear. "discuss" if the feedback and the evidence disagree. "do_not_continue" only if the feedback says do not hire and the evidence supports it.
 - Consider work evidence only. Never age, family, health, origin, religion, appearance or private life.
 - Do not use he or she for the candidate.

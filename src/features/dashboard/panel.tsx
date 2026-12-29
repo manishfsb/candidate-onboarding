@@ -11,7 +11,7 @@ import { findProfile } from "@/lib/profile-links";
 import type { Status } from "@/lib/status";
 import { stageFields, stageJoins } from "./candidates";
 import { HiringStages, type StageContent } from "./hiring-stages";
-import { buildHiringTimeline, type HistoryEntry, type Round, type StageVisit } from "./hiring-timeline";
+import { buildHiringTimeline, currentIndex, type HistoryEntry, type Round, type StageVisit } from "./hiring-timeline";
 import { Avatar, Icon } from "./icons";
 import { ResumeButton } from "./resume-button";
 import { boardStage, profileStages } from "./stages";
@@ -193,7 +193,10 @@ function ContactLinks({ profile, applicationId, screenedAt, research }: {
 }
 
 /** The parts of the profile that belong to each stage, in the order of the visits. */
-function stageContents(visits: StageVisit[], profile: Profile, { screening, interviews, scheduling, offer, onboarding }: Omit<Slots, "applicationId" | "research">): StageContent[] {
+function stageContents(visits: StageVisit[], profile: Profile, unbooked: boolean, { screening, interviews, scheduling, offer, onboarding }: Omit<Slots, "applicationId" | "research">): StageContent[] {
+  const current = currentIndex(visits);
+  // A first interview that is being arranged has its own stage above the current one. Otherwise the current one arranges it.
+  const arranging = visits[0].upcoming ? 0 : current;
   const wasScreened = visits.some(({ stage }) => stage === "screened" || stage === "shortlisted");
   // Messages about a round belong to its latest visit. A first interview that was never booked has no stage of its own.
   const homes = new Map(Object.keys(scheduling?.past ?? {}).map(Number).map(round => {
@@ -201,27 +204,28 @@ function stageContents(visits: StageVisit[], profile: Profile, { screening, inte
     return [round, own >= 0 ? own : Math.max(0, visits.findIndex(({ stage }) => stage === "shortlisted"))];
   }));
   const ownOf = ({ stage, round }: StageVisit, index: number) => {
-    const isCurrent = index === 0;
-    if (round !== undefined) return interviews?.[round] ?? (isCurrent && scheduling?.now ? null
-      : <p className={stageStyles.empty}>{isCurrent ? "This interview is not booked yet." : "No feedback was recorded for this interview."}</p>);
+    const isLatest = index <= current;
+    if (round !== undefined) return interviews?.[round] ?? (isLatest && scheduling?.now ? null
+      : <p className={stageStyles.empty}>{isLatest ? "This interview is not booked yet." : "No feedback was recorded for this interview."}</p>);
     // Someone can reach a stage twice. The latest visit has the letter.
     if (index !== visits.findIndex(visit => visit.stage === stage)) return null;
-    if (stage === "offer") return offer?.sent || (index === 0 && offer?.draft);
+    if (stage === "offer") return offer?.sent || (index === current && offer?.draft);
     if (stage === "offer_signed") return offer?.signed;
     if (stage === "onboarding" || stage === "onboarded") return onboarding;
     return null;
   };
   return visits.map((visit, index) => {
     const own = ownOf(visit, index);
-    const now = index === 0 && scheduling?.now;
+    const now = index === arranging && scheduling?.now;
     const past = [...homes].filter(([, home]) => home === index).map(([round]) => scheduling!.past[round]);
     return {
-      own: (own || now || past.length > 0) && <>{own}{now}{past}</>,
+      // Until a time is booked, arranging it matters more than the questions.
+      own: (own || now || past.length > 0) && <>{unbooked && now}{own}{!unbooked && now}{past}</>,
       // Until there is a stage for the screening, its progress and its errors belong to Applied.
       cards: visit.stage === "applied" ? <>{!wasScreened && screening}<Background profile={profile}/></>
         : visit.stage === "screened" || visit.stage === "shortlisted" ? screening
         // Every interview is finished, but not everyone said a strong yes, so there is no Offer stage yet.
-        : index === 0 && visit.stage !== "offer" && offer?.draft ? <section><h2>Offer letter</h2>{offer.draft}</section> : undefined,
+        : index === current && visit.stage !== "offer" && offer?.draft ? <section><h2>Offer letter</h2>{offer.draft}</section> : undefined,
     };
   });
 }
@@ -297,6 +301,6 @@ export async function ProfilePanel({ applicationId, screening, research, intervi
       screenedAt={{ name: profileStages[visits[holder].stage], target: `stage-${visits.length - holder}` }} research={research}/>
     <StatusForm key={applicationId} applicationId={applicationId} status={profile.status}/>
     <HiringStages key={`stages-${applicationId}`} visits={visits}
-      contents={stageContents(visits, profile, { screening, interviews, scheduling, offer, onboarding })}/>
+      contents={stageContents(visits, profile, rounds.some(({ status }) => status.startsWith("awaiting")), { screening, interviews, scheduling, offer, onboarding })}/>
   </>;
 }

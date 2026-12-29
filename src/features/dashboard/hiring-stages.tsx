@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { StatusBadge } from "./display";
-import type { StageVisit } from "./hiring-timeline";
+import { currentIndex, type StageVisit } from "./hiring-timeline";
 import { Icon } from "./icons";
 import { LocalTime } from "./local-time";
-import { profileStages } from "./stages";
+import { visitName } from "./stages";
 import page from "./dashboard.module.css";
 import s from "./hiring-stages.module.css";
 
@@ -31,8 +31,9 @@ export function HiringStages({ visits, contents }: {
   // Counted from the oldest stage, so that a new stage does not move the choice to another one.
   const [chosen, setChosen] = useState<number | null>(null);
   const list = useRef<HTMLElement>(null);
-  const picked = chosen === null ? 0 : visits.length - 1 - chosen;
-  const open = picked >= 0 && picked < visits.length ? picked : 0;
+  const current = currentIndex(visits);
+  const picked = chosen === null ? current : visits.length - 1 - chosen;
+  const open = picked >= 0 && picked < visits.length ? picked : current;
 
   const linked = useRef<HTMLElement>(null);
   // Emails and the homepage link to a part of the page, which can be in a stage that is closed.
@@ -68,31 +69,33 @@ export function HiringStages({ visits, contents }: {
     <section ref={list} className={s.list}>
       <h2>Hiring stages</h2>
       <ol className={s.stages}>
-        {visits.map(({ stage, start, days, by, note }, index) => <li key={visits.length - index} aria-current={index === 0 ? "step" : undefined}>
+        {visits.map(({ stage, round, upcoming, start, days, by, note }, index) => <li key={visits.length - index} aria-current={index === current ? "step" : undefined}>
           <button type="button" aria-expanded={open === index} aria-controls={`stage-${visits.length - index}`} onClick={() => choose(index)}>
-            <i data-stage={stage}/>
+            <i data-stage={stage} data-upcoming={upcoming}/>
             <span className={s.what}>
-              <strong>{profileStages[stage]}</strong>
+              <strong>{visitName({ stage, round })}</strong>
               {(by || note) && <span className={s.note}><Who by={by}/>{note && <span>{note}</span>}</span>}
             </span>
             <span className={s.when}>
+              {upcoming && <span className={s.upcoming}><Icon name="calendar" size={13}/>Upcoming</span>}
               {start && <LocalTime at={start} dateOnly/>}
-              {days !== null && <b>{days ? daysText(days) : "< 1 day"}{index === 0 && " in stage"}</b>}
+              {days !== null && <b>{days ? daysText(days) : "< 1 day"}{index === current && " in stage"}</b>}
               <Icon name="down" size={14}/>
             </span>
           </button>
         </li>)}
       </ol>
     </section>
-    {visits.map(({ stage, start, days, by, note }, index) => {
+    {visits.map(({ stage, round, upcoming, start, days, by, note }, index) => {
       const { own, cards } = contents[index];
       // The cards already say what Claude decided and why. A person's reason is always shown in full.
       const needsCard = !cards || own || (by ? by.type !== "ai" : note);
       return <div key={visits.length - index} id={`stage-${visits.length - index}`} className={page.details}
-        role="region" aria-label={`${profileStages[stage]} details`} hidden={open !== index}>
+        role="region" aria-label={`${visitName({ stage, round })} details`} hidden={open !== index}>
         {needsCard && <section>
           <header className={s.head}>
-            <h2><StatusBadge status={stage}/></h2>
+            <h2><StatusBadge status={stage} name={visitName({ stage, round })}/></h2>
+            {upcoming && <span className={s.upcoming}><Icon name="calendar" size={13}/>Upcoming</span>}
             <p>{start && <LocalTime at={start}/>}{start && days !== null && " · "}{days !== null && (days ? daysText(days) : "less than a day")}</p>
           </header>
           {(by || note) && <div className={s.reason}>

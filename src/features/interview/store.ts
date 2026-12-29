@@ -120,6 +120,17 @@ export function isLate({ steps, feedback }: Round): boolean {
   return Boolean(reminded) && !feedback?.settled_at && Date.now() - reminded!.getTime() > limits.lateAfterReminderHours * 3_600_000;
 }
 
+/** Being arranged, without a time yet. The candidate can still be Shortlisted. */
+export const UNBOOKED = ["awaiting_candidate", "awaiting_interviewer"];
+export const isUnbooked = ({ i }: Pick<Round, "i">) => UNBOOKED.includes(i.status);
+
+/** The interview that is being arranged, if there is one. */
+export async function unbookedOf(db: Db, applicationId: string): Promise<Round | null> {
+  const [row] = await db.query<{ id: string }>(
+    "select id from interviews where application_id = $1 and status = any($2::text[]) order by round desc limit 1", [applicationId, UNBOOKED]);
+  return row ? loadRound(db, row.id) : null;
+}
+
 /** Booked and finished interviews of one application, first round first. */
 export async function roundsOf(db: Db, applicationId: string): Promise<Round[]> {
   const rows = await db.query<{ id: string }>(

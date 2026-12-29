@@ -2,6 +2,7 @@
 
 import { refresh, revalidatePath } from "next/cache";
 import { after } from "next/server";
+import { beginScheduling } from "@/features/scheduling";
 import { findInterview } from "@/features/scheduling/store";
 import { requireAdmin } from "@/lib/auth";
 import { getDb, type Db } from "@/lib/db";
@@ -97,6 +98,14 @@ export async function retry(interviewId: string, step: StepName) {
 
 export async function recordingFor(interviewId: string, allowed: boolean) {
   await admin(interviewId, (db) => setRecording(db, interviewId, allowed === true));
+}
+
+/** One interview more than planned. The candidate gets the interviewer's free times by email, the same way as for a planned round. */
+export async function scheduleExtra(applicationId: string, afterInterviewId: string) {
+  await requireAdmin();
+  if (!UUID.test(String(applicationId)) || !UUID.test(String(afterInterviewId))) throw new Error("Invalid id");
+  await beginScheduling(applicationId, { extraAfter: afterInterviewId });
+  revalidatePath("/admin", "layout");
 }
 
 export async function markFinished(interviewId: string, form: FormData) {
