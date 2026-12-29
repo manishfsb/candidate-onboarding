@@ -14,26 +14,9 @@
 .since, .answer, .warn { display: inline-flex; align-items: center; gap: 6px; color: var(--sub); font-size: 13px; }
 .warn { padding: 3px 9px; border-radius: 15px; background: #fff1d6; color: #855000; font-weight: 550; }
 .quiet { padding: 18px 20px; color: var(--sub); }
-.prepare { padding: 0 20px 16px 70px; }
 .tell { display: flex; gap: 8px; margin: 0 20px 12px 70px; color: var(--sub); font-size: 13px; }
 .tell svg { margin-top: 2px; }
-.prepare summary { display: flex; align-items: center; gap: 7px; width: fit-content; color: var(--blue); font-size: 13px; font-weight: 550; cursor: pointer; list-style: none; }
-.prepare summary::-webkit-details-marker { display: none; }
-.prepare[open] summary svg:last-child { transform: rotate(180deg); }
-.prepare .quiet { padding: 10px 0 0; }
-.prepare ol { display: grid; gap: 10px; margin-top: 12px; padding-left: 18px; list-style: decimal; }
-.prepare ol li::marker { color: var(--sub); }
-.prepare ol strong { font-weight: 610; }
-.prepare ol p { color: #45526a; }
-.before { margin-top: 14px; border-radius: 12px; padding: 14px 16px; background: var(--canvas); font-size: 13px; }
-.before h3 { display: flex; align-items: center; gap: 8px; font-weight: 610; }
-.before h4 { margin-top: 12px; font-weight: 610; }
-.before ul { display: grid; gap: 8px; margin-top: 8px; }
-.before li { display: flex; gap: 8px; }
-.before li > svg { margin-top: 3px; color: var(--sub); }
-.before q { display: block; color: var(--sub); }
 @media (max-width: 600px) {
-  .prepare { padding-left: 20px; }
   .tell { margin-left: 20px; }
   .when { text-align: left; }
 }

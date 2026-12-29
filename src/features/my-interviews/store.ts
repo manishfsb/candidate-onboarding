@@ -1,10 +1,7 @@
 import { openFlags, type FeedbackCheck } from "@/features/interview/check";
-import { earlierThan, type Earlier } from "@/features/interview/earlier";
 import { joinLink } from "@/features/interview/join";
 import { canRecord } from "@/features/interview/notes";
-import { personalQuestion } from "@/features/interview/quotes";
-import { givenUp } from "@/features/interview/steps";
-import { roundsOf, type Feedback, type Round } from "@/features/interview/store";
+import { roundsOf, type Feedback } from "@/features/interview/store";
 import { interviewType, questionOf, type Interview } from "@/features/scheduling/store";
 import type { Db } from "@/lib/db";
 
@@ -44,43 +41,8 @@ export interface Upcoming extends Meeting {
   meet_link: string | null;
   /** "refused": nobody may record. "on": a notetaker asks to join, and the candidate must hear about it first. */
   recording: "refused" | "on" | "off";
-  questions: { title: string; question: string }[];
-  /** The questions are sample answers, because no AI key is set. */
-  is_mock: boolean;
-  /** What to know about the questions: being drafted, failed or out of date. */
-  plan: PlanState;
-  earlier: Context[];
 }
 export interface Finished extends Meeting { answer: Pick<Feedback, "recommendation" | "strong"> | null; not_held: boolean }
-
-export type PlanState = "ready" | "drafting" | "failed" | "missing" | "updating" | "outdated";
-/** Claude only works on a plan until the interview starts, and until its last try has failed. After that, nothing new is promised. */
-export function planState({ guide, steps, slot }: Pick<Round, "guide" | "steps" | "slot">, now: Date): PlanState {
-  const coming = Boolean(slot && slot.starts_at > now) && !givenUp(steps, "guide");
-  if (!guide) return !coming ? "missing" : steps.guide?.error ? "failed" : "drafting";
-  if (!guide.outdated) return "ready";
-  return coming ? "updating" : "outdated";
-}
-
-/** An earlier round without anyone's opinion: no stars, no written feedback, no yes or no. */
-export interface Context {
-  name: string;
-  interviewer: string;
-  topics: { topic: string; answer: string | null }[];
-  open: string[];
-}
-
-const impersonal = (text: string) => !personalQuestion(text);
-
-/** Listed field by field, so that anything new in `Earlier` stays out until someone adds it here. */
-export function contextFrom(earlier: Earlier[]): Context[] {
-  return earlier.map(({ name, interviewer, topics, open_questions }) => ({
-    name, interviewer,
-    topics: topics.filter((t) => t.shown !== "not_asked" && impersonal(t.topic))
-      .map(({ topic, answer }) => ({ topic, answer: answer && impersonal(answer) ? answer : null })),
-    open: open_questions.filter(impersonal),
-  })).filter((past) => past.topics.length + past.open.length > 0);
-}
 
 /** What this interview still needs from its interviewer. The same conditions as on the pages it links to. */
 export function tasksOf(row: Row, now: Date): Pick<Task, "kind" | "since">[] {
@@ -124,12 +86,10 @@ export async function interviewsFor(db: Db, interviewerId: string, now: Date): P
     const round = rounds.find(({ i }) => i.id === row.id);
     // It was moved or cancelled a moment ago.
     if (!round?.slot) return [];
-    const { i, slot, guide, steps } = round;
+    const { i, slot, steps } = round;
     return [{
       ...meetingOf(row), starts_at: slot.starts_at, ends_at: slot.ends_at, meet_link: i.meet_link && joinLink(i.meet_link, i.interviewer_email),
       recording: steps.no_recording ? "refused" : canRecord(round) ? "on" : "off",
-      questions: guide?.questions.map(({ title, question }) => ({ title, question })) ?? [], is_mock: Boolean(guide?.is_mock), plan: planState(round, now),
-      earlier: contextFrom(earlierThan(rounds, i.round)),
     }];
   }));
   const waiting = new Set(tasks.filter((t) => t.kind === "feedback" || t.kind === "wording").map((t) => t.id));

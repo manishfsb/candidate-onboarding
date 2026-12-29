@@ -11,7 +11,6 @@ import { changeStatus } from "@/features/dashboard/actions";
 import { contextOf, InterviewerPage } from "@/features/interview/interviewer-page";
 import { joinLink } from "@/features/interview/join";
 import { roundsOf } from "@/features/interview/store";
-import { contextFrom } from "@/features/my-interviews/store";
 import { recruitingInbox } from "@/features/needs-you/digest";
 import { signIn } from "@/features/signin/actions";
 import { listPeople, roleOf } from "@/features/signin/people";
@@ -294,7 +293,7 @@ describe("the page of an interviewer", () => {
     }
   });
 
-  it("shows what is booked with the call, the questions and the earlier round, without anyone's opinion", async () => {
+  it("shows what is booked with the call and the plan page, and leaves the questions and earlier rounds to that page", async () => {
     await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
     await give(5, MARCUS, 24 * 60);
     await db.query("update interviews set round = 2, guide = $2 where id = $1", [uuid(305), JSON.stringify({
@@ -308,8 +307,8 @@ describe("the page of an interviewer", () => {
       open_questions: ["Who set the priorities?", "Do they have children?"], summary: "", is_mock: false })]);
     signedIn(as(MARCUS));
     const html = await page();
-    for (const text of ["Failed releases", "How did you find the cause?", "https://meet.example.com/demo-5", "with Dana Ellis", "Planning", "I planned each week with sales.", "Who set the priorities?"]) expect(html).toContain(text);
-    for (const text of ["Strong no", "not hire", "Weak on", "of 5", "thin answer", "not shown", "hard of hearing", "children", "danas-token"]) expect(html).not.toContain(text);
+    for (const text of ["Technical Interview", "https://meet.example.com/demo-5", `/interview/feedback/${await tokenOf(5)}`]) expect(html).toContain(text);
+    for (const text of ["Suggested questions", "Failed releases", "How did you find the cause?", "Dana Ellis", "Planning", "I planned each week with sales.", "Who set the priorities?", "Strong no", "not hire", "Weak on", "of 5", "thin answer", "not shown", "hard of hearing", "children", "danas-token"]) expect(html).not.toContain(text);
     expect(html).not.toMatch(/\bscore/i);
   });
 
@@ -355,35 +354,6 @@ describe("the page of an interviewer", () => {
     expect(refused).not.toContain("Fireflies");
   });
 
-  it("says when the questions are samples, late, failed or out of date", async () => {
-    await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
-    await give(5, RACHEL, 60);
-    signedIn(as(RACHEL));
-    expect(await page()).toContain("still drafting");
-    const step = (tries: number) => db.query(
-      `insert into interview_steps (interview_id, step, tries, tried_at, error) values ($1, 'guide', $2, now(), 'No answer')
-       on conflict (interview_id, step) do update set tries = excluded.tries`, [uuid(305), tries]);
-    await step(1);
-    expect(await page()).toContain("could not draft them yet");
-    await step(3);
-    expect(await page()).toContain("use your own questions");
-    await step(1);
-    await db.query("update interviews set guide = $2 where id = $1", [uuid(305), JSON.stringify({
-      questions: [{ title: "Failed releases", question: "What broke?", topic: "gap", about: "x", listen_for: "x" }], model: "x", is_mock: true, outdated: true })]);
-    const updating = await page();
-    expect(updating).toContain("is updating them");
-    expect(updating).toContain("What broke?");
-    expect(updating).toMatch(/mock/i);
-    await step(3);
-    expect(await page()).toContain("miss the latest");
-    // Nothing is drafted any more once the call has started, whatever tries are left.
-    await step(1);
-    await give(5, RACHEL, -10);
-    expect(await page()).toContain("miss the latest");
-    await db.query("update interviews set guide = null where id = $1", [uuid(305)]);
-    expect(await page()).toContain("use your own questions");
-  });
-
   it("warns when the candidate does not want to be recorded", async () => {
     await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
     await give(5, RACHEL, 60);
@@ -403,10 +373,4 @@ describe("the page of an interviewer", () => {
     signedIn(as(RACHEL));
     expect(await page()).not.toContain("Write feedback");
   });
-});
-
-it("leaves an opinion in a new field out of the context", () => {
-  const past = { round: 1, name: "Recruiter Screen", interviewer: "Dana Ellis", feedback: "Weak", open_questions: [], vote: "no", topics: [
-    { topic: "Planning", question: "", planned: false, shown: "none" as const, answer: null, note: "Thin", stars: 1 }] };
-  expect(contextFrom([past])).toEqual([{ name: "Recruiter Screen", interviewer: "Dana Ellis", topics: [{ topic: "Planning", answer: null }], open: [] }]);
 });
