@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MockLabel } from "@/components/panel";
 import { Avatar, Icon } from "@/features/dashboard/icons";
 import { InterviewTime, ViewerTimeZone } from "@/features/dashboard/local-time";
 import { RefreshAt, RefreshOnReturn, RelativeTime } from "@/features/dashboard/relative-time";
@@ -6,7 +7,7 @@ import w from "@/features/dashboard/workspace.module.css";
 import { ANSWERS, answerKey } from "@/features/interview/store";
 import { Glyph, type GlyphName } from "@/features/interview/symbols";
 import { signOut } from "@/features/signin/actions";
-import type { Context, Finished, Meeting, Task, TaskKind, Upcoming } from "./store";
+import type { Context, Finished, Meeting, PlanState, Task, TaskKind, Upcoming } from "./store";
 import s from "./my-interviews.module.css";
 
 type IconName = Parameters<typeof Icon>[0]["name"];
@@ -16,6 +17,14 @@ const TASKS: Record<TaskKind, { icon: IconName; label: string; page: "timePage" 
   invite: { icon: "mail", label: "Answer the invite", page: "timePage" },
   feedback: { icon: "pen", label: "Write feedback", page: "reviewPage" },
   wording: { icon: "chat", label: "Check the wording", page: "reviewPage" },
+};
+
+const PLANS: Record<PlanState, string | null> = {
+  ready: null,
+  drafting: "Claude is still drafting them.",
+  failed: "Claude could not draft them yet. We will try again.",
+  updating: "Something changed in an earlier interview. Claude is updating them.",
+  outdated: "Claude could not update them. They miss the latest from the earlier interviews.",
 };
 
 /** The home page of someone who interviews: what waits for them, what is booked, and what is done. */
@@ -56,16 +65,16 @@ export function MyInterviews({ person, recruiter, tasks, upcoming, finished, now
                 <InterviewTime at={meeting.starts_at} now={now} past={false} />
                 <small><RelativeTime at={meeting.starts_at} end={meeting.ends_at} now={now} as="until" /></small>
               </span>
-              {meeting.no_recording && <span className={s.warn}><Icon name="videoOff" size={16} />Do not record</span>}
+              {meeting.recording === "refused" && <span className={s.warn}><Icon name="videoOff" size={16} />Do not record</span>}
               <a href={meeting.timePage} className={w.outline} title="Time of the interview" aria-label={`Time of the interview with ${meeting.candidate.name}`}><Icon name="calendar" size={16} /></a>
               <a href={meeting.reviewPage} className={w.outline}><Icon name="form" size={16} />Plan</a>
               {meeting.meet_link && <a href={meeting.meet_link} className={w.blue}><Icon name="video" size={16} />Join</a>}
             </div>
+            {meeting.recording === "on" && <p className={s.tell}><Icon name="video" size={16} />Fireflies asks to join. Tell {meeting.candidate.name.split(" ")[0]} before you let it in, and keep it out if they would rather not be recorded.</p>}
             <details className={s.prepare} open={n === 0}>
-              <summary><Icon name="spark" size={16} />Suggested questions<Icon name="down" size={14} /></summary>
-              {meeting.questions
-                ? <ol>{meeting.questions.map((q) => <li key={q.title}><strong>{q.title}</strong>{q.question && <p>{q.question}</p>}</li>)}</ol>
-                : <p className={s.quiet}>Claude is still drafting them.</p>}
+              <summary><Icon name="spark" size={16} />Suggested questions {meeting.is_mock && <MockLabel />}<Icon name="down" size={14} /></summary>
+              {PLANS[meeting.plan] && <p role="status" className={s.quiet}>{PLANS[meeting.plan]}</p>}
+              {meeting.questions.length > 0 && <ol>{meeting.questions.map((q) => <li key={q.title}><strong>{q.title}</strong>{q.question && <p>{q.question}</p>}</li>)}</ol>}
               {meeting.earlier.map((past) => <Before key={past.name} past={past} />)}
             </details>
           </li>

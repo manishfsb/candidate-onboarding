@@ -1,21 +1,20 @@
 import { openFlags, type FeedbackCheck } from "@/features/interview/check";
 import { earlierThan, type Earlier } from "@/features/interview/earlier";
-import type { Guide } from "@/features/interview/guide";
+import { canRecord } from "@/features/interview/notes";
 import { personalQuestion } from "@/features/interview/quotes";
-import { roundsOf, type Feedback } from "@/features/interview/store";
+import { givenUp } from "@/features/interview/steps";
+import { roundsOf, type Feedback, type Round } from "@/features/interview/store";
 import { interviewType, questionOf, type Interview } from "@/features/scheduling/store";
 import type { Db } from "@/lib/db";
 
 /** What one interviewer has to do, what is booked, and what is done. Only their own interviews are ever read into a row. */
 
-interface Row extends Pick<Interview, "id" | "application_id" | "application_status" | "round" | "status" | "interviewer_token" | "candidate_name" | "job_title" | "meet_link" | "requests"> {
-  guide: Guide | null;
+interface Row extends Pick<Interview, "id" | "application_id" | "application_status" | "round" | "status" | "interviewer_token" | "candidate_name" | "job_title" | "requests"> {
   not_held_at: Date | null;
   starts_at: Date | null;
   ends_at: Date | null;
   /** Times that still wait for this interviewer's answer. */
   asked: string[];
-  no_recording: boolean;
   /** Their own answer, never someone else's. */
   recommendation: Feedback["recommendation"] | null;
   strong: boolean | null;
@@ -41,12 +40,24 @@ export interface Upcoming extends Meeting {
   starts_at: Date;
   ends_at: Date;
   meet_link: string | null;
-  no_recording: boolean;
-  /** Null while Claude is still drafting. */
-  questions: { title: string; question: string }[] | null;
+  /** "refused": nobody may record. "on": a notetaker asks to join, and the candidate must hear about it first. */
+  recording: "refused" | "on" | "off";
+  questions: { title: string; question: string }[];
+  /** The questions are sample answers, because no AI key is set. */
+  is_mock: boolean;
+  /** What to know about the questions: being drafted, failed or out of date. */
+  plan: PlanState;
   earlier: Context[];
 }
 export interface Finished extends Meeting { answer: Pick<Feedback, "recommendation" | "strong"> | null; not_held: boolean }
+
+export type PlanState = "ready" | "drafting" | "failed" | "updating" | "outdated";
+/** The same conditions as on the plan page. */
+export function planState({ guide, steps }: Pick<Round, "guide" | "steps">): PlanState {
+  if (!guide) return steps.guide?.error ? "failed" : "drafting";
+  if (!guide.outdated) return "ready";
+  return givenUp(steps, "guide") ? "outdated" : "updating";
+}
 
 /** An earlier round without anyone's opinion: no stars, no written feedback, no yes or no. */
 export interface Context {
@@ -93,9 +104,8 @@ const isOver = (row: Row, now: Date) =>
 export async function interviewsFor(db: Db, interviewerId: string, now: Date): Promise<{ tasks: Task[]; upcoming: Upcoming[]; finished: Finished[] }> {
   const rows = await db.query<Row>(
     `select i.id, i.application_id, a.status as application_status, i.round, i.status, i.interviewer_token, c.full_name as candidate_name,
-            j.title as job_title, i.meet_link, i.requests, i.guide, i.not_held_at, s.starts_at, s.ends_at,
+            j.title as job_title, i.requests, i.not_held_at, s.starts_at, s.ends_at,
             array(select w.id::text from interview_slots w where w.interview_id = i.id and w.status = 'awaiting_interviewer' and w.starts_at > $2) as asked,
-            exists (select 1 from interview_steps x where x.interview_id = i.id and x.step = 'no_recording') as no_recording,
             f.recommendation, f.strong, f.bias_check, f.settled_at, f.created_at as feedback_at
      from interviews i
      join applications a on a.id = i.application_id join candidates c on c.id = a.candidate_id join jobs j on j.id = a.job_id
@@ -105,18 +115,26 @@ export async function interviewsFor(db: Db, interviewerId: string, now: Date): P
 
   const tasks = rows.flatMap((row) => tasksOf(row, now).map((task): Task => ({ ...meetingOf(row), ...task })))
     .sort((a, b) => a.since.getTime() - b.since.getTime());
-  const booked = rows.filter((row) => row.application_status === "in_interview" && row.status === "confirmed" && !row.feedback_at && row.starts_at && row.ends_at && row.ends_at > now);
-  const upcoming = await Promise.all(booked.map(async (row): Promise<Upcoming> => ({
-    ...meetingOf(row), starts_at: row.starts_at!, ends_at: row.ends_at!, meet_link: row.meet_link, no_recording: row.no_recording,
-    questions: row.guide?.questions.map(({ title, question }) => ({ title, question })) ?? null,
-    earlier: row.round > 1 ? contextFrom(earlierThan(await roundsOf(db, row.application_id), row.round)) : [],
-  })));
+  const booked = rows.filter((row) => row.application_status === "in_interview" && row.status === "confirmed" && !row.feedback_at && !row.not_held_at && row.ends_at && row.ends_at > now);
+  const upcoming = await Promise.all(booked.map(async (row): Promise<Upcoming[]> => {
+    const rounds = await roundsOf(db, row.application_id);
+    const round = rounds.find(({ i }) => i.id === row.id);
+    // It was moved or cancelled a moment ago.
+    if (!round?.slot) return [];
+    const { i, slot, guide, steps } = round;
+    return [{
+      ...meetingOf(row), starts_at: slot.starts_at, ends_at: slot.ends_at, meet_link: i.meet_link,
+      recording: steps.no_recording ? "refused" : canRecord(round) ? "on" : "off",
+      questions: guide?.questions.map(({ title, question }) => ({ title, question })) ?? [], is_mock: Boolean(guide?.is_mock), plan: planState(round),
+      earlier: contextFrom(earlierThan(rounds, i.round)),
+    }];
+  }));
   const waiting = new Set(tasks.filter((t) => t.kind === "feedback" || t.kind === "wording").map((t) => t.id));
-  const finished = rows.filter((row) => isOver(row, now) && !waiting.has(row.id)).reverse().map((row): Finished => ({
+  const finished = rows.filter((row) => (isOver(row, now) || row.not_held_at) && !waiting.has(row.id)).reverse().map((row): Finished => ({
     ...meetingOf(row), not_held: Boolean(row.not_held_at),
     answer: row.recommendation && { recommendation: row.recommendation, strong: Boolean(row.strong) },
   }));
-  return { tasks, upcoming, finished };
+  return { tasks, upcoming: upcoming.flat(), finished };
 }
 
 const meetingOf = (row: Row): Meeting => ({

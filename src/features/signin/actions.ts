@@ -13,7 +13,11 @@ export async function signIn(_previous: SignInState, form: FormData): Promise<Si
   if (!checkPassword(String(form.get("password") ?? ""))) return { error: "That password is not right.", profile: chosen };
   let profile: Profile | undefined;
   if (chosen !== "admin") {
-    const everyone = await listPeople(await getDb());
+    const everyone = await getDb().then(listPeople).catch((error) => {
+      console.error("Could not look up the profile:", error instanceof Error ? error.message : error);
+      return null;
+    });
+    if (!everyone) return { error: "We could not open this profile just now. Try again in a minute, or choose Admin.", profile: chosen };
     const person = everyone.find((p) => p.id === chosen);
     if (!person) return { error: "Choose who you are.", profile: "admin" };
     profile = { id: person.id, role: await roleOf(person, everyone) };

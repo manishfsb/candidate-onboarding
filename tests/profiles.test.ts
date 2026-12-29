@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,7 +78,9 @@ describe("a session cannot become another one", () => {
   });
 
   it("still accepts a cookie from before there were profiles", () => {
-    const old = new Headers(cookieOf(newSession().value));
+    // Built by hand, so a change to newSession() cannot hide that old cookies stopped working.
+    const expires = String(Date.now() + 60_000);
+    const old = new Headers(cookieOf(`${expires}.${createHmac("sha256", "test-password").update(`admin-session:${expires}`).digest("hex")}`));
     expect(isAdmin(old)).toBe(true);
     expect(profileOf(old)).toBeNull();
   });
@@ -155,6 +158,8 @@ describe("choosing a profile", () => {
     expect([admin, dana, rachel, marcus].every((at) => at > 0)).toBe(true);
     expect([admin, dana, rachel, marcus]).toEqual([admin, dana, rachel, marcus].toSorted((a, b) => a - b));
     expect(html).not.toContain("@example.com");
+    // A picture of each person, and the plain symbol for the shared account.
+    for (const id of [DANA, RACHEL, MARCUS]) expect(html).toMatch(new RegExp(`value="${id}"/><svg[^>]*viewBox="0 0 40 40"`));
   });
 
   it("still offers the admin account when the database does not answer", async () => {
@@ -167,6 +172,12 @@ describe("choosing a profile", () => {
     await expect(submit(RACHEL, { next: "/admin/events" })).rejects.toThrow("redirect /my-interviews");
     const [dana, rachel] = jar.set.mock.calls.map(([, value]) => profileOf(new Headers(cookieOf(value))));
     expect([dana, rachel]).toEqual([{ id: DANA, role: "recruiter" }, { id: RACHEL, role: "interviewer" }]);
+  });
+
+  it("says what to do when the database does not answer, and still opens the admin account", async () => {
+    vi.stubGlobal("__db", Promise.reject(new Error("down")));
+    expect(await submit(RACHEL)).toEqual({ error: expect.stringContaining("choose Admin"), profile: RACHEL });
+    await expect(submit("admin")).rejects.toThrow("redirect /admin");
   });
 
   it("needs the password and a known person", async () => {
@@ -296,6 +307,53 @@ describe("the page of an interviewer", () => {
     for (const text of ["Failed releases", "How did you find the cause?", "https://meet.example.com/demo-5", "with Dana Ellis", "Planning", "I planned each week with sales.", "Who set the priorities?"]) expect(html).toContain(text);
     for (const text of ["Strong no", "not hire", "Weak on", "of 5", "thin answer", "not shown", "hard of hearing", "children", "danas-token"]) expect(html).not.toContain(text);
     expect(html).not.toMatch(/\bscore/i);
+  });
+
+  it("stops offering a call that did not take place, before its end", async () => {
+    await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
+    await give(5, RACHEL, -15);
+    signedIn(as(RACHEL));
+    expect(await page()).toContain("Join");
+    await db.query("update interviews set not_held_at = now() where id = $1", [uuid(305)]);
+    const html = await page();
+    expect(html).toContain("Did not take place");
+    expect(html).not.toContain("Join");
+    expect(html).toContain(`/interview/feedback/${await tokenOf(5)}`);
+  });
+
+  it("says to tell the candidate about the notetaker, only when it comes", async () => {
+    await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
+    await give(5, RACHEL, 60);
+    await db.query("update interviews set meet_link = 'https://meet.google.com/abc-defg-hij' where id = $1", [uuid(305)]);
+    signedIn(as(RACHEL));
+    expect(await page()).not.toContain("Fireflies");
+    vi.stubEnv("FIREFLIES_API_KEY", "key");
+    expect(await page()).toContain("Fireflies asks to join");
+    await db.query("insert into interview_steps (interview_id, step, done_at) values ($1, 'no_recording', now())", [uuid(305)]);
+    const refused = await page();
+    vi.stubEnv("FIREFLIES_API_KEY", "");
+    expect(refused).toContain("Do not record");
+    expect(refused).not.toContain("Fireflies");
+  });
+
+  it("says when the questions are samples, late, failed or out of date", async () => {
+    await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
+    await give(5, RACHEL, 60);
+    signedIn(as(RACHEL));
+    expect(await page()).toContain("still drafting");
+    const step = (tries: number) => db.query(
+      `insert into interview_steps (interview_id, step, tries, tried_at, error) values ($1, 'guide', $2, now(), 'No answer')
+       on conflict (interview_id, step) do update set tries = excluded.tries`, [uuid(305), tries]);
+    await step(1);
+    expect(await page()).toContain("could not draft them yet");
+    await db.query("update interviews set guide = $2 where id = $1", [uuid(305), JSON.stringify({
+      questions: [{ title: "Failed releases", question: "What broke?", topic: "gap", about: "x", listen_for: "x" }], model: "x", is_mock: true, outdated: true })]);
+    const updating = await page();
+    expect(updating).toContain("is updating them");
+    expect(updating).toContain("What broke?");
+    expect(updating).toMatch(/mock/i);
+    await step(3);
+    expect(await page()).toContain("miss the latest");
   });
 
   it("warns when the candidate does not want to be recorded", async () => {
