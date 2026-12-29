@@ -13,7 +13,7 @@ import { earlierThan } from "./earlier";
 import { factsFor, templateFor, writeGuide } from "./guide";
 import { canRecord, collectNotes, loadSample, sendNotetaker } from "./notes";
 import { dropSummary, givenUp, runStep, type Save } from "./steps";
-import { backgroundOf, jobOf, loadRound, realTranscript, roundsOf, topicsOf, type Round } from "./store";
+import { backgroundOf, isUnbooked, jobOf, loadRound, realTranscript, roundsOf, topicsOf, UNBOOKED, type Round } from "./store";
 import { isUncompared, plainDisagreements, sourcesFor, whyPaused, writeSummary } from "./summary";
 
 const HOUR = 3_600_000;
@@ -27,7 +27,9 @@ export async function runInterviewJobs(): Promise<{ checked: number; failed: num
      where i.status in ('confirmed', 'completed') and a.status = 'in_interview'
        and coalesce((select max(s.ends_at) from interview_slots s where s.interview_id = i.id and s.status = 'confirmed'), i.created_at)
            > now() - make_interval(days => $1)
-     order by i.created_at`, [limits.daysBack]);
+       -- Nothing is due before the booking, except the questions.
+       or i.status = any($2::text[]) and a.status in ('shortlisted', 'in_interview') and (i.guide is null or i.guide->>'outdated' is not null)
+     order by i.created_at`, [limits.daysBack, UNBOOKED]);
   let failed = 0;
   for (let n = 0; n < rows.length; n += 5)
     for (const ok of await Promise.all(rows.slice(n, n + 5).map(({ id }) => advance(id)))) if (!ok) failed++;
@@ -39,7 +41,12 @@ export async function advance(interviewId: string): Promise<boolean> {
   try {
     const db = await getDb();
     const round = await loadRound(db, interviewId);
-    if (!round || !["confirmed", "completed"].includes(round.i.status) || round.i.application_status !== "in_interview") return true;
+    if (!round) return true;
+    if (isUnbooked(round)) {
+      if (["shortlisted", "in_interview"].includes(round.i.application_status) && !(await isResearching(db, round.i.application_id))) await draftGuide(db, round);
+      return true;
+    }
+    if (!["confirmed", "completed"].includes(round.i.status) || round.i.application_status !== "in_interview") return true;
     await before(db, round);
     await during(db, round);
     await after(db, interviewId);
@@ -54,10 +61,15 @@ const claude = async (work: () => Promise<Save>) => {
   try { return await work(); } catch (error) { throw explainAiError(error, "interview"); }
 };
 
-async function before(db: Db, round: Round) {
-  const { i, slot } = round;
-  // The plan is fixed once the interview starts, because the review form uses the same topics.
-  if (i.status !== "confirmed" || !slot || slot.starts_at <= new Date()) return;
+/** Research can still run when a person shortlists someone. The questions wait for it, because they ask about what it finds. */
+async function isResearching(db: Db, applicationId: string): Promise<boolean> {
+  const [latest] = await db.query<{ running: boolean }>(
+    `select coalesce(result->>'state' = 'running', false) and created_at > now() - make_interval(mins => $2) as running
+     from research_profiles where application_id = $1 order by id desc limit 1`, [applicationId, limits.researchMinutes]);
+  return latest?.running ?? false;
+}
+
+async function draftGuide(db: Db, { i }: Round) {
   await runStep(db, i.id, "guide", () => claude(async () => {
     const [job, background, rounds, template] = await Promise.all([
       jobOf(db, i.application_id), backgroundOf(db, i.application_id), roundsOf(db, i.application_id), templateFor(db, i.application_id, i.round)]);
@@ -66,6 +78,13 @@ async function before(db: Db, round: Round) {
     // The interviewer may have written their own plan in the meantime.
     return async (t) => void (await t.query("update interviews set guide = $2 where id = $1 and guide->>'edited_at' is null", [i.id, dbJson(guide)]));
   }));
+}
+
+async function before(db: Db, round: Round) {
+  const { i, slot } = round;
+  // The plan is fixed once the interview starts, because the review form uses the same topics.
+  if (i.status !== "confirmed" || !slot || slot.starts_at <= new Date()) return;
+  await draftGuide(db, round);
   // An outdated plan waits for its replacement. After the last failed try it goes out as it is, and the page says so.
   const now = (await loadRound(db, i.id))!;
   if (now.guide && (!now.guide.outdated || givenUp(now.steps, "guide")) && -hoursSince(slot.starts_at) <= limits.guideHoursBefore)
