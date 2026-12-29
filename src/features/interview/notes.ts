@@ -4,7 +4,7 @@ import type { Db } from "@/lib/db";
 import { dbJson } from "@/features/screening/json";
 import { openFlags, type FeedbackCheck } from "./check";
 import { limits } from "./config";
-import { dropSummary, resetSteps, type Save, type StepName } from "./steps";
+import { transcriptChanged, resetSteps, type Save, type StepName } from "./steps";
 import type { Round } from "./store";
 
 /** The notetaker: joining the call, and saving the transcript however it arrives. */
@@ -28,7 +28,7 @@ export async function setRecording(db: Db, interviewId: string, allowed: boolean
     if (!removed.length) return;
     await resetSteps(t, interviewId, READS_TRANSCRIPT);
     await forgetComparison(t, interviewId);
-    await dropSummary(t, interviewId);
+    await transcriptChanged(t, interviewId);
   });
 }
 
@@ -80,7 +80,7 @@ export async function saveNotes(db: Db, interviewId: string, notes: MeetingNotes
     if (old?.content !== content) {
       await resetSteps(t, interviewId, READS_TRANSCRIPT);
       await forgetComparison(t, interviewId);
-      await dropSummary(t, interviewId);
+      await transcriptChanged(t, interviewId);
     }
     return true;
   });

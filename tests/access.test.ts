@@ -130,9 +130,9 @@ describe("sign-in", () => {
     expect(dashboardPath(next)).toBe("/admin");
   });
 
-  it("offers the open roles, and skips the form for a signed-in recruiter", async () => {
+  it("shows the form, and skips the form for a signed-in recruiter", async () => {
     const html = await loginPage();
-    for (const text of ['href="/careers"', "Admin", "Remember me", "Continue with Google"]) expect(html).toContain(text);
+    for (const text of ["Admin", "Remember me", "Continue with Google"]) expect(html).toContain(text);
     expect(html).toMatch(/<input[^>]*name="profile"[^>]*checked[^>]*value="admin"/);
     sent.headers = new Headers(recruiter());
     await expect(loginPage("/admin/outbox")).rejects.toThrow("redirect /admin/outbox");

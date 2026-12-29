@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as letterRoute } from "@/app/api/admin/offers/[id]/letter/route";
@@ -7,7 +8,9 @@ import { GET as resumeRoute } from "@/app/api/admin/resumes/[id]/route";
 import LoginPage from "@/app/login/page";
 import MyInterviewsPage from "@/app/my-interviews/page";
 import { changeStatus } from "@/features/dashboard/actions";
-import { contextFrom } from "@/features/my-interviews/store";
+import { contextOf, InterviewerPage } from "@/features/interview/interviewer-page";
+import { joinLink } from "@/features/interview/join";
+import { roundsOf } from "@/features/interview/store";
 import { recruitingInbox } from "@/features/needs-you/digest";
 import { signIn } from "@/features/signin/actions";
 import { listPeople, roleOf } from "@/features/signin/people";
@@ -151,9 +154,9 @@ describe("an interviewer and the dashboard", () => {
 });
 
 describe("choosing a profile", () => {
-  it("shows a picture for each person and says that it is a demo", async () => {
+  it("shows only a picture for each person above the password", async () => {
     const html = renderToStaticMarkup(await LoginPage({ searchParams: Promise.resolve({}) }));
-    expect(html).toContain("Demo sign-in");
+    for (const gone of ["Demo sign-in", "Looking for a job", "/careers"]) expect(html).not.toContain(gone);
     const [admin, dana, rachel, marcus] = ["Admin", "Dana", "Rachel", "Marcus"].map((name) => html.indexOf(`<strong>${name}</strong>`));
     expect([admin, dana, rachel, marcus].every((at) => at > 0)).toBe(true);
     expect([admin, dana, rachel, marcus]).toEqual([admin, dana, rachel, marcus].toSorted((a, b) => a - b));
@@ -290,7 +293,7 @@ describe("the page of an interviewer", () => {
     }
   });
 
-  it("shows what is booked with the call, the questions and the earlier round, without anyone's opinion", async () => {
+  it("shows what is booked with the call and the plan page, and leaves the questions and earlier rounds to that page", async () => {
     await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
     await give(5, MARCUS, 24 * 60);
     await db.query("update interviews set round = 2, guide = $2 where id = $1", [uuid(305), JSON.stringify({
@@ -304,8 +307,8 @@ describe("the page of an interviewer", () => {
       open_questions: ["Who set the priorities?", "Do they have children?"], summary: "", is_mock: false })]);
     signedIn(as(MARCUS));
     const html = await page();
-    for (const text of ["Failed releases", "How did you find the cause?", "https://meet.example.com/demo-5", "with Dana Ellis", "Planning", "I planned each week with sales.", "Who set the priorities?"]) expect(html).toContain(text);
-    for (const text of ["Strong no", "not hire", "Weak on", "of 5", "thin answer", "not shown", "hard of hearing", "children", "danas-token"]) expect(html).not.toContain(text);
+    for (const text of ["Technical Interview", "https://meet.example.com/demo-5", `/interview/feedback/${await tokenOf(5)}`]) expect(html).toContain(text);
+    for (const text of ["Suggested questions", "Failed releases", "How did you find the cause?", "Dana Ellis", "Planning", "I planned each week with sales.", "Who set the priorities?", "Strong no", "not hire", "Weak on", "of 5", "thin answer", "not shown", "hard of hearing", "children", "danas-token"]) expect(html).not.toContain(text);
     expect(html).not.toMatch(/\bscore/i);
   });
 
@@ -321,6 +324,21 @@ describe("the page of an interviewer", () => {
     expect(html).toContain(`/interview/feedback/${await tokenOf(5)}`);
   });
 
+  it("joins with the interviewer's own Google account, on both pages", async () => {
+    await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
+    await give(5, RACHEL, -15);
+    await db.query("update interviews set meet_link = 'https://meet.google.com/abc-defg-hij' where id = $1", [uuid(305)]);
+    await db.query("update interviewers set email = 'rachel.demo+stone@gmail.com' where id = $1", [RACHEL]);
+    signedIn(as(RACHEL));
+    const link = "https://meet.google.com/abc-defg-hij?authuser=rachel.demo%40gmail.com";
+    const home = await page();
+    const round = (await roundsOf(db, app(5))).find(({ i }) => i.id === uuid(305))!;
+    const own = renderToStaticMarkup(createElement(InterviewerPage, { round, ...(await contextOf(db, round)) }));
+    expect(home).toContain(`href="${link}"`);
+    expect(own).toContain(`href="${link}"`);
+    expect(joinLink("https://meet.example.com/x", "rachel@example.com")).toBe("https://meet.example.com/x");
+  });
+
   it("says to tell the candidate about the notetaker, only when it comes", async () => {
     await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
     await give(5, RACHEL, 60);
@@ -334,35 +352,6 @@ describe("the page of an interviewer", () => {
     vi.stubEnv("FIREFLIES_API_KEY", "");
     expect(refused).toContain("Do not record");
     expect(refused).not.toContain("Fireflies");
-  });
-
-  it("says when the questions are samples, late, failed or out of date", async () => {
-    await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
-    await give(5, RACHEL, 60);
-    signedIn(as(RACHEL));
-    expect(await page()).toContain("still drafting");
-    const step = (tries: number) => db.query(
-      `insert into interview_steps (interview_id, step, tries, tried_at, error) values ($1, 'guide', $2, now(), 'No answer')
-       on conflict (interview_id, step) do update set tries = excluded.tries`, [uuid(305), tries]);
-    await step(1);
-    expect(await page()).toContain("could not draft them yet");
-    await step(3);
-    expect(await page()).toContain("use your own questions");
-    await step(1);
-    await db.query("update interviews set guide = $2 where id = $1", [uuid(305), JSON.stringify({
-      questions: [{ title: "Failed releases", question: "What broke?", topic: "gap", about: "x", listen_for: "x" }], model: "x", is_mock: true, outdated: true })]);
-    const updating = await page();
-    expect(updating).toContain("is updating them");
-    expect(updating).toContain("What broke?");
-    expect(updating).toMatch(/mock/i);
-    await step(3);
-    expect(await page()).toContain("miss the latest");
-    // Nothing is drafted any more once the call has started, whatever tries are left.
-    await step(1);
-    await give(5, RACHEL, -10);
-    expect(await page()).toContain("miss the latest");
-    await db.query("update interviews set guide = null where id = $1", [uuid(305)]);
-    expect(await page()).toContain("use your own questions");
   });
 
   it("warns when the candidate does not want to be recorded", async () => {
@@ -384,10 +373,4 @@ describe("the page of an interviewer", () => {
     signedIn(as(RACHEL));
     expect(await page()).not.toContain("Write feedback");
   });
-});
-
-it("leaves an opinion in a new field out of the context", () => {
-  const past = { round: 1, name: "Recruiter Screen", interviewer: "Dana Ellis", feedback: "Weak", open_questions: [], vote: "no", topics: [
-    { topic: "Planning", question: "", planned: false, shown: "none" as const, answer: null, note: "Thin", stars: 1 }] };
-  expect(contextFrom([past])).toEqual([{ name: "Recruiter Screen", interviewer: "Dana Ellis", topics: [{ topic: "Planning", answer: null }], open: [] }]);
 });
