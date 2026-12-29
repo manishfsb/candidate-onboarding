@@ -21,6 +21,8 @@ import { RecordingNotice } from "@/features/interview/recording-notice";
 import { dropSummary, givenUp, runStep, type Steps } from "@/features/interview/steps";
 import { isLate, jobOf, loadRound, roundsOf, type Round } from "@/features/interview/store";
 import { actionLabel, checkSummary, plainDisagreements, sourcesFor, whyPaused, withoutIds } from "@/features/interview/summary";
+import { pointsByStage, readLabel, stageName } from "@/features/interview/by-stage";
+import { beginScheduling, openInterview } from "@/features/scheduling/offer";
 import { hmacSha256 } from "@/lib/crypto";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import { transition } from "@/lib/status";
@@ -389,7 +391,7 @@ describe("the interviewer's plan", () => {
     for (const text of ["Strong yes", "4 of 5", "Joins every day", "Interview plan"]) expect(card).toContain(text);
     // The feedback is shown once, with its stage. Below the profile there is only the summary of all rounds.
     const below = renderToStaticMarkup(await InterviewPanel({ applicationId: app(5) }));
-    expect(below).toContain("Decision summary");
+    expect(below).toContain("Interview summary");
     expect(below).not.toContain("Joins every day");
     expect(calls("summary")[0][0].prompt).toContain("Working with SQL 4 of 5");
   });
@@ -817,7 +819,7 @@ describe("other ways an interview ends", () => {
     await submitFeedback(db, i.interviewer_token, { recommendation: "hire", notes: GOOD });
     await advance(i.id);
     expect(await db.query("select 1 from interviews where application_id = $1 and round = 2", [app(5)])).toHaveLength(0);
-    expect(await panel()).toMatch(/has not been started by itself[\s\S]*SQL is disputed/);
+    expect(await panel()).toMatch(/Next round on hold[\s\S]*SQL is disputed[\s\S]*Send interview times/);
   });
 
   it("waits with round 2's summary until round 1's feedback is final", async () => {
@@ -1022,6 +1024,125 @@ describe("each round builds on the ones before it", () => {
     expect(prompt).toMatch(/after interview 1 of 3[\s\S]*Still planned:\n- Technical Interview[\s\S]*- Final Interview/);
     expect(actionLabel({ action: "another_interview", stage: { round: 3, rounds: 3 } })).toBe("Hold another interview");
     expect(actionLabel({ action: "another_interview" })).toBe("Hold another interview"); // Written before stages were saved.
+  });
+});
+
+describe("the summary by stage", () => {
+  const point = (text: string, ...sources: string[]) => ({ text, sources });
+
+  it("reads the stage and the kind of source from a label", () => {
+    expect(readLabel("Resume gap")).toMatchObject({ round: 0, kind: "resume" });
+    expect(readLabel("Research")).toMatchObject({ round: 0, kind: "online" });
+    expect(readLabel("Technical Interview, transcript")).toMatchObject({ round: 2, kind: "transcript" });
+    expect(readLabel("Interview Round 4, Marcus Lee")).toMatchObject({ round: 4, kind: "person" });
+    expect([0, 1, 4, 9].map(stageName)).toEqual(["Resume", "First interview", "Fourth interview", "Interview 9"]);
+  });
+
+  it("puts each point once, under the latest stage that shows it", () => {
+    const stages = pointsByStage({
+      for: [point("Builds tools", "Resume strength", "Recruiter Screen, transcript"), point("Ships fast", "Final Interview, Marcus Lee")],
+      against: [point("No SQL", "Resume gap")],
+    }, [1, 2, 3]);
+    expect(stages.map(({ round, points }) => [round, points.map((p) => `${p.for ? "+" : "-"}${p.text}`)]))
+      .toEqual([[0, ["-No SQL"]], [1, ["+Builds tools"]], [2, []], [3, ["+Ships fast"]]]);
+    expect(stages[1].points[0].sources.map(({ kind }) => kind)).toEqual(["resume", "transcript"]);
+    expect(pointsByStage(null, [1])).toEqual([{ round: 1, points: [] }]);
+  });
+});
+
+describe("an interview that is being arranged", () => {
+  const settings = (rounds: number) => db.query("update jobs set interview_rounds = $2 where id = (select job_id from applications where id = $1)", [app(5), rounds]);
+  const unbook = (status = "awaiting_candidate") => db.query("update interviews set status = $1", [status]);
+  const only = async () => (await db.query<{ guide: { questions: Question[] } | null }>("select guide from interviews"))[0];
+  const card = async (round: number) => renderToStaticMarkup((await roundCards(app(5)))[round]);
+
+  it("has its questions before a time is chosen, also while the candidate is Shortlisted", async () => {
+    for (const status of ["awaiting_candidate", "awaiting_interviewer"]) {
+      await unbook(status);
+      await db.query("update applications set status = 'shortlisted' where id = $1", [app(5)]);
+      await db.query("update interviews set guide = null");
+      await db.query("delete from interview_steps");
+      expect(await card(1)).toContain("Claude is drafting the questions");
+      await runInterviewJobs();
+      await runInterviewJobs();
+      expect((await only()).guide!.questions.length).toBeGreaterThanOrEqual(4);
+      expect(await card(1)).toMatch(/Suggested questions[\s\S]*<ol/);
+    }
+    expect(calls("guide")).toHaveLength(2);
+    // Nothing goes to the interviewer before there is a booking.
+    expect(await mails("guide")).toHaveLength(0);
+  });
+
+  it("keeps the same questions when it is booked, and emails them then", async () => {
+    await unbook();
+    await runInterviewJobs();
+    const { guide } = await only();
+    await unbook("confirmed");
+    await startsIn(600);
+    await runInterviewJobs();
+    expect((await only()).guide).toEqual(guide);
+    expect(calls("guide")).toHaveLength(1);
+    expect(await mails("guide")).toHaveLength(1);
+  });
+
+  it("waits for research that is still running, but not for one that is stuck", async () => {
+    await unbook();
+    await db.query("insert into research_profiles (application_id, result, model) values ($1, '{\"state\": \"running\"}', 'none')", [app(5)]);
+    await runInterviewJobs();
+    expect(calls("guide")).toHaveLength(0);
+    await db.query("update research_profiles set created_at = now() - interval '1 hour'");
+    await runInterviewJobs();
+    expect(calls("guide")).toHaveLength(1);
+  });
+
+  it("drafts nothing after a rejection, and says when Claude fails", async () => {
+    await unbook();
+    claude.guide = new Error("overloaded");
+    await runInterviewJobs();
+    expect(await card(1)).toMatch(/could not be drafted[\s\S]*Try again/);
+    await db.query("delete from interview_steps");
+    await db.query("update applications set status = 'rejected' where id = $1", [app(5)]);
+    await runInterviewJobs();
+    expect(calls("guide")).toHaveLength(1);
+  });
+
+  it("is drafted again when an earlier round changes", async () => {
+    await settings(3);
+    const { i } = await startsIn(-50);
+    await submitFeedback(db, i.interviewer_token, { recommendation: "hire", notes: GOOD });
+    await advance(i.id); // Round 1 is settled first, because its checks change what the questions build on.
+    const two = (await openInterview(db, app(5)))!;
+    const drafted = async () => { const before = calls("guide").length; await runInterviewJobs(); return calls("guide").length - before; };
+    expect([await drafted(), await drafted()]).toEqual([1, 0]);
+    await dropSummary(db, i.id);
+    expect((await loadRound(db, two))!.guide).toMatchObject({ outdated: true });
+    expect([await drafted(), await drafted()]).toEqual([1, 0]);
+    expect((await loadRound(db, two))!.guide).not.toHaveProperty("outdated");
+  });
+
+  it("adds an extra interview only when a person asks, with the last interviewer", async () => {
+    await settings(1);
+    const { i } = await startsIn(-50);
+    claude.summary = { headline: "h", disagreements: [], for: [], against: [], open_questions: ["Who ran it?"], action: "another_interview", action_reason: "Depth is unclear." };
+    await submitFeedback(db, i.interviewer_token, { recommendation: "hire", notes: GOOD });
+    await advance(i.id);
+    expect(await panel()).toMatch(/Hold another interview[\s\S]*Depth is unclear[\s\S]*Send [^<]*&#x27;s times/);
+    expect(await openInterview(db, app(5))).toBeNull();
+    // The interviewer of the job is someone else by now.
+    const [other] = await db.query<{ id: string }>("insert into interviewers (name, email) values ('Other Person', 'other@example.com') returning id");
+    await db.query("update jobs set interviewer_id = $1", [other.id]);
+    const extra = await openInterview(db, app(5), { extra: true });
+    expect(await openInterview(db, app(5), { extra: true })).toBe(extra); // Pressed twice.
+    expect((await loadRound(db, extra!))!.i).toMatchObject({ round: 2, interviewer_id: i.interviewer_id, status: "awaiting_candidate" });
+    expect(await panel()).not.toMatch(/Send [^<]*&#x27;s times/);
+    await advance(extra!);
+    expect(calls("guide").at(-1)![0].prompt).toContain("earlier_interviews");
+    // Cancelled: the button is back.
+    await db.query("update interviews set status = 'cancelled' where id = $1", [extra]);
+    expect(await panel()).toMatch(/Send [^<]*&#x27;s times/);
+    await db.query("update applications set status = 'rejected' where id = $1", [app(5)]);
+    await beginScheduling(app(5), { extra: true });
+    expect(await db.query("select 1 from interviews where status = 'awaiting_candidate'")).toHaveLength(0);
   });
 });
 

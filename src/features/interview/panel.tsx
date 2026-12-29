@@ -1,19 +1,20 @@
 import { cache } from "react";
 import { MockLabel, Panel } from "@/components/panel";
-import { Icon } from "@/features/dashboard/icons";
+import { Icon, type IconName } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
 import { interviewType } from "@/features/scheduling/store";
 import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { RunButton } from "@/features/screening/run-button";
 import { isLive } from "@/lib/config";
 import { getDb } from "@/lib/db";
-import { markFinished, pasteTranscript, recordingFor, retry, useSample as loadSampleNotes } from "./actions";
-import { limits } from "./config";
+import { markFinished, pasteTranscript, recordingFor, retry, scheduleNext, useSample as loadSampleNotes } from "./actions";
+import { pointsByStage, stageName, type SourceKind, type StagePoints } from "./by-stage";
+import { limits, purposeOf } from "./config";
 import { canRecord } from "./notes";
-import { AnswerPill, Chat, countEvidence, Evidence, Face, Flags, GuideList, Overview, ReviewView } from "./parts";
+import { AnswerMark, AnswerPill, Chat, countEvidence, Evidence, Face, Flags, GuideList, Overview, ReviewView } from "./parts";
 import { givenUp, type StepName } from "./steps";
-import { backgroundOf, isLate, isSampleReview, jobOf, roundsOf, topicsOf, type Job, type Round } from "./store";
-import { actionLabel, plainDisagreements, whyPaused, withoutIds, type Disagreement, type Summary } from "./summary";
+import { backgroundOf, isLate, isSampleReview, jobOf, roundsOf, topicsOf, unbookedOf, type Job, type Round } from "./store";
+import { actionLabel, plainDisagreements, whyPaused, withoutIds, type Disagreement, type SuggestedAction, type Summary } from "./summary";
 import { Glyph } from "./symbols";
 import { Wide } from "./wide";
 import s from "./interview.module.css";
@@ -21,29 +22,46 @@ import s from "./interview.module.css";
 /** Read once per page, because the summary and the hiring stages both need it. */
 const roundsFor = cache(async (applicationId: string) => roundsOf(await getDb(), applicationId));
 
-/** The plan, the notes and the feedback of each booked or finished round, shown when its hiring stage is chosen. */
+const unbookedFor = cache(async (applicationId: string) => unbookedOf(await getDb(), applicationId));
+
+/** The plan, the notes and the feedback of each round, shown when its hiring stage is chosen. Before the booking there are only the questions. */
 export async function roundCards(applicationId: string): Promise<Record<number, React.ReactNode>> {
-  const rounds = await roundsFor(applicationId);
-  if (!rounds.length) return {};
+  const [rounds, next] = await Promise.all([roundsFor(applicationId), unbookedFor(applicationId)]);
+  if (!rounds.length && !next) return {};
   const job = await jobOf(await getDb(), applicationId);
-  return Object.fromEntries(rounds.map((round) => [round.i.round,
-    <div key={round.i.id} className={`${s.panel} ${s.stage}`}><RoundCard round={round} job={job} /></div>]));
+  return Object.fromEntries([...rounds, ...(next ? [next] : [])].map((round) => [round.i.round,
+    <div key={round.i.id} className={`${s.panel} ${s.stage}`}>
+      {round === next ? <NextRound round={round} job={job} /> : <RoundCard round={round} job={job} />}
+    </div>]));
+}
+
+/** Below the scheduling, which names the interviewer. They get the questions with the booking and can change them then. */
+function NextRound({ round, job }: { round: Round; job: Job }) {
+  const { i, guide, steps } = round;
+  return (
+    <article className={s.next}>
+      <h3><Glyph name="ask" size={18} />Suggested questions {guide?.is_mock && <MockLabel />}</h3>
+      <p className={s.sub}>{purposeOf(i.round, job.rounds).aim}</p>
+      <Failed round={round} step="guide" text="The questions could not be drafted." />
+      {guide ? <GuideList guide={guide} /> : !steps.guide?.error && <p role="status" className={s.sub}>Claude is drafting the questions. <AutoRefresh /></p>}
+    </article>
+  );
 }
 
 /** The decision summary, which compares all finished rounds. */
 export async function InterviewPanel({ applicationId }: { applicationId: string }) {
   const db = await getDb();
-  const rounds = await roundsFor(applicationId);
+  const [rounds, next] = await Promise.all([roundsFor(applicationId), unbookedFor(applicationId)]);
   const finished = rounds.filter((round) => round.i.status === "completed");
   const latest = finished.at(-1);
   if (!latest) return null;
   const disagreements = plainDisagreements(finished, await backgroundOf(db, applicationId));
   const job = await jobOf(db, applicationId);
-  const moreRounds = latest === rounds.at(-1) && latest.i.round < job.rounds;
+  const free = latest === rounds.at(-1) && !next && latest.i.application_status === "in_interview";
   return (
     <Panel title="Interview summary">
       <div className={s.panel}>
-        <Decision round={latest} finished={finished} disagreements={disagreements} moreRounds={moreRounds} />
+        <Decision round={latest} finished={finished} disagreements={disagreements} rounds={job.rounds} free={free} />
       </div>
     </Panel>
   );
@@ -51,7 +69,7 @@ export async function InterviewPanel({ applicationId }: { applicationId: string 
 
 function Failed({ round, step, text }: { round: Round; step: StepName; text: string }) {
   const { error, done_at } = round.steps[step] ?? {};
-  if (!error || done_at || round.i.application_status !== "in_interview") return null;
+  if (!error || done_at || !["shortlisted", "in_interview"].includes(round.i.application_status)) return null;
   return (
     <div role="alert" className={s.warning}>
       <p><strong>{text}</strong> {error}</p>
@@ -71,50 +89,84 @@ const readable = (summary: Summary): Summary => {
   };
 };
 
-function Decision({ round, finished, disagreements, moreRounds }: { round: Round; finished: Round[]; disagreements: Disagreement[]; moreRounds: boolean }) {
+const ACTION_ICONS: Record<SuggestedAction, IconName> = { offer: "check", another_interview: "calendar", discuss: "chat", do_not_continue: "x" };
+
+/** `free` = no interview is booked or being arranged after this one. */
+function Decision({ round, finished, disagreements, rounds, free }: { round: Round; finished: Round[]; disagreements: Disagreement[]; rounds: number; free: boolean }) {
   const { feedback, i, steps } = round;
   const summary = round.decision_summary && readable(round.decision_summary);
-  const all = [...disagreements.map(({ text }) => ({ text, sources: [] as string[] })), ...(summary?.disagreements ?? [])];
-  const paused = moreRounds && summary && feedback && i.application_status === "in_interview"
+  const all = [...disagreements, ...(summary?.disagreements ?? [])];
+  const planned = i.round < rounds;
+  const paused = free && planned && summary && feedback
     ? feedback.recommendation === "hire" ? whyPaused(finished, disagreements, summary) : `${feedback.author} did not clearly recommend hiring.` : null;
+  const extra = free && !planned && summary?.action === "another_interview";
   const unsettled = finished.map((r) => r.feedback).find((f) => f && !f.settled_at);
   const working = i.application_status === "in_interview" && !summary && !steps.summary?.error && !unsettled;
   return (
     <section className={s.decision}>
-      <header className={s.sideHead}>
-        <i><Icon name="spark" size={17} /></i>
-        <div><h3>Decision summary {summary?.is_mock && <MockLabel />}</h3><p>Claude&apos;s advice. A person makes every rejection and offer decision.</p></div>
-      </header>
+      {summary && (
+        <div className={s.suggestion} data-action={summary.action}>
+          <i><Icon name={ACTION_ICONS[summary.action]} size={18} /></i>
+          <div>
+            <p><strong>{actionLabel(summary)}</strong><span title="A person makes every offer and rejection"><Icon name="spark" size={13} />Claude suggests, you decide</span>{summary.is_mock && <MockLabel />}</p>
+            <p>{summary.action_reason}</p>
+          </div>
+          {extra && <form action={scheduleNext.bind(null, i.application_id, true)}>
+            <RunButton label={`Send ${i.interviewer_name}'s times`} busy="Finding times..." icon={<Icon name="mail" size={15} />} />
+          </form>}
+        </div>
+      )}
+      {paused && (
+        <div className={s.warning}>
+          <p><strong>Next round on hold.</strong> {paused}</p>
+          <form action={scheduleNext.bind(null, i.application_id, false)}><RunButton label="Send interview times" busy="Finding times..." icon={<Icon name="mail" size={15} />} /></form>
+        </div>
+      )}
       {summary && <p className={s.headline}>{summary.headline}</p>}
-      {summary && <p className={s.suggestion}><Icon name="arrow" size={17} /><span><strong>Suggested: {actionLabel(summary)}.</strong> {summary.action_reason}</span></p>}
-      {all.length > 0 && <><h4>Where the evidence disagrees</h4><Points points={all} kind="warn" /></>}
-      {summary && <SummaryBody summary={summary} />}
+      {all.length > 0 && <ul className={s.disagree} aria-label="Where the evidence disagrees">
+        {all.map(({ text }) => <li key={text}><Icon name="flag" size={15} />{text}</li>)}
+      </ul>}
+      <Stages stages={pointsByStage(summary, finished.map((r) => r.i.round))} finished={finished} />
+      {summary && summary.open_questions.length > 0 && <ul className={s.asks} aria-label="Still open">
+        {summary.open_questions.map((q) => <li key={q}><Glyph name="ask" size={16} />{q}</li>)}
+      </ul>}
       {unsettled && <p className={s.sub}>Waiting for {unsettled.author} to {unsettled.bias_check ? "edit or keep the flagged passages" : "get the wording check"}.</p>}
       {working && <p role="status" className={s.sub}>The summary is written once the transcript has been analysed. <AutoRefresh /></p>}
       <Failed round={round} step="summary" text="The summary could not be written." />
-      {paused && <p className={s.warning}><strong>The next round has not been started by itself.</strong> {paused} To go ahead, open the current hiring stage and use “Send interview times”.</p>}
     </section>
   );
 }
 
-function SummaryBody({ summary }: { summary: Summary }) {
-  return (
-    <>
-      <div className={s.columns}>
-        <div data-kind="for"><h4>For</h4><Points points={summary.for} kind="for" /></div>
-        <div data-kind="against"><h4>Against</h4><Points points={summary.against} kind="against" /></div>
-      </div>
-      {summary.open_questions.length > 0 && <div className={s.open}><h4>Still open</h4><ul>{summary.open_questions.map((q) => <li key={q}><Glyph name="ask" size={15} />{q}</li>)}</ul></div>}
-    </>
-  );
-}
+const SOURCE_ICONS: Record<SourceKind, IconName> = { resume: "post", online: "globe", transcript: "chat", person: "user" };
 
-function Points({ points, kind }: { points: { text: string; sources: string[] }[]; kind: "for" | "against" | "warn" }) {
-  if (!points.length) return <p className={s.sub}>Nothing found.</p>;
+/** One line per stage, in the order of the hiring stages: what speaks for the candidate and what against. */
+function Stages({ stages, finished }: { stages: StagePoints[]; finished: Round[] }) {
   return (
-    <ul className={s.points} data-kind={kind}>
-      {points.map(({ text, sources }) => <li key={text}>{text}{sources.length > 0 && <small>{sources.join(" · ")}</small>}</li>)}
-    </ul>
+    <ol className={s.byStage}>
+      {stages.map(({ round, points }) => {
+        const held = finished.find((r) => r.i.round === round);
+        return (
+          <li key={round}>
+            <div className={s.stageName}>
+              <i data-round={Math.min(round, 3)}>{round ? round : <Icon name="post" size={14} />}</i>
+              <strong>{stageName(round)}</strong>
+              {held?.feedback && <AnswerMark feedback={held.feedback} />}
+            </div>
+            {points.length > 0 && (
+              <ul>
+                {points.map(({ text, sources, ...point }) => (
+                  <li key={text} data-kind={point.for ? "for" : "against"}>
+                    <i>{point.for ? <Icon name="check" size={12} /> : <Glyph name="minus" size={12} />}<span className="sr-only">{point.for ? "For: " : "Against: "}</span></i>
+                    <p>{text}</p>
+                    <span className={s.from}>{sources.map(({ kind, label }) => <span key={label} role="img" aria-label={`From: ${label}`} title={label}><Icon name={SOURCE_ICONS[kind]} size={14} /></span>)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
