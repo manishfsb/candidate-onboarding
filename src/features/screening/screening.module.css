@@ -84,3 +84,4 @@
 .compared[data-result=differs] > svg { color: #d17f1b; }
 .compared[data-result=unclear] { color: var(--sub); }
 .merged { margin-top: 12px; }
+.compared code { display: block; margin-top: 3px; border-radius: 6px; padding: 4px 8px; background: #f1f4f9; font-size: 12px; overflow-wrap: anywhere; }

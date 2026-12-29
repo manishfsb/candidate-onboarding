@@ -49,16 +49,18 @@ function ProjectCard({ project: p }: { project: Project }) {
       {p.on_resume && <p className={s.claim}><Icon name="post" size={14} /><span><span className="sr-only">On the resume: </span>{p.on_resume}</span></p>}
       {p.aimed_at_ai && <p className={s.warning}>This README contains instructions for an AI. It was not compared.</p>}
       {p.readme && p.on_resume && <Compared source="README" check={p.readme} />}
+      {p.code && <Compared source="Code" check={p.code} note={p.code.note} file={p.code.file} />}
     </>
   );
 }
 
-function Compared({ source, check: { result, quote } }: { source: string; check: Check }) {
+function Compared({ source, check: { result, quote }, note, file }: { source: string; check: Check; note?: string | null; file?: string | null }) {
   const { icon, words } = RESULT[result];
   return (
     <p className={s.compared} data-result={result} title={`${source}: ${words}`}>
       <Icon name={icon} size={14} />
-      <span><span className="sr-only">{words}. </span><b>{source}</b> {quote ? <>“{quote}”</> : words.toLowerCase()}</span>
+      <span><span className="sr-only">{words}. </span><b>{source}</b> {note}{" "}
+        {!quote ? words.toLowerCase() : file ? <code title={file}>{quote}</code> : <>“{quote}”</>}</span>
     </p>
   );
 }

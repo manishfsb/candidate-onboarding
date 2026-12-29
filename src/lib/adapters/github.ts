@@ -44,6 +44,10 @@ export interface Github {
   /** Most used first. */
   languages(repo: GithubRepo): Promise<string[]>;
   contributions(username: string): Promise<Contributions>;
+  /** The files of the main branch. A very large project may be listed in part. */
+  files(repo: GithubRepo): Promise<{ path: string; size: number }[]>;
+  /** Comes from GitHub's file server, which does not count towards the hourly limit. */
+  file(repo: GithubRepo, path: string): Promise<string>;
 }
 
 export class GithubError extends Error {
@@ -53,16 +57,21 @@ export class GithubError extends Error {
 }
 
 const API = "https://api.github.com";
+const FILES = "https://raw.githubusercontent.com";
 const MAX_FILE_BYTES = 200_000;
 const USERNAME = /^[a-z\d][a-z\d-]{0,38}$/i;
 const REPO = /^(?!\.{1,2}$)[\w.-]{1,100}$/;
 
-async function get(path: string, accept = "application/vnd.github+json"): Promise<Response> {
+function get(path: string, accept = "application/vnd.github+json"): Promise<Response> {
   const token = process.env.GITHUB_TOKEN;
+  return request(`${API}${path}`, { Accept: accept, ...(token && { Authorization: `Bearer ${token}` }) });
+}
+
+async function request(url: string, headers: Record<string, string> = {}): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(`${API}${path}`, {
-      headers: { Accept: accept, ...(token && { Authorization: `Bearer ${token}` }) },
+    response = await fetch(url, {
+      headers,
       signal: AbortSignal.timeout(20_000),
       cache: "no-store",
     });
@@ -179,12 +188,21 @@ export const liveGithub: Github = {
     const repos = [...counts].sort(([, a], [, b]) => b - a).map(([name, count]) => ({ name, url: `https://github.com/${name}`, count }));
     return { total: total_count, repos };
   },
+  async files(repo) {
+    const { tree } = await json<{ tree: { path: string; type: string; size?: number }[] }>(`${at(repo)}/git/trees/${encodeURIComponent(repo.branch)}?recursive=1`);
+    return tree.filter(({ type }) => type === "blob").map(({ path, size }) => ({ path, size: size ?? 0 }));
+  },
+  async file(repo, path) {
+    check(repo.owner, repo.name);
+    const encoded = [...repo.branch.split("/"), ...path.split("/")].map(encodeURIComponent).join("/");
+    return text(await request(`${FILES}/${repo.owner}/${repo.name}/${encoded}`));
+  },
 };
 
 /** What an invented account holds. */
 export interface MockAccount {
   user: GithubUser;
-  repos: (GithubRepo & { readme: string | null; languages: string[] })[];
+  repos: (GithubRepo & { readme: string | null; languages: string[]; files?: Record<string, string> })[];
   contributions: Contributions;
 }
 
@@ -206,5 +224,11 @@ export function mockGithub(accounts: Record<string, MockAccount>): Github {
     readme: async ({ owner, name }) => repo(owner, name).readme,
     languages: async ({ owner, name }) => repo(owner, name).languages,
     contributions: async (username) => account(username).contributions,
+    files: async ({ owner, name }) => Object.entries(repo(owner, name).files ?? {}).map(([path, content]) => ({ path, size: content.length })),
+    file: async ({ owner, name }, path) => {
+      const content = repo(owner, name).files?.[path];
+      if (content === undefined) throw new GithubError("missing", "No such invented file");
+      return content;
+    },
   };
 }

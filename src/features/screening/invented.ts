@@ -77,14 +77,15 @@ async function inventGithub({ full_name }: Pick<Subject, "full_name">, screening
   const username = full_name.toLowerCase().replace(/[^a-z\d]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 39) || "invented";
   const language = screening.skills.find((skill) => /^(?:python|typescript|javascript|java|go|ruby|rust|php|kotlin|swift)$/i.test(skill)) ?? "TypeScript";
   const about = kind === "match" ? `${claim.replace(/\.$/, "")}.` : "This is a prototype that is not in use yet.";
-  const repo = (over: Partial<GithubRepo> & { name: string; readme: string | null }): MockAccount["repos"][number] => ({
+  const repo = (over: Partial<GithubRepo> & { name: string; readme: string | null; files?: Record<string, string> }): MockAccount["repos"][number] => ({
     owner: username, url: null, description: null, language, stars: 0, forks: 0, fork: false,
     created_at: "2024-03-04T00:00:00Z", pushed_at: "2026-11-20T00:00:00Z", branch: "main", languages: [language], ...over,
   });
   const account: MockAccount = {
     user: { url: "", name: full_name, company: null, location: null, bio: null, website: null, x_url: null, public_repos: 2 },
     repos: [
-      repo({ name: name.replaceAll(" ", "-"), stars: kind === "match" ? 48 : 2, forks: kind === "match" ? 7 : 0, readme: `# ${name}\n\n${about}\n` }),
+      repo({ name: name.replaceAll(" ", "-"), stars: kind === "match" ? 48 : 2, forks: kind === "match" ? 7 : 0, readme: `# ${name}\n\n${about}\n`,
+        ...(kind === "match" && { files: { "src/index.ts": `// ${name}: the main step, called for every new item.\nexport async function run(items) {\n  return items.map(check);\n}\n` } }) }),
       repo({ name: "dotfiles", language: "Shell", stars: 1, readme: null }),
     ],
     contributions: kind === "match" ? { total: 3, repos: [{ name: "example-org/toolkit", url: null, count: 3 }] } : { total: 0, repos: [] },
