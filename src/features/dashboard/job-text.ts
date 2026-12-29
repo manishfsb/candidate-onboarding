@@ -68,6 +68,13 @@ interface Line { text: string; bullet: boolean; source: number }
 /** The end of a sentence, but not "U.S.", "St." or "vs.". */
 const SENTENCE = /(?<=(?:\p{L}{2}|\p{N}|[)"”%])[.!?])(?<!(?:^|[^\p{L}])(?:[Vv]s|[Ii]ncl|[Aa]pprox|Inc|Ltd|Corp|Asst|[Dd]ept|St|Jr|Sr|Dr|Mrs?|Ms|No|Co)\.)\s+(?=\p{Lu})/u;
 
+const DEMAND = /\b(?:must|required?|needs?|needed|preferred|nice to have|a (?:\w+ )?(?:plus|bonus)|would be (?:great|nice|helpful|ideal))\b/i;
+/** "Run payroll. You must have three years of experience." is a task and a requirement in one bullet. */
+const mixed = (text: string) => {
+  const demands = text.split(SENTENCE).map((part) => DEMAND.test(part));
+  return demands.includes(true) && demands.includes(false);
+};
+
 /** The pasted text as short pieces, so that Claude can point at them instead of repeating them. */
 export function jobLines(text: string): Line[] {
   const lines = text.split(/\r?\n|\s+(?=[•●▪◦‣]\s)/)
@@ -78,7 +85,7 @@ export function jobLines(text: string): Line[] {
   const paragraphs = lines.filter((line) => !line.bullet && SENTENCE.test(line.text));
   const prose = size(paragraphs) > size(lines) / 2;
   return lines
-    .flatMap((line) => (prose && !line.bullet ? line.text.split(SENTENCE) : [line.text]).map((part) => ({ ...line, text: part })))
+    .flatMap((line) => ((line.bullet ? mixed(line.text) : prose) ? line.text.split(SENTENCE) : [line.text]).map((part) => ({ ...line, text: part })))
     .flatMap((line) => (line.text.length > LONG_LINE ? line.text.split(/(?<=[.!?;])\s+(?=[\p{Lu}\d])/u) : [line.text]).map((part) => ({ ...line, text: part })))
     .filter((line) => /[\p{L}\p{N}]/u.test(line.text));
 }
@@ -120,12 +127,16 @@ function inSource(value: string | null, lines: string[]): Found | null {
   return null;
 }
 
-const CURRENCY = "[$€£¥₹]|\\b(?:USD|EUR|GBP|CHF|CAD|AUD|INR|NPR|Rs)\\b\\.?";
+const CURRENCY = "(?:US|CA|C|AU|A|NZ|SG|S|HK)\\$|[$€£¥₹]|\\b(?:USD|EUR|GBP|CHF|CAD|AUD|NZD|SGD|HKD|INR|NPR|Rs)\\b\\.?";
 /** An amount of money. "401(k)" and "$52M Series A" are not pay. */
 const PAY = new RegExp(`(?:${CURRENCY})\\s?\\d|\\d\\s?(?:k\\b|${CURRENCY})|\\d\\s?(?:/|per\\b|an?\\b)\\s?(?:hour|hr|day|week|month|year|annum)`, "i");
 const NOT_PAY = /\d\s?\+?\s?(?:m|mm|mn|b|bn|million|billion)\b/i;
 
-/** Pay with both ends of its range and its currency, also when Claude left one of them out. */
+const PERIOD = new RegExp(`^,?\\s*\\(?(?:(?:per|an?|/)\\s?(?:hour|hr|day|week|month|year|annum)|hourly|daily|weekly|monthly|yearly|annually|${CURRENCY})(?![\\p{L}\\p{N}])\\)?`, "iu");
+/** The amount is more than base pay. An offer must not promise all of it. */
+const COMMISSION = /\bOTE\b|\bon[- ]target\b|\bcommissions?\b/i;
+
+/** Pay with both ends of its range, its currency, its period and words such as "OTE", also when Claude left them out. */
 function payInSource(value: string | null, lines: string[]): Found | null {
   const found = inSource(value, lines);
   if (!found) return null;
@@ -133,16 +144,26 @@ function payInSource(value: string | null, lines: string[]): Found | null {
   const at = line.indexOf(found.text);
   const before = new RegExp(`(?:(?:${CURRENCY})\\s?)?(?:\\d[\\d.,]*\\s?k?\\s*(?:[-–—]|to)\\s*)?(?:(?:${CURRENCY})\\s?)?$`, "i").exec(line.slice(0, at))?.[0] ?? "";
   const after = new RegExp(`^\\s*(?:[-–—]|to)\\s*(?:(?:${CURRENCY})\\s?)?\\d[\\d.,]*\\d(?:\\s?k\\b)?`, "i").exec(line.slice(at + found.text.length))?.[0] ?? "";
-  const text = (before + found.text + after).trim();
+  let text = before + found.text + after;
+  for (let rest = line.slice(at + found.text.length + after.length), next; (next = PERIOD.exec(rest)?.[0]); rest = rest.slice(next.length)) text += next;
+  text = text.trim();
   if (!PAY.test(text) || NOT_PAY.test(text)) return null;
+  if (!COMMISSION.test(text)) {
+    const sentence = line.split(SENTENCE).find((part) => part.includes(text));
+    if (sentence && COMMISSION.test(sentence)) return { ...found, text: sentence, parts: [sentence], exact: false };
+    // "On-target earnings" can also be the heading above the amount.
+    const above = found.lines[0] - 1;
+    const label = !/\d/.test(lines[above] ?? "0") && lines[above].length <= 60 && COMMISSION.exec(lines[above])?.[0];
+    if (label) return { ...found, text: `${text} (${label})`, lines: [above, found.lines[0]], parts: [text, lines[above]], exact: false };
+  }
   return { ...found, text, parts: [text], exact: found.exact && text === found.text };
 }
 
 /** Words that only name a field, as in "Department: Finance" or "Finance team". */
 const LABELS = new Set(["title", "job", "position", "role", "team", "department", "location", "locations", "level", "pay", "salary", "compensation", "wage"]);
 
-/** Only what the text really says gets into the form. `sources` says which lines were one paragraph in the pasted text. */
-export function checkReading(reading: Reading, lines: string[], sources = lines.map((_, i) => i)): Omit<ReadJob, "isMock"> {
+/** Only what the text really says gets into the form. `pieces` says which lines were one bullet or paragraph in the pasted text. */
+export function checkReading(reading: Reading, lines: string[], pieces: Pick<Line, "source" | "bullet">[] = lines.map((_, source) => ({ source, bullet: false }))): Omit<ReadJob, "isMock"> {
   const short: Record<ShortField, Found | null> = {
     title: inSource(reading.title, lines) ?? titleLine(reading.title, lines),
     team: inSource(reading.team, lines),
@@ -158,9 +179,9 @@ export function checkReading(reading: Reading, lines: string[], sources = lines.
   /** The sentences of a paragraph go back together: always in the summary, and in a list when they were one short item. */
   const join = (taken: number[], paragraphs = false) => taken.map((i, n) => {
     if (!n) return lines[i];
-    const whole = lines.filter((_, other) => sources[other] === sources[i]);
-    const together = sources[taken[n - 1]] === sources[i] && taken[n - 1] === i - 1 && (paragraphs
-      || (whole.join(" ").length <= LONG_ITEM && taken.filter((other) => sources[other] === sources[i]).length === whole.length));
+    const whole = lines.filter((_, other) => pieces[other].source === pieces[i].source);
+    const together = pieces[taken[n - 1]].source === pieces[i].source && taken[n - 1] === i - 1 && (paragraphs
+      || ((pieces[i].bullet || whole.join(" ").length <= LONG_ITEM) && taken.filter((other) => pieces[other].source === pieces[i].source).length === whole.length));
     return (together ? " " : "\n") + lines[i];
   }).join("");
   // First, because a bonus must never become a requirement.
@@ -219,7 +240,7 @@ export async function readJobText(text: string): Promise<ReadJob> {
     mock: () => mockReading(lines),
   });
   if (data.jobs > 1) throw new JobTextError("This text has more than one job. Paste one at a time.");
-  const read = checkReading(data, lines, pieces.map((piece) => piece.source));
+  const read = checkReading(data, lines, pieces);
   if (data.jobs < 1 || !(read.fields.title || read.fields.responsibilities || read.fields.requirements))
     throw new JobTextError("This does not look like a job description. Nothing was filled in.");
   return { ...read, isMock };

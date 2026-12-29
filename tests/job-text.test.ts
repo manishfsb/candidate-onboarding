@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readJob } from "@/features/dashboard/actions";
 import { checkReading, jobLines, MAX_JOB_TEXT, readJobText } from "@/features/dashboard/job-text";
+import { readPost } from "@/features/offer/job-post";
 import { sameJobs } from "@/features/dashboard/same-job";
 import * as aiAdapter from "@/lib/adapters/ai";
 import { newSession, SESSION_COOKIE } from "@/lib/auth";
@@ -64,6 +65,23 @@ describe("pay", () => {
     expect(pay("NPR 90,000 per month", "NPR 90,000 per month")).toBe("NPR 90,000 per month");
     expect(pay("55.000 € im Jahr", "Gehalt: 55.000 € im Jahr")).toBe("55.000 € im Jahr");
   });
+  it("keeps the words that say what the amount is, so that an offer never promises commission as base pay", () => {
+    const offered = (answer: string, ...text: string[]) => {
+      const written = pay(answer, ...text);
+      return [written, readPost({ id: "", location: "San Francisco", summary: "", responsibilities: [], requirements: [], pay: written }).pay?.kind ?? "a person decides"];
+    };
+    expect(offered("$175k - $350k", "$175k - $350k OTE")).toEqual(["$175k - $350k OTE", "target"]);
+    expect(offered("$85K", "OTE $85K - $110K")).toEqual(["OTE $85K - $110K", "target"]);
+    expect(offered("$200K - $280K", "On-target earnings", "$200K - $280K")).toEqual(["$200K - $280K (On-target)", "target"]);
+    expect(offered("$60,000", "We pay $60,000 plus commission.")).toEqual(["We pay $60,000 plus commission.", "a person decides"]);
+    expect(offered("$20 - $25", "$20 - $25 per hour")).toEqual(["$20 - $25 per hour", "hour"]);
+    expect(offered("$80,000", "Salary: $80,000 to $95,000 USD per year, plus equity")).toEqual(["$80,000 to $95,000 USD per year", "year"]);
+  });
+  it("keeps other dollars apart", () => {
+    expect(pay("$100,000", "Pay: CAD $100,000 per year")).toBe("CAD $100,000 per year");
+    expect(pay("$100,000", "Pay: C$100,000 per year")).toBe("C$100,000 per year");
+    expect(pay("100,000", "100,000 CAD a year")).toBe("100,000 CAD a year");
+  });
   it("is missing when the text gives no amount", () => {
     expect(pay("Competitive salary", "Competitive salary and equity")).toBe("");
     expect(pay("401(k)", "Benefits: 401(k)")).toBe("");
@@ -80,18 +98,24 @@ describe("a paragraph with several kinds of information", () => {
     expect(jobLines("- You will run payroll. You will write.")).toHaveLength(1);
     for (const line of ["Work in St. Louis", "SAP vs. Oracle", "Know U.S. Payroll", "Sr. Engineer", "Help the Asst. Manager"]) expect(jobLines(line)).toHaveLength(1);
   });
+  it("splits a bullet that holds a task and a requirement", () => {
+    const pieces = jobLines("Payroll Analyst\nResponsibilities\n- Run payroll. You must have three years of experience.\n- Strong SQL is required. You use it daily.");
+    expect(pieces.map((piece) => piece.text)).toEqual(["Payroll Analyst", "Responsibilities", "Run payroll.", "You must have three years of experience.", "Strong SQL is required.", "You use it daily."]);
+    const { fields } = checkReading({ ...nothing, responsibilities: [3], requirements: [4, 5, 6] }, pieces.map((p) => p.text), pieces);
+    expect(fields).toMatchObject({ responsibilities: "Run payroll.", requirements: "You must have three years of experience.\nStrong SQL is required. You use it daily." });
+  });
   it("stays whole when the text has lists", () => {
     expect(jobLines(`Payroll Lead\nWe pay people. You will help.\n${"- Run payroll for our customers\n".repeat(4)}`)).toHaveLength(6);
   });
   it("can go into different fields, and goes back together when it is one", () => {
     const pieces = jobLines(`${text}\nStrong SQL. You use it daily.\nWe pay people. We are small.`);
-    const read = checkReading({ ...nothing, responsibilities: [1], requirements: [2, 4, 5], nice_to_have: [3], summary: [6, 7] }, pieces.map((p) => p.text), pieces.map((p) => p.source));
+    const read = checkReading({ ...nothing, responsibilities: [1], requirements: [2, 4, 5], nice_to_have: [3], summary: [6, 7] }, pieces.map((p) => p.text), pieces);
     expect(read.fields).toMatchObject({
       responsibilities: "You will run payroll.", nice_to_have: "Python would be nice, and so would some German.",
       requirements: "You need strong SQL and at least four years of experience in a U.S. payroll team that serves many customers.\nStrong SQL. You use it daily.",
       summary: "We pay people. We are small.",
     });
-    expect(checkReading({ ...nothing, requirements: [1, 2, 3] }, pieces.map((p) => p.text), pieces.map((p) => p.source)).fields.requirements.split("\n")).toHaveLength(3);
+    expect(checkReading({ ...nothing, requirements: [1, 2, 3] }, pieces.map((p) => p.text), pieces).fields.requirements.split("\n")).toHaveLength(3);
   });
 });
 
@@ -109,6 +133,11 @@ describe("a job that is already open", () => {
     expect(same("Benefits Operation Specialist", "Nepal")).toBe("ben");
     expect(same("Sales Development Representative", "San Francisco, CA")).toBe("sdr");
     expect(same("Data Analyst", "Remote (US)")).toBe("any");
+  });
+  it("is found when the location only says how the work is done", () => {
+    for (const location of ["Hybrid", "On-site", "In office"])
+      expect(sameJobs({ title: "Designer", location }, [{ id: "one", title: "Designer", location }])).toHaveLength(1);
+    expect(sameJobs({ title: "Designer", location: "Hybrid" }, [{ id: "one", title: "Designer", location: "Berlin (Hybrid)" }])).toHaveLength(0);
   });
   it("is not confused with the same title elsewhere or another title", () => {
     expect(same("Account Executive", "Chicago, IL")).toBe("");

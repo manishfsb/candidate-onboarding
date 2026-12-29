@@ -571,20 +571,20 @@ describe("job creation", () => {
     const fill = (values: Record<string, string>) => { for (const [key, value] of Object.entries(values)) form.set(key, value); };
     fill({
       requestId: job(810), title: "Payroll Tester", team: "Finance", location: "Austin, TX (Hybrid)", summary: "Test payroll", experience_level: "2 years", pay: " $60K - $70K per year ",
-      responsibilities: "Test", requirements: "SQL", nice_to_have: "Python\nNice to have: German", interviewer_1: id(3), interview_rounds: "1",
+      responsibilities: "Test", requirements: "SQL", nice_to_have: "Python\nNice to have: German", interviewer_1: id(3), interview_rounds: "1", ai_edits: "pay,location,unknown",
     });
     await expect(publishJob(null, form)).rejects.toThrow("redirect");
     // A double click is not a second opening.
     await expect(publishJob(null, form)).rejects.toThrow("redirect");
-    const saved = (n: number) => db.query<{ pay: string | null; requirements: string[]; slug: string }>("select pay, requirements, slug from jobs where id = $1", [job(n)]);
+    const saved = (n: number) => db.query<{ pay: string | null; requirements: string[]; slug: string; ai_edits: string[] | null }>("select pay, requirements, slug, ai_edits from jobs where id = $1", [job(n)]);
     const [first] = await saved(810);
-    expect(first).toMatchObject({ pay: "$60K - $70K per year", requirements: ["SQL", "Nice to have: Python", "Nice to have: German"] });
+    expect(first).toMatchObject({ pay: "$60K - $70K per year", requirements: ["SQL", "Nice to have: Python", "Nice to have: German"], ai_edits: ["location", "pay"] });
     expect(jobSections((await findJob(first.slug))!)).toEqual([
       { heading: "Responsibilities", bullets: ["Test"] }, { heading: "Requirements", bullets: ["SQL"] },
       { heading: "Nice to have", bullets: ["Python", "German"] }, { heading: "Compensation", paragraphs: ["$60K - $70K per year"] },
     ]);
 
-    fill({ requestId: job(811), title: "payroll tester", location: "Austin", pay: "", nice_to_have: "" });
+    fill({ requestId: job(811), title: "payroll tester", location: "Austin", pay: "", nice_to_have: "", ai_edits: "" });
     const refused = await publishJob(null, form);
     expect(refused).toMatchObject({ error: expect.stringContaining("already open"), open: expect.arrayContaining([expect.objectContaining({ id: job(810) })]) });
     form.set("second_opening", id(1)); // Confirmed for another job.
@@ -592,7 +592,7 @@ describe("job creation", () => {
     expect(await saved(811)).toEqual([]);
     form.set("second_opening", job(810));
     await expect(publishJob(null, form)).rejects.toThrow("redirect");
-    expect(await saved(811)).toMatchObject([{ pay: null, requirements: ["SQL"] }]);
+    expect(await saved(811)).toMatchObject([{ pay: null, requirements: ["SQL"], ai_edits: null }]);
 
     // Only open jobs count.
     await db.query("update jobs set status = 'closed' where id = any($1::uuid[])", [[job(810), job(811)]]);

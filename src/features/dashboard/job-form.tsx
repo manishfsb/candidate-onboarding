@@ -81,6 +81,8 @@ export function JobForm({ people, defaults, open, requestId }: Props) {
   });
   const missing = <em className={j.missing}>Missing in your text</em>;
   const gaps = read ? FIELDS.filter((name) => !text[name].trim()) : [];
+  /** Saved with the job, so that a correction of Claude's answer is on record. */
+  const edits = read && !read.isMock ? FIELDS.filter((name) => text[name].trim() !== read.fields[name].trim()).join() || "none" : "";
   const already = sameJobs(text, state?.open ?? open);
   const label = (name: JobTextField, hint = "") => <span>{JOB_LABELS[name]}{hint || (OPTIONAL_FIELDS.includes(name) && " (optional)")} {read && !text[name].trim() && missing}
     {text[name].length > JOB_LIMITS[name] && <em className={j.missing}>
@@ -119,6 +121,7 @@ export function JobForm({ people, defaults, open, requestId }: Props) {
 
     <form className={s.editor} action={action} onSubmit={submit}>
       <input type="hidden" name="requestId" value={requestId} />
+      <input type="hidden" name="ai_edits" value={edits} />
       <div role="status" className={j.notice}>{already.length > 0 && <div className={j.already}>
         <p><Icon name="flag" size={16}/><strong>This job is already open</strong></p>
         <ul>{already.map((job) => <li key={job.id}>
