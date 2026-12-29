@@ -67,6 +67,10 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   await assert.rejects(saveDraft(db, id.slice(0, -1) + "5", "", terms), /every interview/);
   expect(Object.keys(await shown())).toEqual(["draft"]);
   const first = await saveDraft(db, id, "", terms);
+  // The profile has only the email. The letter is filled in and approved behind the emailed link.
+  const profile = (await shown()).draft;
+  expect(profile).toContain("Ask someone else");
+  expect(profile).not.toMatch(/Fill in the letter|Dear |base_salary|Approve/i);
   const draft = (await lookup(db, id)).offer;
   assert.match(draft.terms.review!.warning!, /did not check/);
   assert.equal(await readLink(db, draft.sign_token), null);
@@ -493,7 +497,7 @@ test("the hiring manager gets one reminder after a day, and the card says it wit
   let card = (await shown()).draft;
   expect(card).toMatch(/Marcus Lee[\s\S]*2[23] hours ago[\s\S]*13d 1h/);
   expect(card.split("Ask someone else")[1].split("</form>")[0]).not.toContain("value=\"Marcus");
-  expect(card).not.toMatch(/Ask again|Send a new link|Reminded|link works until/i);
+  expect(card).not.toMatch(/Fill in the letter|Dear |Ask again|Send a new link|Reminded|link works until/i);
   expect(card.replace(/value="[^"]*"/g, "")).not.toMatch(/@[a-z]/i);
 
   // A failed reminder is tried again, and two runs at once send one.

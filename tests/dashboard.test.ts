@@ -774,7 +774,9 @@ describe("hiring timeline", () => {
 
   it("agrees with the board when every interviewer said strong yes", () => {
     const items = show(start, [round(5, 1)], "in_interview", "offer", day(9));
-    expect(items.slice(0, 2)).toMatchObject([{ stage: "offer", start: day(9), note: "Strong yes in every interview round" }, { stage: "first", days: 3 }]);
+    expect(items.slice(0, 2)).toMatchObject([{ stage: "offer", start: null, days: null, note: "Strong yes in every interview round" }, { stage: "first", days: 3 }]);
+    // The date appears once the letter has gone out.
+    expect(show([...start, move(12, "offer")], [round(5, 1)], "offer", "offer", day(9))[0]).toMatchObject({ stage: "offer", start: day(12), days: 7 });
   });
 
   it("keeps rejected, reopened and withdrawn steps", () => {

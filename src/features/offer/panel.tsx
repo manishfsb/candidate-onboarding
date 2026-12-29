@@ -5,13 +5,9 @@ import { getDb } from "@/lib/db";
 import { manage } from "./actions";
 import { asksSoon } from "./auto-ask";
 import { deadlines, offerConfig, utc } from "./config";
-import { DraftReview } from "./draft-review";
 import { OfferForm } from "./form";
-import { loadJobPost } from "./job-post";
-import { LetterSteps } from "./letter-steps";
 import { LetterView } from "./letter-view";
-import { eligible, hiringManager, lookup, messageStatus, pdfVersion, requestUntil, upToDate, type TermsRequest } from "./service";
-import { TermsForm } from "./terms-form";
+import { eligible, hiringManager, lookup, messageStatus, pdfVersion, requestUntil, type TermsRequest } from "./service";
 import { ToldLine, WaitingLine } from "./waiting-line";
 import s from "./offer.module.css";
 
@@ -50,7 +46,7 @@ type Delivery = { status: string; is_mock: boolean; reminded_at: Date | null };
 
 /** Shown inside the hiring stages of the candidate. Only one part has the id that emails and the homepage link to. */
 export interface OfferParts {
-  /** The form and the draft, once every interview is finished. */
+  /** Who was asked to confirm the letter, once every interview is finished. */
   draft: React.ReactNode;
   /** The letter as it was sent for signing. */
   sent: React.ReactNode;
@@ -70,26 +66,16 @@ export async function offerParts(applicationId: string): Promise<OfferParts> {
   }
   if (person.status !== "in_interview" || (!offer && !eligible(person))) return { draft: null, sent: null, signed: null };
 
-  const post = await loadJobPost(db, applicationId);
   const [manager, soon] = await Promise.all([hiringManager(db, applicationId, offer), offer ? false : asksSoon(db, applicationId)]);
   const request = offer?.terms.request;
   const [asked] = request ? await db.query<Delivery>(
     `select ${messageStatus("m")} as status, is_mock,
        (select sent_at from messages r where r.dedupe_key=$2 and r.status='sent') as reminded_at
      from messages m where dedupe_key=$1`, ["offer-terms:" + sha256(request.token), "offer-remind:" + sha256(request.token)]) : [];
-  const waiting = offer && !offer.letter_text;
-  const pdf = offer ? `/api/admin/offers/${applicationId}/letter${pdfVersion(offer)}` : "";
+  // Only the email. Whoever gets it fills in and approves the letter there, also a recruiter who puts in their own name.
   return { sent: null, signed: null, draft: <div id="offer" className={s.panel}>
-    {!eligible(person) ? <p className={s.muted}>Available after all interview rounds are complete ({person.done} of {person.needed}).</p> : <>
-      {!waiting && !soon && <div className={s.heading}><span className={s.tag}>{offer ? "Draft" : "Ready to draft"}</span></div>}
-      {(request || !offer || waiting) && <AskManager key={"ask" + offer?.id} request={request} delivery={asked} manager={manager} soon={soon} action={action}/>}
-      <LetterSteps key="letter" id={offer?.id ?? ""} reuse={Boolean(offer && upToDate(offer, person))} folded={!offer || waiting ? "Fill in the letter yourself" : undefined}
-        editor={<TermsForm terms={offer?.letter_text ? offer.terms : manager && { manager_name: manager.name, manager_email: manager.email }} candidate={person.full_name} title={person.title} post={post} action={action}/>}
-        saved={offer?.letter_text && <DraftReview offer={offer} post={post} pdf={pdf} action={action}><Reviewer/></DraftReview>}/>
-      {offer && !waiting && !request && <details className={s.details}><summary>Send this draft to the hiring manager</summary>
-        <AskManager manager={manager} action={action}/>
-      </details>}
-    </>}
+    {!eligible(person) ? <p className={s.muted}>Available after all interview rounds are complete ({person.done} of {person.needed}).</p>
+      : <AskManager key={offer?.id} request={request} delivery={asked} manager={manager} soon={soon} action={action}/>}
   </div> };
 }
 
