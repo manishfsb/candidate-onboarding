@@ -102,6 +102,10 @@ export async function loadRound(db: Db, interviewId: string): Promise<Round | nu
   };
 }
 
+/** Booked or held, and the candidate is still in the interviews. Otherwise the interviewer has nothing to do or read here. */
+export const isOpen = (i: Pick<Interview, "status" | "application_status">) =>
+  ["confirmed", "completed"].includes(i.status) && i.application_status === "in_interview";
+
 /**
  * Whether the call is over. Interviews run short or long, so the notetaker decides: its transcript only comes
  * after the call. The planned end counts when there is no transcript.

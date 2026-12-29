@@ -75,7 +75,18 @@ function Skills({ all, relevant }: { all: string[]; relevant: string[] | null })
 /** The score uses all of them. */
 const MAX_HIGHLIGHTS = 5;
 
-function Background({ profile }: { profile: Profile }) {
+type Resume = Pick<Profile, "screening_state" | "result" | "is_mock">;
+
+/** Background, skills and highlights alone, for a page without the rest of the profile. */
+export async function BackgroundPanel({ applicationId }: { applicationId: string }) {
+  const [profile] = await (await getDb()).query<Resume>(
+    `select a.screening_state, latest.result, latest.is_mock from applications a
+     left join lateral (select result, is_mock from screenings where application_id = a.id order by id desc limit 1) latest on true
+     where a.id = $1`, [applicationId]);
+  return profile ? <Background profile={profile}/> : null;
+}
+
+function Background({ profile }: { profile: Resume }) {
   const result = profile.screening_state === "done" ? ScreeningResult.safeParse(profile.result).data : undefined;
   const pending = profile.screening_state === "pending" || profile.screening_state === "running";
   const experience = StoredScreening.shape.experience.safeParse((profile.result as { experience?: unknown } | null)?.experience).data;
