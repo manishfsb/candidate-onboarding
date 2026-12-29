@@ -73,7 +73,7 @@ export async function saveRounds(db: Db, jobId: string, leads: string[], before:
       const key = people.map((p) => p.id).join();
       const names = list(people.map((p) => p.name));
       if (key && key !== agreed) throw new AffectsPeople(key, leads.length > now.leads.length
-        ? `Already finished every interview: ${names}. They would need one more before an offer can be sent.`
+        ? `Already finished every interview: ${names}. They would need ${leads.length - now.leads.length === 1 ? "one more" : "more interviews"} before an offer can be sent.`
         : `Then finished with every interview, and ready for your decision: ${names}.`);
     }
 

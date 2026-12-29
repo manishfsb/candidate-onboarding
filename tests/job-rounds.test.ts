@@ -108,6 +108,7 @@ describe("changing the interviews of a job", () => {
     const error = await change("Rachel", "Marcus").catch((e) => e);
     expect(error).toBeInstanceOf(AffectsPeople);
     expect(error.message).toBe("Already finished every interview: Priya Nair. They would need one more before an offer can be sent.");
+    await expect(change("Rachel", "Marcus", "Dana")).rejects.toThrow("They would need more interviews before an offer can be sent.");
     expect(await leads()).toHaveLength(1);
     // Another interviewer changes nothing for them.
     await change("Dana");
