@@ -19,13 +19,13 @@
 .form [hidden] { display: none; }
 .form { display: grid; gap: 1.125rem; width: 100%; margin-top: 2.25rem; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.25rem, 1fr)); gap: .5rem; min-width: 0; }
-@media (max-width: 26rem) { .tiles { grid-template-columns: 1fr 1fr; } }
 .tiles label {
   position: relative;
   display: grid;
   justify-items: center;
+  align-content: start;
   min-width: 0;
-  padding: .75rem .25rem .625rem;
+  padding: .75rem .125rem .625rem;
   border: 1px solid #d5dae4;
   border-radius: .875rem;
   background: white;
@@ -36,10 +36,9 @@
 .tiles label:has(:checked) { border-color: var(--blue); background: #eef3ff; box-shadow: 0 0 0 1px var(--blue); }
 .tiles label:has(:focus-visible) { outline: 3px solid #577cfa; outline-offset: 2px; }
 .tiles input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.tiles :is(label > svg, i) { width: 2.75rem; height: 2.75rem; border-radius: .875rem; }
-.tiles i { display: grid; place-items: center; background: #e9eef7; color: #475d7d; }
+.tiles label > svg { width: 2.75rem; height: 2.75rem; border-radius: .875rem; }
 .tiles strong { margin-top: .5rem; font-size: .875rem; font-weight: 600; }
-.tiles small { font-size: .75rem; color: #5b6478; }
+.tiles small { font-size: .75rem; letter-spacing: -.015em; color: #5b6478; }
 .form input:is([type=password], [type=text]) {
   width: 100%;
   height: 3.25rem;
