@@ -22,7 +22,7 @@ const JOB = {
 };
 const GOOD = "At Niural, a payslip has to be right the first time. As a Payroll Analyst you will run payroll for 2,000 people and answer the managers who depend on it, in 150+ countries.";
 const answer = (paragraphs: string[], based_on = [5]) => ({ data: { paragraphs, based_on }, model: "claude", isMock: false });
-const standard = { text: standardWhy(JOB), source: "standard", basedOn: [] };
+const standard = { text: standardWhy(JOB), source: "standard", basedOn: [], check: true };
 
 beforeEach(() => {
   vi.stubEnv("ANTHROPIC_API_KEY", "");
@@ -45,35 +45,44 @@ describe("the shared text", () => {
 
   it("has a standard Why Niural that passes the same check as Claude's", () => {
     expect(standardWhy({ title: "Analyst", team: "Payroll team" })).toContain("As Analyst on the Payroll team, you");
-    for (const { title, team } of snapshot.jobs) expect(whyProblems([standardWhy({ title, team })], `${ABOUT_NIURAL}\n${title}\n${team}`), title).toEqual([]);
+    for (const { title, team } of snapshot.jobs) expect(whyProblems([standardWhy({ title, team })], ABOUT_NIURAL, `${title}\n${team}`), title).toEqual([]);
   });
 });
 
 describe("Claude's Why Niural", () => {
   it("is shown with the lines of the job behind it", async () => {
     generateObject.mockResolvedValueOnce(answer([GOOD], [5, 5, 1, 99]));
-    expect(await draftWhy(JOB)).toEqual({ text: GOOD, source: "claude", basedOn: ["Run payroll twice a month"] });
+    expect(await draftWhy(JOB)).toEqual({ text: GOOD, source: "claude", basedOn: ["Run payroll twice a month"], check: true });
+    // Two lines behind it on the first try.
+    generateObject.mockResolvedValueOnce(answer([GOOD], [5, 6]));
+    expect(await draftWhy(JOB)).toMatchObject({ check: false });
   });
 
   it("must not promise or claim anything that is not in the job", () => {
     const source = `${ABOUT_NIURAL}\n${Object.values(JOB).join("\n")}`;
-    const problem = (text: string, from = source) => whyProblems([`${GOOD} ${text}`], from).join(" ");
+    const problem = (text: string, work = JOB.responsibilities) => whyProblems([`${GOOD} ${text}`], source, work).join(" ");
     expect(problem("")).toBe("");
     expect(problem("You get equity and great benefits.")).toContain("equity, benefits");
-    expect(problem("You get equity.", `${source}\nEquity for everyone`)).toBe("");
+    // Also not when the job names it, because the job can say the opposite.
+    expect(whyProblems([`${GOOD} You will receive equity.`], `${source}\nThis role does not include equity.`, "").join()).toContain("equity");
+    for (const promise of ["You will receive equity.", "We offer equity.", "This role comes with equity.", "You are eligible for equity.", "Your equity grows."])
+      expect(problem(promise, "Explain equity to customers"), promise).toContain("equity");
+    expect(problem("You will explain equity to customers.", "Explain equity to customers")).toBe("");
+    expect(problem("Customers get their dental plans on time.", "Enroll people in dental plans")).toBe("");
+    expect(problem("It is worth $2,000.")).toContain("an amount of money");
     expect(problem("Join 500 colleagues.")).toContain("500");
     expect(problem("We want young people.")).toContain("young");
     expect(problem("See https://example.com.")).toContain("plain text");
     expect(problem("Ask [name].")).toContain("plain text");
     expect(problem("You will write C# and C++.")).toBe("");
-    expect(whyProblems(["Too short."], source).join()).toContain("characters");
-    expect(whyProblems([GOOD, GOOD, GOOD], source).join()).toContain("two paragraphs");
+    expect(whyProblems(["Too short."], source, "").join()).toContain("characters");
+    expect(whyProblems([GOOD, GOOD, GOOD], source, "").join()).toContain("two paragraphs");
   });
 
   it("gets one more try, and is then replaced by the standard text", async () => {
     generateObject.mockResolvedValueOnce(answer([`${GOOD} You get equity.`])).mockResolvedValueOnce(answer([GOOD]));
     expect(await draftWhy(JOB)).toMatchObject({ text: GOOD, source: "claude" });
-    expect(generateObject.mock.calls[1][0].prompt).toContain("These are not in the job: equity.");
+    expect(generateObject.mock.calls[1][0].prompt).toContain("Do not say what the person gets: equity.");
 
     generateObject.mockResolvedValue(answer([GOOD], [1]));
     expect(await draftWhy(JOB)).toEqual(standard);

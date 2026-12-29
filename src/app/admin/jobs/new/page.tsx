@@ -16,12 +16,7 @@ export default async function NewJob({ searchParams }: { searchParams: Promise<S
   const people = await db.query<{id: string; name: string}>("select id, name from interviewers order by name");
   const source = roles.find(j => j.id === template);
   const [defaults] = source ? await db.query<JobFields>(
-    `select title, team, location, experience_level, summary, responsibilities, requirements, pay,
-       case when exists (select 1 from job_interviewers p where p.job_id = jobs.id) then
-         array(select coalesce((select p.interviewer_id from job_interviewers p
-                                where p.job_id = jobs.id and p.round = n order by p.position limit 1), jobs.interviewer_id)
-               from generate_series(1, interview_rounds) n order by n) end as interviewers
-     from jobs where id = $1`, [source.id],
+    `select title, team, location, experience_level, summary, responsibilities, requirements, pay from jobs where id = $1`, [source.id],
   ) : [];
 
   const open = await db.query<OpenJob>("select id, title, location from jobs where status = 'open'");
@@ -32,6 +27,6 @@ export default async function NewJob({ searchParams }: { searchParams: Promise<S
 
   if (!people.length) return <div className={s.page}>{heading}<p className={s.empty}>Add an interviewer before publishing a job.</p></div>;
   return <JobForm heading={heading} defaults={defaults} people={people} open={open} requestId={randomUUID()}
-    // Someone who left the list has to be replaced by the recruiter.
+    // Also from a template. Someone who left the list has to be replaced by the recruiter.
     standard={THREE_INTERVIEWERS.map((id) => (people.some((person) => person.id === id) ? id : ""))} />;
 }

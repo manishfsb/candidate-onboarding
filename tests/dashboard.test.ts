@@ -10,11 +10,13 @@ import Insights from "@/app/admin/insights/page";
 import NewJob from "@/app/admin/jobs/new/page";
 import { calendarEvents, recentActivity, upcomingEvents } from "@/features/dashboard/activity";
 import { stageKeys, stages } from "@/features/dashboard/stages";
+import CandidatesPage from "@/app/admin/candidates/page";
 import { GET } from "@/app/api/admin/resumes/[id]/route";
 import { changeStatus, publishJob } from "@/features/dashboard/actions";
 import { listCandidates, listRoles, type SearchParams } from "@/features/dashboard/candidates";
 import { jobSections } from "@/features/portal/job-sections";
 import { findJob } from "@/features/portal/jobs";
+import { aiRecord } from "@/features/dashboard/ai-record";
 import { JobPreview } from "@/features/dashboard/job-preview";
 import { JobPost } from "@/features/portal/job-post";
 import { ABOUT_NIURAL } from "@/features/portal/niural";
@@ -524,22 +526,17 @@ describe("board stages", () => {
 });
 
 describe("job creation", () => {
-  it("starts every job with Dana, Rachel and Marcus, unless the template has its own interviewers", async () => {
+  it("starts every job with Dana, Rachel and Marcus, also from a template with other interviewers", async () => {
     const form = async (slug?: string) => {
       const [job] = slug ? await db.query<{ id: string }>("select id from jobs where slug = $1", [slug]) : [];
       return renderToStaticMarkup(await NewJob({ searchParams: Promise.resolve({ template: job?.id }) }));
     };
     const chosen = (html: string) => Array.from(html.matchAll(/<option value="[^"]+" selected="">([^<]+)</g), (m) => m[1]);
     expect(chosen(await form("ai-product-operator-new-york-city"))).toEqual(["3", "Dana Ellis", "Rachel Stone", "Marcus Lee"]);
-    // Nobody chose the interviewers of Niural's other posts.
-    for (const slug of [undefined, "account-executive-new-york-city", "senior-software-engineer-i-backend-nepal"])
-      expect(chosen(await form(slug))).toEqual(["3", "Dana Ellis", "Rachel Stone", "Marcus Lee"]);
-
     const [{ id: job }] = await db.query<{ id: string }>("select id from jobs where slug = 'account-executive-new-york-city'");
     await db.query("insert into job_interviewers (job_id, round, interviewer_id) values ($1, 1, $2)", [job, id(2)]);
-    const single = await form("account-executive-new-york-city");
-    expect(chosen(single)).toEqual(["1", "Marcus Lee"]);
-    expect(single).not.toContain("Second interviewer");
+    for (const slug of [undefined, "account-executive-new-york-city", "senior-software-engineer-i-backend-nepal"])
+      expect(chosen(await form(slug))).toEqual(["3", "Dana Ellis", "Rachel Stone", "Marcus Lee"]);
     await db.query("delete from job_interviewers where job_id = $1", [job]);
   });
 
@@ -551,11 +548,11 @@ describe("job creation", () => {
     const props = { interviewers: ["Dana Ellis"], pending: false, field: () => ({}), notice: null, whyNote: null, onBack() {}, onPublish() {} };
     const preview = renderToStaticMarkup(createElement(JobPreview, { ...props, text, writing: false }));
     // Without the buttons of the preview, it is the published page.
-    const post = (html: string) => html.replace(/<(button|h1)[^]*?<\/\1>/g, "").replace("The same text on every job", "").replace(/<[^>]+>/g, "|").replace(/[|\s]+/g, "|");
+    const post = (html: string) => html.slice(html.indexOf("<article")).replace(/<button[^]*?<\/button>/g, "").replace("The same text on every job", "").replace(/<[^>]+>/g, "|").replace(/[|\s]+/g, "|");
     const published = renderToStaticMarkup(JobPost({ apply: "Apply now", job: {
       id: "", slug: "", title: text.title, team: text.team, location: text.location, experience_level: text.experience_level, pay: text.pay, summary: text.summary,
       responsibilities: ["Test", "Report"], requirements: ["SQL", "Nice to have: Python"], why_niural: text.why_niural } }));
-    expect(post(preview)).toContain(post(published));
+    expect(post(preview).replace(/\|$/, "")).toBe(post(published).replace(/\|$/, ""));
     expect(preview).not.toContain("<a ");
     expect(preview).toContain("Publish job");
     expect(renderToStaticMarkup(createElement(JobPreview, { ...props, text: { ...text, why_niural: "" }, writing: true }))).toContain("Claude is writing this for the role…");
@@ -641,6 +638,50 @@ describe("job creation", () => {
     await expect(publishJob(null, form)).rejects.toThrow("redirect");
     await db.query("delete from job_interviewers where job_id = any($1::uuid[])", [[job(810), job(811), job(812)]]);
     await db.query("delete from jobs where id = any($1::uuid[])", [[job(810), job(811), job(812)]]);
+  });
+});
+
+describe("publishing a job", () => {
+  const job = (n: number) => `${n}00000-0000-4000-8000-000000000000`;
+  const values = { team: "Finance", location: "Austin", summary: "Test", experience_level: "2 years", responsibilities: "Test", requirements: "SQL", interviewer_1: id(3), interview_rounds: "1" };
+  const form = (extra: Record<string, string>) => {
+    const data = new FormData();
+    for (const [key, value] of Object.entries({ ...values, ...extra })) data.set(key, value);
+    return data;
+  };
+  const clean = async (ids: string[]) => {
+    await db.query("delete from job_interviewers where job_id = any($1::uuid[])", [ids]);
+    await db.query("delete from jobs where id = any($1::uuid[])", [ids]);
+  };
+
+  it("lets only one of two people publish the same job at the same time", async () => {
+    auth.set("cookie", admin());
+    const both = await Promise.allSettled([820, 821].map((n) => publishJob(null, form({ requestId: job(n), title: "Twice Tester" }))));
+    expect(both.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(both.find(({ status }) => status === "fulfilled")).toMatchObject({ value: { error: expect.stringContaining("already open") } });
+    expect(await db.query("select id from jobs where title = 'Twice Tester'")).toHaveLength(1);
+    await clean([job(820), job(821)]);
+  });
+
+  it("records what a person changed in Claude's suggestions, and shows it", async () => {
+    auth.set("cookie", admin());
+    const text = { title: "Record Tester", team: "Finance", location: "Austin", experience_level: "3 years", pay: "", summary: "Test", responsibilities: "Test", requirements: "SQL", nice_to_have: "", why_niural: "My words" };
+    const read = { fields: { ...text, experience_level: "5 years", pay: "$60K", nice_to_have: "", why_niural: "" }, sources: {}, unused: [], isMock: false };
+    const record = aiRecord(text, read, { text: "Claude's words", source: "claude", basedOn: [], check: false });
+    expect(record).toMatchObject({
+      title: { result: "kept" }, experience_level: { result: "changed", suggested: "5 years" }, pay: { result: "removed", suggested: "$60K" },
+      why_niural: { result: "changed", suggested: "Claude's words" },
+    });
+    expect(record).not.toHaveProperty("nice_to_have");
+    expect(aiRecord(text, { ...read, isMock: true }, { text: "x", source: "standard", basedOn: [], check: true })).toEqual({});
+
+    await expect(publishJob(null, form({ ...text, requestId: job(822), ai_fields: JSON.stringify(record) }))).rejects.toThrow("redirect");
+    const page = renderToStaticMarkup(await CandidatesPage({ searchParams: Promise.resolve({ role: job(822), tab: "post" }) }));
+    expect(page).toContain("Claude filled in 9 fields. Changed by a person: Experience, Why Niural. Removed by a person: Pay.");
+    // A broken record does not stop a job, and a job without Claude has none.
+    await expect(publishJob(null, form({ requestId: job(823), title: "Other Tester", ai_fields: "{broken" }))).rejects.toThrow("redirect");
+    expect(await db.query("select ai_fields from jobs where id = $1", [job(823)])).toEqual([{ ai_fields: null }]);
+    await clean([job(822), job(823)]);
   });
 });
 

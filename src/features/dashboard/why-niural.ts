@@ -12,6 +12,8 @@ export interface Why {
   source: "claude" | "mock" | "standard";
   /** The lines of the job that Claude built it on. */
   basedOn: string[];
+  /** Less certain: it took a second try, only one line of the job is behind it, or it is the standard text. */
+  check: boolean;
 }
 
 /** The recruiter waits for this. After it, the standard text is used. */
@@ -33,30 +35,40 @@ ${ABOUT_NIURAL}
 
 - Write one or two short paragraphs, 50 to 110 words in total, to the candidate as "you".
 - Say what this person will work on and why that matters to Niural's customers. Use the tasks of this job, so that the text would not fit another job. Do not list the tasks again.
-- Use only facts from the job and from the text about Niural. Do not name pay, benefits, equity, visas, equipment, training, career steps, awards, customers or numbers that are not there.
+- Use only facts from the job and from the text about Niural, also for numbers.
+- Never say what the person gets, such as pay, equity, benefits, a visa, equipment, training or a career step, also if the job mentions it. The recruiter adds that. You can name such a thing only if it is what the person works on, such as "you will enroll customers in dental plans".
 - Plain, warm, concrete words. No slogans, no superlatives and no claims about the team's character.
 - Describe the work and never the kind of person, such as their age, gender or background.
 - Plain text without headings, lists, links or placeholders.
 - based_on: the numbers of the one to four job lines that your text builds on most.`;
 
-/** Promises that a candidate could hold Niural to. Each one must already be in the job or in the text about Niural. */
+/** Promises that a candidate could hold Niural to. Each one is allowed only if it is what the person works on. */
 const PROMISES = /\b(salar(?:y|ies)|competitive|equity|stock|shares|bonus(?:es)?|commissions?|401|insurance|dental|medical|benefits|vacation|holidays?|pto|time off|parental|visas?|sponsor\w*|relocat\w*|remote(?:ly)?|hybrid|flexib\w+|lunch(?:es)?|snacks|macbook|laptop|equipment|promot(?:ion|ions|ed)|mentor\w*|coaching|training|tuition|award\w*|guarantee\w*)\b/gi;
 /** Words about a kind of person. They do not belong in a job post, whatever the job says. */
 const PERSON = /\b(young|youthful|energetic|digital natives?|recent graduates?|native speakers?|rock ?stars?|ninjas?|gurus?|he|she|his|her|guys)\b/gi;
 
+/** "You will receive equity" is a promise, also in a job about equity. */
+const GETS = /\b(?:you|we|niural|role|job|position|team)\b(?:['’]\w+)?(?: \w+){0,2} (?:get|gets|receive|earn|enjoy|have|has|offers?|provides?|gives?|includes?|eligible|entitled|comes? with)\b|\byour (?:own )?(?:salary|equity|benefits|bonus)\b/i;
+const AMOUNT = /[$€£¥₹]\s?\d|\d\s?(?:k|usd|dollars)\b/i;
+
 const lower = (matches: RegExpMatchArray | null) => [...new Set((matches ?? []).map((match) => match.toLowerCase()))];
 const numbers = (text: string) => lower(text.match(/\d+(?:[.,]\d+)*/g));
 
-/** What is wrong with a draft. Empty means that it can be shown to the recruiter. */
-export function whyProblems(paragraphs: string[], source: string): string[] {
+/** What is wrong with a draft. Empty means that it can be shown to the recruiter. `work` is the title, the team and the tasks. */
+export function whyProblems(paragraphs: string[], source: string, work: string): string[] {
   const text = paragraphs.join("\n");
-  const known = new Set([...lower(source.match(PROMISES)), ...numbers(source)]);
-  const madeUp = [...lower(text.match(PROMISES)), ...numbers(text)].filter((word) => !known.has(word));
+  const tasks = new Set(lower(work.match(PROMISES)));
+  const known = new Set(numbers(source));
+  const madeUp = numbers(text).filter((word) => !known.has(word));
+  const promised = lower(text.match(PROMISES)).filter((word) => !tasks.has(word));
+  for (const sentence of text.split(/(?<=[.!?;])\s+|\n/)) if (GETS.test(sentence)) promised.push(...lower(sentence.match(PROMISES)));
+  if (AMOUNT.test(text)) promised.push("an amount of money");
   const person = lower(text.match(PERSON));
   return [
     ...(paragraphs.length > 2 ? ["It has more than two paragraphs."] : []),
     ...(text.length < LENGTH.min || text.length > LENGTH.max ? [`It must have ${LENGTH.min} to ${LENGTH.max} characters, but has ${text.length}.`] : []),
-    ...(madeUp.length ? [`These are not in the job: ${madeUp.join(", ")}.`] : []),
+    ...(madeUp.length ? [`These numbers are not in the job: ${madeUp.join(", ")}.`] : []),
+    ...(promised.length ? [`Do not say what the person gets: ${[...new Set(promised)].join(", ")}.`] : []),
     ...(person.length ? [`These describe a person and not the work: ${person.join(", ")}.`] : []),
     ...(/https?:|www\.|\S@\S|[[\]{}<>]|\*\*|^\s*[-•*#]/m.test(text) ? ["It must be plain text without links, lists or placeholders."] : []),
   ];
@@ -68,6 +80,7 @@ async function ask(job: WhyJob): Promise<Why> {
   const facts = [`Title: ${job.title}`, `Team: ${job.team}`, `Location: ${job.location}`];
   const lines = [...facts, ...split(job.summary), ...split(job.responsibilities), ...split(job.requirements)];
   const source = [ABOUT_NIURAL, ...lines].join("\n");
+  const work = [job.title, job.team, job.responsibilities].join("\n");
   const prompt = `${untrusted("job", lines.map((line, i) => `${i + 1}. ${line}`).join("\n"))}\n\nWrite "Why Niural" for this job.`;
   let problems: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -79,10 +92,10 @@ async function ask(job: WhyJob): Promise<Why> {
       mock: (): Draft => ({ paragraphs: [standardWhy(job)], based_on: [facts.length + split(job.summary).length + 1] }),
     });
     const paragraphs = data.paragraphs.flatMap(split);
-    if (isMock) return { text: paragraphs.join("\n"), source: "mock", basedOn: [] };
+    if (isMock) return { text: paragraphs.join("\n"), source: "mock", basedOn: [], check: true };
     const basedOn = [...new Set(data.based_on)].filter((n) => n > facts.length && n <= lines.length).map((n) => lines[n - 1]);
-    problems = [...whyProblems(paragraphs, source), ...(basedOn.length ? [] : ["based_on must name a line about the work."])];
-    if (!problems.length) return { text: paragraphs.join("\n"), source: "claude", basedOn };
+    problems = [...whyProblems(paragraphs, source, work), ...(basedOn.length ? [] : ["based_on must name a line about the work."])];
+    if (!problems.length) return { text: paragraphs.join("\n"), source: "claude", basedOn, check: attempt > 0 || basedOn.length < 2 };
   }
   throw new Error("Two drafts failed the check");
 }
@@ -98,7 +111,7 @@ export async function draftWhy(job: WhyJob, wait = WAIT_MS): Promise<Why> {
   } catch (error) {
     // Only the reason. The job text stays out of the logs.
     console.error("[jobs] Writing Why Niural failed:", error instanceof Error ? error.name : "unknown error");
-    return { text: standardWhy(job), source: "standard", basedOn: [] };
+    return { text: standardWhy(job), source: "standard", basedOn: [], check: true };
   } finally {
     clearTimeout(timer);
   }

@@ -38,11 +38,11 @@ const EITHER = /\bpreferred\b|is a (strong )?plus|not required/i;
 
 /** Read by hand from the postings. The others give no amount, and pay must then be marked as missing. */
 const PAY: Record<string, RegExp> = {
-  "account-executive-san-francisco": /\$175k - \$350k/,
+  "account-executive-san-francisco": /\$175k - \$350k OTE/,
   "events-coordinator-san-francisco": /\$60,000 - \$70,000/,
-  "sales-development-representative-sdr-san-francisco": /\$85K - \$110K/,
-  "sales-engineer-san-francisco": /\$170K – \$200K/,
-  "account-executive-new-york-city": /\$200K - \$280K/,
+  "sales-development-representative-sdr-san-francisco": /OTE \$85K - \$110K/,
+  "sales-engineer-san-francisco": /OTE \$170K – \$200K/,
+  "account-executive-new-york-city": /\$200K - \$280K OTE/,
   "ai-product-operator-new-york-city": /\$80K - \$120K/,
   "ai-product-operator-intern-new-york-city": /\$20 - \$25 per hour/,
   "benefits-customer-success-specialist-new-york-city": /\$65k - \$85k/,

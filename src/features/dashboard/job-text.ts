@@ -91,11 +91,12 @@ const isHeading = (line: string) =>
 
 const WHY = /^why (?:(?:join|work (?:at|for|with)) )?(?:niural|us)\s*[?:]*$/i;
 /** The numbers of the lines below "Why Niural", up to the next heading. A post that has this text keeps it word for word. */
-function whyLines(lines: string[]) {
+function whyLines(lines: string[], bullets: boolean[]) {
   const heading = lines.findIndex((line) => WHY.test(line));
   if (heading < 0) return [];
   const rest = lines.slice(heading + 1);
-  const next = rest.findIndex((line) => line.length < 50 && !/[.!…]["”)]?$/.test(line));
+  // A short line without a full stop is a heading, unless it is a bullet.
+  const next = rest.findIndex((line, i) => !bullets[heading + 1 + i] && line.length < 50 && !/[.!…]["”)]?$/.test(line));
   return rest.slice(0, next < 0 ? undefined : next).map((_, i) => heading + 2 + i);
 }
 
@@ -135,7 +136,16 @@ const CURRENCY = "[$€£¥₹]|\\b(?:USD|EUR|GBP|CHF|CAD|AUD|INR|NPR|Rs)\\b\\.?
 const PAY = new RegExp(`(?:${CURRENCY})\\s?\\d|\\d\\s?(?:k\\b|${CURRENCY})|\\d\\s?(?:/|per\\b|an?\\b)\\s?(?:hour|hr|day|week|month|year|annum)`, "i");
 const NOT_PAY = /\d\s?\+?\s?(?:m|mm|mn|b|bn|million|billion)\b/i;
 
-/** Pay with both ends of its range and its currency, also when Claude left one of them out. */
+const PERIOD = "(?:/|per|an?)\\s?(?:hour|hr|day|week|month|year|annum)\\b|(?:hourly|daily|weekly|monthly|yearly|annually)\\b";
+/** Words that change what an amount means. An offer must never take earnings with commission for base pay. */
+const PAY_TERMS = /\bOTE\b|on[- ]target|total|commission|bonus|incentive|variable|\bbase\b|equity|up to|\bfrom\b|starting/gi;
+/** Only if the amount does not already say its period, as in "$21 an hour, paid weekly". */
+const PERIOD_WORDS = /hour|\bhr\b|daily|\bday\b|week|month/gi;
+
+/**
+ * Pay with both ends of its range, its currency and its period, also when Claude left one of them out. If the sentence
+ * has other words that change the meaning, such as "OTE", the whole sentence is the pay.
+ */
 function payInSource(value: string | null, lines: string[]): Found | null {
   const found = inSource(value, lines);
   if (!found) return null;
@@ -143,8 +153,15 @@ function payInSource(value: string | null, lines: string[]): Found | null {
   const at = line.indexOf(found.text);
   const before = new RegExp(`(?:(?:${CURRENCY})\\s?)?(?:\\d[\\d.,]*\\s?k?\\s*(?:[-–—]|to)\\s*)?(?:(?:${CURRENCY})\\s?)?$`, "i").exec(line.slice(0, at))?.[0] ?? "";
   const after = new RegExp(`^\\s*(?:[-–—]|to)\\s*(?:(?:${CURRENCY})\\s?)?\\d[\\d.,]*\\d(?:\\s?k\\b)?`, "i").exec(line.slice(at + found.text.length))?.[0] ?? "";
-  const text = (before + found.text + after).trim();
-  if (!PAY.test(text) || NOT_PAY.test(text)) return null;
+  const range = before + found.text + after;
+  const period = new RegExp(`^\\s*(?:${PERIOD})`, "i").exec(line.slice(at - before.length + range.length))?.[0] ?? "";
+  const amount = (range + period).trim();
+  if (!PAY.test(amount) || NOT_PAY.test(amount)) return null;
+  const sentence = line.split(SENTENCE).find((part) => part.includes(amount)) ?? line;
+  const hasPeriod = new RegExp(PERIOD, "i").test(amount);
+  const terms = (part: string) => new Set([...(part.match(PAY_TERMS) ?? []), ...(hasPeriod ? [] : part.match(PERIOD_WORDS) ?? [])].map((term) => term.toLowerCase()));
+  const complete = [...terms(sentence)].every((term) => terms(amount).has(term));
+  const text = complete ? amount : sentence.replace(/^(?:pay|salary|compensation|wage)\s*:\s*/i, "").trim();
   return { ...found, text, parts: [text], exact: found.exact && text === found.text };
 }
 
@@ -152,7 +169,7 @@ function payInSource(value: string | null, lines: string[]): Found | null {
 const LABELS = new Set(["title", "job", "position", "role", "team", "department", "location", "locations", "level", "pay", "salary", "compensation", "wage"]);
 
 /** Only what the text really says gets into the form. `sources` says which lines were one paragraph in the pasted text. */
-export function checkReading(reading: Reading, lines: string[], sources = lines.map((_, i) => i)): Omit<ReadJob, "isMock"> {
+export function checkReading(reading: Reading, lines: string[], sources = lines.map((_, i) => i), bullets: boolean[] = []): Omit<ReadJob, "isMock"> {
   const short: Record<ShortField, Found | null> = {
     title: inSource(reading.title, lines) ?? titleLine(reading.title, lines),
     team: inSource(reading.team, lines),
@@ -173,7 +190,7 @@ export function checkReading(reading: Reading, lines: string[], sources = lines.
       || (whole.join(" ").length <= LONG_ITEM && taken.filter((other) => sources[other] === sources[i]).length === whole.length));
     return (together ? " " : "\n") + lines[i];
   }).join("");
-  const why_niural = join(take(whyLines(lines)), true);
+  const why_niural = join(take(whyLines(lines, bullets)), true);
   // Before the requirements, because a bonus must never become one.
   const nice_to_have = join(take(reading.nice_to_have));
   const requirements = join(take(reading.requirements));
@@ -230,7 +247,7 @@ export async function readJobText(text: string): Promise<ReadJob> {
     mock: () => mockReading(lines),
   });
   if (data.jobs > 1) throw new JobTextError("This text has more than one job. Paste one at a time.");
-  const read = checkReading(data, lines, pieces.map((piece) => piece.source));
+  const read = checkReading(data, lines, pieces.map((piece) => piece.source), pieces.map((piece) => piece.bullet));
   if (data.jobs < 1 || !(read.fields.title || read.fields.responsibilities || read.fields.requirements))
     throw new JobTextError("This does not look like a job description. Nothing was filled in.");
   return { ...read, isMock };

@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { jobSections } from "@/features/portal/job-sections";
 import { findJob } from "@/features/portal/jobs";
+import { describeRecord } from "@/features/dashboard/ai-record";
 import { config } from "@/lib/config";
+import { getDb } from "@/lib/db";
 import { listCandidates, type SearchParams } from "@/features/dashboard/candidates";
 import { CandidateBoard } from "@/features/dashboard/board";
 import { Icon, JobIcon } from "@/features/dashboard/icons";
@@ -19,6 +21,8 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
   const url = job ? `/admin/candidates?role=${job.id}` : "/admin/candidates";
   const total = job?.applications ?? roles.reduce((sum, role) => sum + role.applications, 0);
   const posting = tab === "post" && job ? await findJob(job.slug) : null;
+  const [saved] = posting ? await (await getDb()).query<{ ai_fields: unknown }>("select ai_fields from jobs where id = $1", [posting.id]) : [];
+  const record = describeRecord(saved?.ai_fields);
 
   return <>
     <header className={s.jobHeader}>
@@ -51,6 +55,7 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
         {section.paragraphs?.map((p, j) => <p key={j}>{p}</p>)}
         {section.bullets && <ul>{section.bullets.map((item, j) => <li key={j}>{item}</li>)}</ul>}
       </section>)}
+      {record && <div className={s.meta}><Icon name="spark" size={14}/>{record}</div>}
     </article>}
     {tab === "apply" && job && <section className={s.document}>
       <h2>Application preview</h2>

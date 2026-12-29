@@ -8,6 +8,7 @@ import type { Job } from "@/features/portal/jobs";
 import { standardWhy } from "@/features/portal/niural";
 import { publishJob, readJob, writeWhy } from "./actions";
 import { splitRequirements } from "@/lib/nice-to-have";
+import { aiRecord } from "./ai-record";
 import { Icon } from "./icons";
 import j from "./job-form.module.css";
 import { JobPreview } from "./job-preview";
@@ -17,10 +18,7 @@ import { sameJobs, type OpenJob } from "./same-job";
 import type { Why, WhyJob } from "./why-niural";
 import s from "./workspace.module.css";
 
-export type JobFields = Omit<Job, "id" | "slug" | "status" | "why_niural"> & {
-  /** One for each round, first round first. Null when nobody chose them. */
-  interviewers: string[] | null;
-};
+export type JobFields = Omit<Job, "id" | "slug" | "status" | "why_niural">;
 const ROUNDS = ["First", "Second", "Third"];
 
 interface Props {
@@ -46,6 +44,8 @@ interface Draft {
   read: ReadJob | null;
   /** The last "Why Niural" that was written for this text. */
   why: WrittenWhy | null;
+  /** "Why Niural" had a text before, so an empty field is the recruiter's choice. */
+  hadWhy: boolean;
   /** The form before that, for Undo. */
   previous: Draft | null;
 }
@@ -67,10 +67,9 @@ const whyJob = ({ title, team, location, summary, responsibilities, requirements
 
 export function JobForm({ heading, people, defaults, standard, open, requestId }: Props) {
   const [state, action, pending] = useActionState(publishJob, null);
-  const chosen = defaults?.interviewers ?? standard;
-  const [rounds, setRounds] = useState(chosen.length);
-  const [interviewers, setInterviewers] = useState(ROUNDS.map((_, i) => chosen[i] ?? standard[i] ?? ""));
-  const [draft, setDraft] = useState<Draft>({ text: textOf(defaults), read: null, why: null, previous: null });
+  const [rounds, setRounds] = useState(ROUNDS.length);
+  const [interviewers, setInterviewers] = useState(standard);
+  const [draft, setDraft] = useState<Draft>({ text: textOf(defaults), read: null, why: null, hadWhy: false, previous: null });
   const { text, read, why, previous } = draft;
   const [preview, setPreview] = useState(false);
   const [writing, setWriting] = useState(false);
@@ -82,7 +81,7 @@ export function JobForm({ heading, people, defaults, standard, open, requestId }
   const [failed, fill, reading] = useActionState(async () => {
     const result = await readJob(pasted).catch(() => ({ error: "Could not reach the server. Check your connection and try again." }));
     if ("error" in result) return result.error;
-    setDraft((current) => ({ text: result.fields, read: result, why: null, previous: current }));
+    setDraft((current) => ({ text: result.fields, read: result, why: null, hadWhy: Boolean(result.fields.why_niural), previous: current }));
     return null;
   }, null);
 
@@ -90,13 +89,14 @@ export function JobForm({ heading, people, defaults, standard, open, requestId }
     const job = whyJob(text);
     setWriting(true);
     setNotWritten("");
-    const result = await writeWhy(job).catch((): Why => ({ text: standardWhy(job), source: "standard", basedOn: [] }));
+    const result = await writeWhy(job).catch((): Why => ({ text: standardWhy(job), source: "standard", basedOn: [], check: true }));
     setWriting(false);
     if ("error" in result) return setNotWritten(result.error);
     // The standard text is only better than nothing.
-    if (result.source === "standard" && text.why_niural.trim()) return setNotWritten("Claude could not write a new text right now. Yours stays as it is.");
+    if (result.source !== "claude" && text.why_niural.trim())
+      return setNotWritten(`${result.source === "mock" ? "Claude is not connected." : "Claude could not write a new text right now."} Yours stays as it is.`);
     setDraft((current) => ({
-      ...current, text: { ...current.text, why_niural: result.text }, why: { ...result, job: JSON.stringify(job), before: text.why_niural },
+      ...current, text: { ...current.text, why_niural: result.text }, hadWhy: true, why: { ...result, job: JSON.stringify(job), before: text.why_niural },
     }));
   };
 
@@ -107,8 +107,8 @@ export function JobForm({ heading, people, defaults, standard, open, requestId }
   const openPreview = () => {
     if (!form.current?.reportValidity()) return;
     show(true);
-    // Once for each text. If the recruiter empties the field, it stays empty.
-    if (!text.why_niural.trim() && !why && !writing) void write();
+    // Only the first time. If the recruiter empties the field, it stays empty.
+    if (!text.why_niural.trim() && !draft.hadWhy && !writing) void write();
   };
   /** Only the preview has this button, so nothing goes live unseen. */
   const publish = () => {
@@ -128,7 +128,7 @@ export function JobForm({ heading, people, defaults, standard, open, requestId }
     readOnly: reading || (writing && name === "why_niural"),
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       const { value } = e.target;
-      setDraft((current) => ({ ...current, text: { ...current.text, [name]: value } }));
+      setDraft((current) => ({ ...current, text: { ...current.text, [name]: value }, hadWhy: current.hadWhy || name === "why_niural" }));
     },
   });
   const missing = <em className={j.missing}>Missing in your text</em>;
@@ -169,7 +169,7 @@ export function JobForm({ heading, people, defaults, standard, open, requestId }
       {!writing && written?.before.trim() && <button type="button" className={s.outline}
         onClick={() => setDraft((current) => ({ ...current, text: { ...current.text, why_niural: written.before } }))}>Undo</button>}
       <div role="status" className={j.row}>{!writing && <>
-        {written?.source === "claude" && <p>Written by Claude for this job. Check it before you publish.</p>}
+        {written?.source === "claude" && <p>{written.check && <><em className={j.missing}>Check this</em>{" "}</>}Written by Claude for this job. Read it before you publish.</p>}
         {written?.source === "mock" && <><MockLabel/><p>Standard text, because Claude is not connected.</p></>}
         {written?.source === "standard" && <p><em className={j.missing}>Check this</em> Standard text, because Claude could not write one.</p>}
         {outdated && <p><em className={j.missing}>Check this</em> The job changed after this was written.</p>}
@@ -212,6 +212,7 @@ export function JobForm({ heading, people, defaults, standard, open, requestId }
 
     <form id="job" ref={form} className={s.editor} onSubmit={(event) => event.preventDefault()}>
       <input type="hidden" name="requestId" value={requestId} />
+      <input type="hidden" name="ai_fields" value={JSON.stringify(aiRecord(text, read, why))} />
       {!preview && notice}
       <div className={`${s.pair} ${j.fields}`}>
         {SHORT.map(name => <label key={name}>{label(name)}<input {...field(name)}/>{source(name)}</label>)}

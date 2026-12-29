@@ -13,6 +13,8 @@ export interface JobPost {
   location: string;
   locationHint: string;
   region: Region | "";
+  /** The pay is not in US dollars, so a person enters the amount and the currency. */
+  otherCurrency: boolean;
 }
 
 const RANGE = /\$\s?([\d,]+(?:\.\d+)?)\s*(k\b)?(?:\s*(?:-|–|—|to)\s*\$?\s?([\d,]+(?:\.\d+)?)\s*(k\b)?)?(?!\s*[MB+\d])/i;
@@ -20,6 +22,9 @@ const ABOUT_PAY = /\b(salary|wage|pay|compensation|OTE|per (year|hour))\b/i;
 const amount = (digits: string, thousands: boolean) => Number(digits.replaceAll(",", "")) * (thousands ? 1000 : 1);
 
 const sentences = (text: string) => text.split(/(?<=[.!?;])\s+|\n/);
+const CODES = "CAD|AUD|NZD|SGD|HKD|EUR|GBP|CHF|SEK|NOK|DKK|PLN|INR|NPR|JPY|CNY|MXN|BRL|ZAR|AED|Rs";
+/** An amount in another currency, such as "CAD $80,000", "C$80,000", "$80,000 CAD" or "€60,000". */
+const OTHER_CURRENCY = new RegExp(`[€£¥₹]\\s?\\d|\\d\\s?k?\\s?[€£¥₹]|\\b(?:C|CA|A|AU|NZ|S|HK)\\$|\\b(?:${CODES})\\b\\.?\\s?\\$?\\s?\\d|\\d\\s?k?\\s?(?:${CODES})\\b|\\b(?:Canadian|Australian|Singapore|New Zealand|Hong Kong) dollars?\\b`, "i");
 /** Money that is not base pay. */
 const EXTRA = /bonus|incentive|variable|stipend|allowance|reimburs|relocation|commission|per diem|budget|premium|refund|award/i;
 const TARGET = /\bOTE\b|on-target/i;
@@ -37,6 +42,10 @@ export function findPay(lines: { heading?: string; text: string }[]): Pay | null
     // Company descriptions name funding and revenue, which are not pay.
     if (!titled && /series [a-e]\b|revenue/i.test(text)) continue;
     for (const sentence of sentences(text)) {
+      if (OTHER_CURRENCY.test(sentence)) {
+        extras = true;
+        continue;
+      }
       const matches = [...sentence.matchAll(new RegExp(RANGE, "gi"))];
       if (!matches.length || (!titled && !ABOUT_PAY.test(sentence))) continue;
       if (matches.length > 1 || OTHER_PERIOD.test(sentence) || (EXTRA.test(sentence) && !TARGET.test(sentence))) {
@@ -90,6 +99,8 @@ export function readPost(job: { id: string; location: string; summary: string; r
     equity: findEquity(lines.map(({ text }) => text)),
     location: several ? "" : job.location,
     locationHint: job.location,
+    otherCurrency: lines.some(({ heading = "", text }: { heading?: string; text: string }) =>
+      OTHER_CURRENCY.test(text) && (/compensation|salary|pay/i.test(heading) || sentences(text).some((part) => ABOUT_PAY.test(part) && OTHER_CURRENCY.test(part)))),
     region: /New York|San Francisco|United States|\bUSA?\b/i.test(job.location) ? "us" : /Nepal|India/i.test(job.location) ? "other" : "",
   };
 }
@@ -109,7 +120,7 @@ export function suggest(post: JobPost) {
   return {
     base_salary: pay && pay.kind !== "target" ? pay.high : undefined,
     pay_period: pay?.kind === "hour" ? "hour" as const : "year" as const,
-    currency: post.region === "other" ? undefined : "USD",
+    currency: post.region === "other" || post.otherCurrency ? undefined : "USD",
     compensation_structure: pay?.kind === "target"
       ? `Paid twice a month. Your on-target earnings are up to USD ${pay.high.toLocaleString("en-US")} per year. This includes base pay and the commission you earn under Niural's sales commission plan.`
       : "Paid twice a month.",
@@ -121,6 +132,7 @@ export function suggest(post: JobPost) {
 
 export function payNote(post: JobPost): string {
   const { pay } = post;
+  if (!pay && post.otherCurrency) return "The job post gives pay in another currency. Enter the base pay and its currency.";
   if (!pay) return "We found no single clear base pay in the job post. Enter the base pay.";
   if (pay.kind === "target") return `The job post lists ${pay.quote} in on-target earnings, which include commission. Enter the base pay.`;
   return `From the job post: ${pay.quote}${pay.kind === "hour" ? " per hour" : ""}. The highest amount is filled in.`;

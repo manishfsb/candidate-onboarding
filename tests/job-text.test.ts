@@ -64,6 +64,14 @@ describe("pay", () => {
     expect(pay("NPR 90,000 per month", "NPR 90,000 per month")).toBe("NPR 90,000 per month");
     expect(pay("55.000 € im Jahr", "Gehalt: 55.000 € im Jahr")).toBe("55.000 € im Jahr");
   });
+  it("keeps the words that change what the amount means", () => {
+    expect(pay("$85K - $110K", "OTE $85K - $110K")).toBe("OTE $85K - $110K");
+    expect(pay("$200K - $280K", "Compensation: $200K - $280K OTE")).toBe("$200K - $280K OTE");
+    expect(pay("$90,000", "Fun team. Base salary $90,000 plus commission. Free lunch.")).toBe("Base salary $90,000 plus commission.");
+    expect(pay("$5,000", "Salary: $5,000 per month")).toBe("$5,000 per month");
+    expect(pay("$30", "We pay $30/hour")).toBe("$30/hour");
+    expect(pay("$80,000", "CAD $80,000 to $95,000 per year")).toBe("CAD $80,000 to $95,000 per year");
+  });
   it("is missing when the text gives no amount", () => {
     expect(pay("Competitive salary", "Competitive salary and equity")).toBe("");
     expect(pay("401(k)", "Benefits: 401(k)")).toBe("");
@@ -109,6 +117,9 @@ describe("a job that is already open", () => {
     expect(same("Benefits Operation Specialist", "Nepal")).toBe("ben");
     expect(same("Sales Development Representative", "San Francisco, CA")).toBe("sdr");
     expect(same("Data Analyst", "Remote (US)")).toBe("any");
+    const hybrid = [{ id: "h", title: "Payroll Analyst", location: "Hybrid" }];
+    expect(sameJobs({ title: "Payroll Analyst", location: "hybrid" }, hybrid)).toEqual(hybrid);
+    expect(sameJobs({ title: "Payroll Analyst", location: "Hybrid, Austin" }, hybrid)).toEqual([]);
   });
   it("is not confused with the same title elsewhere or another title", () => {
     expect(same("Account Executive", "Chicago, IL")).toBe("");
@@ -220,7 +231,7 @@ describe("what gets into the form", () => {
 describe("a pasted Why Niural", () => {
   const fields = (text: string, change = {}) => {
     const pasted = jobLines(text).map((line) => line.text);
-    return checkReading({ ...nothing, title: "Payroll Analyst", ...change }, pasted);
+    return checkReading({ ...nothing, title: "Payroll Analyst", ...change }, pasted, undefined, jobLines(text).map((line) => line.bullet));
   };
   it("is kept word for word, up to the next heading", () => {
     const read = fields(`Payroll Analyst
@@ -232,6 +243,10 @@ $80K`, { responsibilities: [3, 4] });
     expect(read.fields.why_niural).toBe("At Niural, pay has to be right.\nYou see your work used every day.");
     expect(read.fields.responsibilities).toBe("");
     expect(read.unused.map(({ text }) => text)).toEqual(["Compensation", "$80K"]);
+  });
+  it("keeps short bullets", () => {
+    const read = fields("Payroll Analyst\nWhy Niural\n- Work directly with founders\n- Help shape our product\nRequirements\n- SQL");
+    expect(read.fields.why_niural).toBe("Work directly with founders\nHelp shape our product");
   });
   it("is found in every one of Niural's posts that has it", () => {
     for (const job of snapshot.jobs) {
