@@ -32,6 +32,11 @@ describe("onboarding content", () => {
     expect(count).toEqual({ us: 12, nepal: 16, india: 3, confirm: 2 });
   });
 
+  it("names the manager without showing an email address", () => {
+    expect(section(hire(), "help").text).toContain("Ask Marcus Lee about your role");
+    expect(JSON.stringify(onboardingPage(hire()))).not.toContain("@");
+  });
+
   it("finds night shift, remote and intern jobs", () => {
     const types = jobs.map((job) => jobTypes({ title: job.title, jobTitle: job.title, workLocation: job.workLocation }));
     expect(types.filter((t) => t.nightShift)).toHaveLength(6);
