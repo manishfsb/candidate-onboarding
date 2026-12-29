@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { startTransition, useActionState, useState, type FormEvent } from "react";
 import { Avatar, Icon } from "./icons";
 import { changeRounds } from "./job-rounds-actions";
 import s from "./job-rounds.module.css";
@@ -18,13 +18,20 @@ export function JobRoundsForm({ jobId, leads, people, arranged, names }: Props) 
     setChosen(leads);
   }
   const changed = chosen.join() !== leads.join();
-  return <form className={`${w.document} ${s.form}`} action={action}>
+  // Not `action={action}`: React then resets the form, and the lists show other people than the ones chosen.
+  const save = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData();
+    chosen.forEach(id => data.append("lead", id));
+    startTransition(() => action(data));
+  };
+  return <form className={`${w.document} ${s.form}`} onSubmit={save}>
     <h2>Interviews</h2>
     <ol>
       {chosen.map((lead, n) => <li key={n}>
         <span className={s.face}>{lead ? <Avatar id={lead}/> : <Icon name="user" size={18}/>}</span>
         <label>{names[n]} interview
-          <select name="lead" required value={lead} onChange={e => setChosen(chosen.map((id, i) => i === n ? e.target.value : id))}>
+          <select name="lead" required disabled={pending} value={lead} onChange={e => setChosen(chosen.map((id, i) => i === n ? e.target.value : id))}>
             <option value="">Select an interviewer</option>
             {people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
           </select>
