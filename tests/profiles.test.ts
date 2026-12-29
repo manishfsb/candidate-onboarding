@@ -247,7 +247,7 @@ describe("the page of an interviewer", () => {
     signedIn(cookieOf(newSession().value));
     await expect(page()).rejects.toThrow("redirect /admin");
     signedIn(as(uuid(9)));
-    expect(await page()).toContain("Sign out");
+    expect(await page()).toContain("Log out");
   });
 
   it("shows Rachel nothing of Marcus's interviews, whatever the address says", async () => {

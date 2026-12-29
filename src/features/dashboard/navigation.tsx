@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
+import { signOut } from "@/features/signin/actions";
 import type { Role } from "./candidates";
 import { Icon, JobIcon } from "./icons";
 import styles from "./navigation.module.css";
@@ -83,6 +84,9 @@ export function AdminNavigation({ roles }: { roles: Role[] }) {
           aria-expanded={showAll} aria-label={toggleLabel} onClick={() => setShowAll(!showAll)}>
           <span>{toggleLabel}</span><Icon name="down" size={14}/>
         </button>}
+        <form action={signOut} className={styles.logOut}>
+          <button title="Log out" aria-label="Log out"><Icon name="logout"/><span>Log out</span></button>
+        </form>
       </aside>
     </div>
   );
