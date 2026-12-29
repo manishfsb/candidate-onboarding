@@ -10,6 +10,7 @@ import { limits, purposeOf } from "./config";
 import { earlierThan, type Earlier } from "./earlier";
 import { FlagForm, ForgetDraft, NotHeldForm, PlanForm, ReviewForm } from "./forms";
 import { factsFor, type Fact } from "./guide";
+import { joinLink } from "./join";
 import { canRecord } from "./notes";
 import { AnswerPill, CameUp, countEvidence, EarlierRound, Evidence, Face, Flags, GuideList, Overview, ReviewView, Transcript } from "./parts";
 import { ANSWERS, backgroundOf, isSampleReview, jobOf, realAnalysis, realTranscript, roundsOf, topicsOf, type Job, type Round } from "./store";
@@ -89,7 +90,7 @@ function Meeting({ round, status, join }: { round: Round; status: string; join: 
               {firstName(i.candidate_name)} and {firstName(i.interviewer_name)}{booked && join && ", both confirmed"}
             </li>
           </ul>
-          {join && i.meet_link && <a className={s.join} href={i.meet_link}><Icon name="video" size={18} /> Join</a>}
+          {join && i.meet_link && <a className={s.join} href={joinLink(i.meet_link, i.interviewer_email)}><Icon name="video" size={18} /> Join</a>}
         </div>
         {join && steps.no_recording && <p className={s.warning}><strong>The candidate does not want to be recorded.</strong> No notetaker is sent. Please do not record the call.</p>}
         {join && canRecord(round) && <p className={s.heroNote}>The notetaker Fireflies asks to join. Tell {firstName(i.candidate_name)} before you let it in, and do not admit it if they would rather not be recorded.</p>}
