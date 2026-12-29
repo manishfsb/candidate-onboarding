@@ -47,8 +47,8 @@ For every topic, return its id once:
 - "not_asked": the interviewer did not ask about it, and the candidate did not bring it up. This says nothing about the candidate.
 
 Also return "covered" for every topic. It is about the conversation, never about the quality of the answer:
-- "enough": it was discussed far enough that the interviewer can judge it. A clear no, or a weak answer to a clear question, is also enough.
-- "briefly": it was only touched on, such as a passing mention, or a question that was cut off, dodged or not followed up, so that it is hard to judge.
+- "enough": the interviewer heard something they can judge, such as what the candidate did or how they did it. A plain "no, I have not done that" is also enough.
+- "briefly": it was only touched on. Examples: a passing mention, a question that was cut off or dodged, or a yes or a general claim of experience, with no word on what they did and no further question about it.
 - "no": it did not come up.
 
 How to tell whether a topic was asked about: go through the interviewer's questions one by one and match each with the one topic it fits best. The words can differ. "Whom did you have to convince?" is a question about influencing others.
