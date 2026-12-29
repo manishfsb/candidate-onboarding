@@ -10,16 +10,15 @@ export interface Habit { part: Part; times: number; of: number }
 const partOf = (at: Date | string, timezone: string): Part => (clock(new Date(at), timezone).minutes < 12 * 60 ? "morning" : "afternoon");
 
 /**
- * One vote for each real choice, newest first. "mixed" = they offered both parts of the day.
+ * One vote for each real choice, the latest first. "mixed" = they offered both parts of the day.
  * Confirming the only kind of time a candidate sent says nothing about the interviewer, so it has no vote.
  */
-export function votesOf(interviews: { requests: TimeRequest[]; booked: Date | null }[], timezone: string): (Part | "mixed")[] {
-  return interviews.flatMap(({ requests, booked }) => requests.toReversed().flatMap((r) => {
+export function votesOf(requests: TimeRequest[], timezone: string): (Part | "mixed")[] {
+  return requests.flatMap((r) => {
     const parts = new Set(r.proposed.map((at) => partOf(at, timezone)));
-    if (r.from === "interviewer" && parts.size) return [parts.size > 1 ? "mixed" as const : [...parts][0]];
-    const chosen = booked && r.picked && r.proposed.some((at) => new Date(at).getTime() === booked.getTime());
-    return chosen && parts.size > 1 ? [partOf(booked, timezone)] : [];
-  }));
+    if (r.from === "interviewer" && parts.size) return [{ at: r.at, vote: parts.size > 1 ? "mixed" as const : [...parts][0] }];
+    return r.approved && parts.size > 1 ? [{ at: r.approved.at, vote: partOf(r.approved.start, timezone) }] : [];
+  }).sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).map(({ vote }) => vote);
 }
 
 /** Null until there are enough choices, and when they do not clearly point one way. */
@@ -35,9 +34,6 @@ export function habitOf(votes: (Part | "mixed")[]): Habit | null {
 }
 
 export async function interviewerHabit(db: Db, interviewerId: string, timezone: string): Promise<Habit | null> {
-  const rows = await db.query<{ requests: TimeRequest[]; booked: Date | null }>(
-    `select i.requests, s.starts_at as booked from interviews i
-     left join interview_slots s on s.interview_id = i.id and s.status = 'confirmed'
-     where i.interviewer_id = $1 and i.requests <> '[]'::jsonb order by i.created_at desc limit 50`, [interviewerId]);
-  return habitOf(votesOf(rows, timezone));
+  const rows = await db.query<{ requests: TimeRequest[] }>("select requests from interviews where interviewer_id = $1 and requests <> '[]'::jsonb", [interviewerId]);
+  return habitOf(votesOf(rows.flatMap((row) => row.requests), timezone));
 }

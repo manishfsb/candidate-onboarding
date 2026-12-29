@@ -1,3 +1,4 @@
+import { ACTIVE } from "@/features/scheduling/store";
 import type { Db } from "@/lib/db";
 
 /** How many interviews a job has and who leads each one. Changing it never moves an interview that is already arranged. */
@@ -7,6 +8,11 @@ export const ROUND_NAMES = ["First", "Second", "Third"];
 
 /** Its message is safe to show to the recruiter. */
 export class RoundsError extends Error {}
+
+/** Nothing is saved until the recruiter agrees to what it means for these people. */
+export class AffectsPeople extends RoundsError {
+  constructor(readonly key: string, message: string) { super(message); }
+}
 
 export interface JobRounds {
   /** The lead interviewer of each round, first round first. */
@@ -25,8 +31,8 @@ export async function jobRounds(db: Db, jobId: string): Promise<JobRounds> {
     db.query<{ leads: string[]; arranged: number }>(
       `select ${LEADS} as leads,
          (select count(*)::int from interviews i join applications a on a.id = i.application_id
-          where a.job_id = j.id and i.status in ('awaiting_candidate', 'awaiting_interviewer', 'confirmed')) as arranged
-       from jobs j where j.id = $1`, [jobId]),
+          where a.job_id = j.id and i.status = any($2::text[])) as arranged
+       from jobs j where j.id = $1`, [jobId, ACTIVE]),
     db.query<{ id: string; name: string }>("select id, name from interviewers order by name"),
   ]);
   if (!job) throw new RoundsError("This job no longer exists.");
@@ -35,8 +41,11 @@ export async function jobRounds(db: Db, jobId: string): Promise<JobRounds> {
 
 const list = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", "));
 
-/** `before` = the interviewers on the page, so an old tab cannot undo a newer change. */
-export async function saveRounds(db: Db, jobId: string, leads: string[], before: string[]): Promise<void> {
+/**
+ * `before` = the interviewers on the page, so an old tab cannot undo a newer change.
+ * `agreed` = the people the recruiter was just told about. If they are others by now, it asks again.
+ */
+export async function saveRounds(db: Db, jobId: string, leads: string[], before: string[], agreed = ""): Promise<void> {
   if (leads.length < 1 || leads.length > MAX_ROUNDS) throw new RoundsError(`Choose 1 to ${MAX_ROUNDS} interviews.`);
   if (leads.some((id) => !id)) throw new RoundsError("Choose an interviewer for every interview.");
   await db.tx(async (t) => {
@@ -51,15 +60,21 @@ export async function saveRounds(db: Db, jobId: string, leads: string[], before:
     if (leads.length < now.leads.length) {
       const busy = await t.query<{ name: string }>(
         `select distinct c.full_name as name from interviews i join applications a on a.id = i.application_id join candidates c on c.id = a.candidate_id
-         where a.job_id = $1 and i.round > $2 and i.status in ('awaiting_candidate', 'awaiting_interviewer', 'confirmed') order by 1`, [jobId, leads.length]);
+         where a.job_id = $1 and i.round > $2 and i.status = any($3::text[]) order by 1`, [jobId, leads.length, ACTIVE]);
       if (busy.length) throw new RoundsError(`An interview you want to remove is already being arranged for ${list(busy.map((p) => p.name))}. Cancel it on their page first.`);
     }
-    if (leads.length > now.leads.length) {
-      // Their offer was prepared because every interview was finished. One more would block it half way.
-      const offers = await t.query<{ name: string }>(
-        `select distinct c.full_name as name from offers o join applications a on a.id = o.application_id join candidates c on c.id = a.candidate_id
-         where a.job_id = $1 and a.status = 'in_interview' and o.status <> 'withdrawn' order by 1`, [jobId]);
-      if (offers.length) throw new RoundsError(`An offer is being prepared for ${list(offers.map((p) => p.name))}. Send or withdraw it before you add an interview.`);
+    if (leads.length !== now.leads.length) {
+      // Whether they are finished with their interviews changes for these people, so the recruiter sees who they are first.
+      const people = await t.query<{ id: string; name: string }>(
+        `select a.id, c.full_name as name from applications a join candidates c on c.id = a.candidate_id
+         where a.job_id = $1 and a.status = 'in_interview'
+           and (select count(distinct round) from interviews where application_id = a.id and status = 'completed') between $2 and $3
+         order by 2, 1`, [jobId, Math.min(leads.length, now.leads.length), Math.max(leads.length, now.leads.length) - 1]);
+      const key = people.map((p) => p.id).join();
+      const names = list(people.map((p) => p.name));
+      if (key && key !== agreed) throw new AffectsPeople(key, leads.length > now.leads.length
+        ? `Already finished every interview: ${names}. They would need one more before an offer can be sent.`
+        : `Then finished with every interview, and ready for your decision: ${names}.`);
     }
 
     await t.query("update jobs set interview_rounds = $2, interviewer_id = $3 where id = $1", [jobId, leads.length, leads[0]]);

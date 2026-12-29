@@ -1,8 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import CandidatesPage from "@/app/admin/candidates/page";
-import { jobRounds, saveRounds } from "@/features/dashboard/job-rounds";
+import { AffectsPeople, jobRounds, saveRounds } from "@/features/dashboard/job-rounds";
 import { changeRounds } from "@/features/dashboard/job-rounds-actions";
+import { eligible, lookup } from "@/features/offer/service";
 import { openInterview } from "@/features/scheduling/offer";
 import { newSession, SESSION_COOKIE } from "@/lib/auth";
 import { migrate, openLocal, type Db } from "@/lib/db";
@@ -93,15 +94,69 @@ describe("changing the interviews of a job", () => {
     expect(await next()).toBeNull();
   });
 
-  it("adds no interview while an offer is being prepared", async () => {
+  /** Priya has finished this many interviews. */
+  const finished = async (rounds: number) => {
     await db.query("update applications set status = 'in_interview' where id = $1", [app(3)]);
-    await db.query("insert into offers (application_id, terms, sign_token) values ($1, '{}', 'token-1')", [app(3)]);
-    await expect(change("Rachel", "Marcus")).rejects.toThrow(/offer is being prepared for Priya Nair/);
-    // Another interviewer for the same number of interviews is fine.
+    for (let n = 1; n <= rounds; n++) await db.query(
+      "insert into interviews (application_id, interviewer_id, round, status, candidate_token, interviewer_token) values ($1, $2, $3, 'completed', $4, $5)",
+      [app(3), who.Dana, n, `c${n}`, `i${n}`]);
+  };
+  const ids = (...names: string[]) => names.map((name) => who[name]);
+
+  it("asks first when people who finished would need one more interview", async () => {
+    await finished(1);
+    const error = await change("Rachel", "Marcus").catch((e) => e);
+    expect(error).toBeInstanceOf(AffectsPeople);
+    expect(error.message).toBe("Already finished every interview: Priya Nair. They would need one more before an offer can be sent.");
+    expect(await leads()).toHaveLength(1);
+    // Another interviewer changes nothing for them.
     await change("Dana");
-    await db.query("update offers set status = 'withdrawn' where application_id = $1", [app(3)]);
-    await change("Dana", "Marcus");
+    await saveRounds(db, job, ids("Dana", "Marcus"), await leads(), error.key);
     expect(named(await leads())).toEqual(["Dana", "Marcus"]);
+    expect(await next()).toMatchObject({ round: 2, by: "Marcus" });
+  });
+
+  it("asks again when it is about other people by now", async () => {
+    await finished(1);
+    await expect(saveRounds(db, job, ids("Dana", "Marcus"), await leads(), app(5))).rejects.toThrow(/Already finished every interview: Priya Nair/);
+  });
+
+  it("asks first when people would be finished with fewer interviews", async () => {
+    await change("Dana", "Rachel", "Marcus");
+    await finished(2);
+    const error = await change("Dana").catch((e) => e);
+    expect(error.message).toBe("Then finished with every interview, and ready for your decision: Priya Nair.");
+    await saveRounds(db, job, ids("Dana"), await leads(), error.key);
+    expect(await leads()).toHaveLength(1);
+  });
+
+  it("does not send an unfinished offer letter until the added interview is done, and keeps the letter", async () => {
+    await finished(1);
+    await db.query("insert into offers (application_id, terms, letter_text, sign_token) values ($1, '{}', 'Dear Priya', 'token-1')", [app(3)]);
+    const ready = async () => eligible((await lookup(db, app(3))).person);
+    expect(await ready()).toBe(true);
+    await saveRounds(db, job, ids("Dana", "Marcus"), await leads(), app(3));
+    expect(await ready()).toBe(false);
+    const second = await next();
+    await db.query("update interviews set status = 'completed' where id = $1", [second!.id]);
+    expect(await ready()).toBe(true);
+    expect((await lookup(db, app(3))).offer).toMatchObject({ status: "draft", letter_text: "Dear Priya" });
+  });
+
+  it("does not start an interview that is removed while scheduling waits", async () => {
+    await change("Dana", "Rachel");
+    await finished(1);
+    // The other person's save finishes at the moment this one gets the lock.
+    const slow: Db = { ...db, tx: (fn) => db.tx(async (t) => {
+      let first = true;
+      return fn({ ...t, query: async <T>(sql: string, params?: unknown[]) => {
+        const rows = await t.query<T>(sql, params);
+        if (first) await t.query("update jobs set interview_rounds = 1 where id = $1", [job]);
+        first = false;
+        return rows;
+      } });
+    }) };
+    expect(await openInterview(slow, app(3))).toBeNull();
   });
 
   it("refuses an old tab, too many, a missing or an unknown interviewer", async () => {
@@ -122,9 +177,15 @@ describe("changing the interviews of a job", () => {
     expect(await changeRounds(job, await leads(), {}, form(who.Dana, who.Rachel))).toEqual({ saved: true });
     expect(await changeRounds(job, await leads(), {}, form())).toEqual({ error: "Choose 1 to 3 interviews." });
     expect(await changeRounds(job, await leads(), {}, form("x"))).toEqual({ error: expect.stringMatching(/Reload/) });
+    await finished(2);
+    const asked = await changeRounds(job, await leads(), {}, form(who.Dana, who.Rachel, who.Marcus));
+    expect(asked).toEqual({ ask: { key: app(3), text: expect.stringContaining("Priya Nair"), leads: ids("Dana", "Rachel", "Marcus").join() } });
+    const agreed = form(who.Dana, who.Rachel, who.Marcus);
+    agreed.set("agreed", asked.ask!.key);
+    expect(await changeRounds(job, await leads(), {}, agreed)).toEqual({ saved: true });
     auth.delete("cookie");
     await expect(changeRounds(job, await leads(), {}, form(who.Marcus))).rejects.toThrow("Not allowed");
-    expect(named(await leads())).toEqual(["Dana", "Rachel"]);
+    expect(named(await leads())).toEqual(["Dana", "Rachel", "Marcus"]);
   });
 
   it("shows the tab with the current interviewers", async () => {

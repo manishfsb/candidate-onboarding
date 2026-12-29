@@ -199,12 +199,30 @@ function touches(time: TimeRange, w: Window, timezone: string): boolean {
  */
 export function spread(free: TimeRange[], count: number, timezone: string, lean?: Part): TimeRange[] {
   const picks = pickVaried(free, count, timezone, lean);
-  if (picks.length === count) return picks;
+  if (picks.length === count) return lean ? keepOther(picks, free, timezone, lean) : picks;
   // Taking whatever ends first always gives the most times that do not overlap.
   const most: TimeRange[] = [];
   for (const time of [...free].sort((a, b) => a.end.getTime() - b.end.getTime()))
     if (!most.length || time.start >= most[most.length - 1].end) most.push(time);
-  return most.length > picks.length ? pickVaried(most, count, timezone, lean) : picks;
+  const best = most.length > picks.length ? pickVaried(most, count, timezone, lean) : picks;
+  return lean ? keepOther(best, free, timezone, lean) : best;
+}
+
+/** From 4 times on, one is in the other part of the day when the calendar has one. Swaps the last time that can make room for it. */
+function keepOther(picks: TimeRange[], free: TimeRange[], timezone: string, lean: Part): TimeRange[] {
+  const other = (time: TimeRange) => (clock(time.start, timezone).minutes < 12 * 60 ? "morning" : "afternoon") !== lean;
+  if (picks.length < 4 || picks.some(other)) return picks;
+  const day = (time: TimeRange) => clock(time.start, timezone).day;
+  const aim = AIMS[lean][3];
+  const distance = (time: TimeRange) => Math.abs(clock(time.start, timezone).minutes - aim);
+  const others = free.filter(other).sort((a, b) => distance(a) - distance(b));
+  const swaps = picks.toReversed().flatMap((pick) => {
+    const rest = picks.filter((p) => p !== pick);
+    return others.filter((time) => !rest.some((p) => overlaps(p, time))).map((time) => ({ rest, time, sameDay: day(time) === day(pick) }));
+  });
+  // On the same day, so the days stay as varied as they were.
+  const swap = swaps.find((s) => s.sameDay) ?? swaps[0];
+  return swap ? [...swap.rest, swap.time].sort((a, b) => a.start.getTime() - b.start.getTime()) : picks;
 }
 
 /** The hours to aim for, one after the other. One in four stays in the other part of the day, so it is still a choice. */

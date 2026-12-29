@@ -17,12 +17,14 @@ export function JobRoundsForm({ jobId, leads, people, arranged, names }: Props) 
     setSaved(leads);
     setChosen(leads);
   }
+  const ask = state.ask?.leads === chosen.join() ? state.ask : undefined;
   const changed = chosen.join() !== leads.join();
   // Not `action={action}`: React then resets the form, and the lists show other people than the ones chosen.
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData();
     chosen.forEach(id => data.append("lead", id));
+    if (ask) data.set("agreed", ask.key);
     startTransition(() => action(data));
   };
   return <form className={`${w.document} ${s.form}`} onSubmit={save}>
@@ -36,17 +38,18 @@ export function JobRoundsForm({ jobId, leads, people, arranged, names }: Props) 
             {people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
           </select>
         </label>
-        {n > 0 && n === chosen.length - 1 && <button type="button" className={s.remove} aria-label={`Remove the ${names[n].toLowerCase()} interview`} title="Remove"
+        {n > 0 && n === chosen.length - 1 && <button type="button" className={s.remove} aria-label={`Remove the ${names[n].toLowerCase()} interview`} title="Remove" disabled={pending}
           onClick={() => setChosen(chosen.slice(0, -1))}><Icon name="x" size={16}/></button>}
       </li>)}
     </ol>
-    {chosen.length < names.length && <button type="button" className={w.outline} onClick={() => setChosen([...chosen, ""])}><Icon name="plus" size={15}/>Add an interview</button>}
+    {chosen.length < names.length && <button type="button" className={w.outline} disabled={pending} onClick={() => setChosen([...chosen, ""])}><Icon name="plus" size={15}/>Add an interview</button>}
     <p className={s.note}><Icon name="calendar" size={15}/>{arranged
       ? `${arranged} ${arranged === 1 ? "interview is" : "interviews are"} already being arranged and will not change.`
       : "Applies to every interview that starts from now on."}</p>
     {state.error && <p role="alert" className={s.error}>{state.error}</p>}
+    {ask && changed && <p role="alert" className={s.ask}><Icon name="users" size={15}/>{ask.text}</p>}
     <div className={w.inline}>
-      <button className={w.blue} disabled={pending || !changed}>{pending ? "Saving..." : "Save"}</button>
+      <button className={w.blue} disabled={pending || !changed}>{pending ? "Saving..." : ask ? "Save anyway" : "Save"}</button>
       {state.saved && !changed && <span role="status" className={s.saved}><Icon name="check" size={15}/>Saved</span>}
     </div>
   </form>;

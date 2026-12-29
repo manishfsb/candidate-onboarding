@@ -12,3 +12,5 @@
 .form .error { margin: 0; color: #ab2437; font-size: 13px; }
 .saved { display: flex; align-items: center; gap: 5px; color: #14795a; font-size: 13px; }
 .form button:disabled { opacity: .5; }
+.form .ask { display: flex; gap: 7px; margin: 0; padding: 10px 13px; border-radius: 9px; color: #7a4a00; background: #fff4dc; font-size: 13px; }
+.ask svg { flex: none; margin-top: 3px; }

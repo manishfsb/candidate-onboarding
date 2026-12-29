@@ -30,7 +30,7 @@ Books an interview after someone is shortlisted. No recruiter is needed unless s
 15. The last resort is a phone call between the recruiter and the candidate. When the app says "Needs you", the recruiter can enter the time they agreed. Any free time works, also in the evening. Open questions and requests for an adjustment stay open until the recruiter marks them as handled.
 
 ### Learning the interviewer's hours
-Suggested times lean to the morning or the afternoon once an interviewer clearly prefers one (`preferences.ts`). It is a count, without Claude. Two things are counted: the time they confirmed, when the candidate had sent both mornings and afternoons, and the times they gave themselves. It starts at 3 choices, needs 75% of the last 10, and one suggestion in four stays in the other part of the day. The candidate can always choose any free time. The recruiter sees the count next to the suggestions.
+Suggested times lean to the morning or the afternoon once an interviewer clearly prefers one (`preferences.ts`). It is a count, without Claude. Two things are counted: the time they confirmed, when the candidate had sent both mornings and afternoons, and the times they gave themselves. A time that the recruiter booked by phone does not count. It starts at 3 choices, needs 75% of the last 10, and from 4 suggestions on, one stays in the other part of the day when it has a free time. The candidate can always choose any free time. The recruiter sees the count next to the suggestions.
 
 ## What the recruiter sees
 

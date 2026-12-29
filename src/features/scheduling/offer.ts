@@ -20,6 +20,8 @@ export async function beginScheduling(applicationId: string): Promise<void> {
 /** Creates the interview for the next round, or returns the one that is already open. */
 export async function openInterview(db: Db, applicationId: string): Promise<string | null> {
   return db.tx(async (t) => {
+    // Wait for the lock first. A query that waits can still see the job as it was before someone changed its rounds.
+    await t.query("select 1 from applications where id = $1 for update", [applicationId]);
     const [application] = await t.query<{ status: Status; rounds: number }>(
       `select a.status, j.interview_rounds as rounds
        from applications a join jobs j on j.id = a.job_id where a.id = $1 for update of a`,

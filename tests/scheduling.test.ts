@@ -3201,21 +3201,46 @@ describe("when plans change", () => {
 
 describe("the hours an interviewer usually chooses", () => {
   const at = (hour: number, n = 1) => atClock(day(n), hour * 60, NY)!;
-  const picked = (...hours: number[]) => ({ from: "candidate", picked: true, proposed: hours.map((h) => at(h).toISOString()) }) as never;
-  const gave = (...hours: number[]) => ({ from: "interviewer", offered: true, proposed: hours.map((h) => at(h).toISOString()) }) as never;
+  const sent = (n: number) => new Date(Date.UTC(2026, 0, n)).toISOString();
+  /** The candidate sent these hours, and the interviewer said yes to `approved`, on day `n`. */
+  const picked = (hours: number[], approved?: number, n = 1) => ({ from: "candidate", picked: true, at: sent(1), proposed: hours.map((h) => at(h).toISOString()),
+    ...(approved && { approved: { start: at(approved).toISOString(), at: sent(n) } }) }) as never;
+  const gaveOn = (n: number, ...hours: number[]) => ({ from: "interviewer", offered: true, at: sent(n), proposed: hours.map((h) => at(h).toISOString()) }) as never;
+  const gave = (...hours: number[]) => gaveOn(1, ...hours);
 
   it("counts only real choices", () => {
-    const votes = (requests: never[], booked: Date | null = null) => votesOf([{ requests, booked }], NY);
-    expect(votes([picked(10, 14, 15)], at(14))).toEqual(["afternoon"]);
-    // Only afternoons to choose from, never confirmed, or a time agreed by phone.
-    expect(votes([picked(13, 14, 15)], at(14))).toEqual([]);
-    expect(votes([picked(10, 14, 15)])).toEqual([]);
-    expect(votes([picked(10, 14, 15)], at(18))).toEqual([]);
-    expect(votes([picked(10, 14, 15), gave(9, 10, 11)])).toEqual(["morning"]);
-    expect(votes([gave(9, 14, 15)])).toEqual(["mixed"]);
+    const votes = (...requests: never[]) => votesOf(requests, NY);
+    expect(votes(picked([10, 14, 15], 14))).toEqual(["afternoon"]);
+    // Only afternoons to choose from, or never confirmed.
+    expect(votes(picked([13, 14, 15], 14))).toEqual([]);
+    expect(votes(picked([10, 14, 15]))).toEqual([]);
+    expect(votes(gave(9, 14, 15))).toEqual(["mixed"]);
     // Noon is the afternoon, on the interviewer's clock.
-    expect(votes([gave(12)])).toEqual(["afternoon"]);
-    expect(votesOf([{ requests: [gave(14)], booked: null }], "America/Los_Angeles")).toEqual(["morning"]);
+    expect(votes(gave(12))).toEqual(["afternoon"]);
+    expect(votesOf([gave(14)], "America/Los_Angeles")).toEqual(["morning"]);
+  });
+
+  it("puts the latest choice first, whichever interview it was for", () => {
+    expect(votesOf([gaveOn(3, 14), gaveOn(9, 9), picked([10, 14], 14, 6)], NY)).toEqual(["morning", "afternoon", "afternoon"]);
+    // Ten afternoons first, then ten mornings for interviews that were created earlier.
+    const later = Array.from({ length: 10 }, (_, n) => gaveOn(15 + n, 9));
+    const earlier = Array.from({ length: 10 }, (_, n) => gaveOn(1 + n, 14));
+    expect(habitOf(votesOf([...earlier, ...later], NY))).toEqual({ part: "morning", times: 10, of: 10 });
+  });
+
+  it("counts a yes from the interviewer, not a booking that the recruiter made by phone", async () => {
+    const i = await offered();
+    const starts = [at(10, 6), at(14, 6), at(15, 7)].map((d) => d.toISOString());
+    await sendTimes(db, i.candidate_token, starts, NY);
+    await bookByPhone(db, i.id, day(6), "14:00");
+    expect((await active(i, "confirmed")).map((s) => s.starts_at.toISOString())).toEqual([starts[1]]);
+    expect(votesOf((await current(3)).requests, NY)).toEqual([]);
+
+    const j = await offered(4);
+    await sendTimes(db, j.candidate_token, [at(10, 8), at(14, 8), at(15, 9)].map((d) => d.toISOString()), NY);
+    const yes = (await active(j, "awaiting_interviewer")).find((s) => clock(s.starts_at, NY).minutes === 14 * 60)!;
+    await approveTime(db, j.interviewer_token, yes.id);
+    expect(votesOf((await current(4)).requests, NY)).toEqual(["afternoon"]);
   });
 
   it("needs enough choices that point one way, and follows a change of habit", () => {
@@ -3243,6 +3268,19 @@ describe("the hours an interviewer usually chooses", () => {
     expect(await scheduling(4)).toMatch(/Rachel Stone chose the afternoon 3 of the last 3 times/);
     // The candidate can still choose any morning.
     expect((await openTimes(db, after)).soon.some((b) => clock(b.start, NY).minutes < 720)).toBe(true);
+  });
+
+  it("finds the one other time on whichever day has it", () => {
+    const days = businessDays(new Date(), 5, NY);
+    // The day that would have the morning is busy until noon.
+    for (let busyDay = 0; busyDay < 5; busyDay++) {
+      const busy = [{ start: atClock(days[busyDay], 0, NY)!, end: atClock(days[busyDay], 12 * 60, NY)! }];
+      const picks = spread(freeTimes({ days, timezone: NY, busy }), 5, NY, "afternoon");
+      expect(picks).toHaveLength(5);
+      expect(picks.filter((t) => clock(t.start, NY).minutes < 720)).toHaveLength(1);
+      expect(new Set(picks.map((t) => clock(t.start, NY).day)).size).toBe(5);
+      expect(picks.some((t, n) => picks.some((o, m) => m !== n && overlaps(t, o)))).toBe(false);
+    }
   });
 
   it("still suggests mornings when nothing else is free", () => {
