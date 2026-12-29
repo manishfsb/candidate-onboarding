@@ -40,6 +40,15 @@ function Age({ days }: { days: number }) {
     <span className="sr-only">Time in this stage: </span>{days} {days === 1 ? "day" : "days"}</small>;
 }
 
+/** Who the offer waits for, before it goes to the candidate. */
+function OfferBadge({ asked }: Pick<Row, "asked">) {
+  const text = !asked ? "The offer letter has not been sent yet"
+    : asked.sent ? `Emailed to ${asked.name}, who has to confirm the offer` : `The email to ${asked.name} may not have gone out. Open the profile to send it again`;
+  return <span className={s.badge} role="img" title={text} aria-label={text}>
+    <Icon name={asked ? "mail" : "post"} size={16}/><Icon name={asked && !asked.sent ? "x" : "hourglass"} size={13}/>
+  </span>;
+}
+
 /** Keeps people who applied for the same role together. The role with the newest application comes first. */
 function byRole(rows: Row[]) {
   const roles = new Map<string, Row[]>();
@@ -117,9 +126,7 @@ function StageBoard({ columns, size, board, onScroll, allJobs, showStage }: Boar
                 {scored && <span className={s.badge} title="AI score">
                   <Icon name="spark" size={16}/><span className="sr-only">AI score </span><strong>{row.score}</strong>
                 </span>}
-                {row.cleared && <span className={s.badge} role="img" title="The offer letter has not been sent yet" aria-label="The offer letter has not been sent yet">
-                  <Icon name="post" size={16}/><Icon name="hourglass" size={13}/>
-                </span>}
+                {row.cleared && <OfferBadge asked={row.asked}/>}
               </div>
               {allJobs && <span className={s.subtitle}>{row.title}</span>}
               {!scored && <Score row={row}/>}

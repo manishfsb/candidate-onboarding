@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { MockLabel } from "@/components/panel";
+import { Icon } from "@/features/dashboard/icons";
 import { sha256 } from "@/lib/crypto";
 import { getDb } from "@/lib/db";
 import { manage } from "./actions";
@@ -75,7 +76,9 @@ export async function offerParts(applicationId: string): Promise<OfferParts> {
   const pdf = offer ? `/api/admin/offers/${applicationId}/letter${pdfVersion(offer)}` : "";
   return { sent: null, signed: null, draft: <div id="offer" className={s.panel}>
     {!eligible(person) ? <p className={s.muted}>Available after all interview rounds are complete ({person.done} of {person.needed}).</p> : <>
-      <div className={s.heading}><span className={s.tag}>{waiting ? "Waiting for the hiring manager" : offer ? "Draft" : "Ready to draft"}</span></div>
+      <div className={s.heading}>{waiting && request && asked?.status === "sent"
+        ? <span className={s.asked} title={`Emailed to ${request.name}, who has to confirm the offer`}><Icon name="mail" size={16}/><Icon name="hourglass" size={14}/>{request.name}</span>
+        : <span className={s.tag}>{waiting ? "Waiting for the hiring manager" : offer ? "Draft" : "Ready to draft"}</span>}</div>
       {(request || !offer || waiting) && <AskManager key={"ask" + offer?.id} request={request} delivery={asked} suggested={lastInterviewer} action={action}/>}
       <LetterSteps key="letter" id={offer?.id ?? ""} reuse={Boolean(offer && upToDate(offer, person))} folded={!offer || waiting ? "Fill in the letter yourself" : undefined}
         editor={<TermsForm terms={waiting ? undefined : offer?.terms} candidate={person.full_name} title={person.title} post={post} action={action}/>}

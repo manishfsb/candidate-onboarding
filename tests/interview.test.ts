@@ -2,9 +2,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as aiAdapter from "@/lib/adapters/ai";
+import * as messages from "@/lib/adapters/messages";
 import * as notetaker from "@/lib/adapters/notetaker";
 import { POST as cron } from "@/app/api/cron/interviews/route";
 import { POST as webhook } from "@/app/api/webhooks/fireflies/route";
+import { listCandidates } from "@/features/dashboard/candidates";
 import { checkAnalysis } from "@/features/interview/analysis";
 import { byWords, keepProven } from "@/features/interview/check";
 import { finishWithoutFeedback, reportNotHeld, settleFeedback, submitFeedback } from "@/features/interview/feedback";
@@ -1397,4 +1399,79 @@ it("throws away the result of an attempt whose input changed meanwhile", async (
   release();
   expect(await old).toBe(false);
   expect(saved).toEqual(["new"]);
+});
+
+describe("asking the hiring manager for the offer", () => {
+  /** Two finished rounds, the last one held by somebody else. The last yes is settled now. */
+  async function finished({ strong = true } = {}) {
+    await db.query("update jobs set interview_rounds = 2 where id = (select job_id from applications where id = $1)", [app(5)]);
+    const first = (await current()).i;
+    const [marcus] = await db.query<{ id: string }>(
+      "insert into interviewers (id, name, email) values (gen_random_uuid(), 'Marcus Lee', 'marcus@example.com') returning id");
+    await db.query("update interviews set status = 'completed' where id = $1", [first.id]);
+    const [last] = await db.query<{ id: string }>(
+      `insert into interviews (application_id, interviewer_id, round, status, candidate_token, interviewer_token)
+       values ($1, $2, 2, 'completed', gen_random_uuid(), gen_random_uuid()) returning id`, [app(5), marcus.id]);
+    for (const [interview, vote] of [[first.id, true], [last.id, strong]])
+      await db.query(
+        `insert into feedback (interview_id, author, recommendation, strong, notes, bias_check, settled_at)
+         values ($1, 'Someone', 'hire', $2, 'Good answers.', '{"flags": [], "model": "sample"}', now())`, [interview, vote]);
+    return { first: first.id, last: last.id };
+  }
+  const asked = () => db.query<{ recipient: string; status: string }>("select recipient, status from messages where dedupe_key like 'offer-terms:%' order by created_at");
+  const offers = () => db.query<{ status: string }>("select status from offers where application_id = $1", [app(5)]);
+  const again = () => db.query("update interview_steps set tried_at = now() - interval '1 hour' where step = 'offer_terms'");
+
+  it("emails the last interviewer once, even when every round is checked at the same time", async () => {
+    const { first, last } = await finished();
+    await Promise.all([advance(first), advance(last), advance(last)]);
+    await advance(last);
+    expect(await asked()).toEqual([{ recipient: "marcus@example.com", status: "sent" }]);
+    expect(await offers()).toEqual([{ status: "draft" }]);
+    const board = async () => (await listCandidates()).rows.find((r) => r.id === app(5))!;
+    expect(await board()).toMatchObject({ stage: "offer", status: "in_interview", asked: { name: "Marcus Lee", sent: true } });
+    await db.query("update messages set status = 'failed' where dedupe_key like 'offer-terms:%'");
+    expect((await board()).asked).toEqual({ name: "Marcus Lee", sent: false });
+    await db.query("update offers set letter_text = 'Dear Sam' where application_id = $1", [app(5)]);
+    expect((await board()).asked).toBeNull();
+  });
+
+  it("does nothing after a plain yes, or when a person already started or stopped the offer", async () => {
+    const { last } = await finished({ strong: false });
+    await advance(last);
+    expect(await asked()).toEqual([]);
+    await db.query("update feedback set strong = true");
+    await db.query("insert into offers (application_id, status, terms, sign_token) values ($1, 'withdrawn', '{}', 'stopped')", [app(5)]);
+    await advance(last);
+    expect(await asked()).toEqual([]);
+    expect(await offers()).toEqual([{ status: "withdrawn" }]);
+  });
+
+  it("asks again for a new last yes, when the stopped offer is older", async () => {
+    const { last } = await finished();
+    await db.query("insert into offers (application_id, status, terms, sign_token, created_at) values ($1, 'withdrawn', '{}', 'older', now() - interval '1 day')", [app(5)]);
+    await advance(last);
+    expect(await asked()).toHaveLength(1);
+  });
+
+  it("tries a failed email again, and stops when a person turned the link off", async () => {
+    const { last } = await finished();
+    const send = vi.spyOn(messages, "sendEmail").mockRejectedValue(new Error("Gmail is down"));
+    await advance(last);
+    expect(await asked()).toEqual([]);
+    expect(await offers()).toHaveLength(1);
+    send.mockRestore();
+    await advance(last);
+    expect(await asked()).toEqual([]); // still within the pause
+    await again();
+    await advance(last);
+    expect(await asked()).toEqual([{ recipient: "marcus@example.com", status: "sent" }]);
+    expect(await offers()).toHaveLength(1);
+
+    await db.query("update interview_steps set done_at = null where step = 'offer_terms'");
+    await db.query("update offers set status = 'withdrawn' where application_id = $1", [app(5)]);
+    await again();
+    await advance(last);
+    expect(await asked()).toHaveLength(1);
+  });
 });

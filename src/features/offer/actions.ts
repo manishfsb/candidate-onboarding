@@ -28,7 +28,7 @@ async function run(db: Db, id: string, revision: string, form: FormData, link?: 
     await saveDraft(db, id, revision, Terms.parse({ ...Object.fromEntries(form), base_salary: Number(raw) }), link);
   } else if (intent === "ask") {
     try {
-      await requestTerms(db, id, form);
+      await requestTerms(db, id, { manager_name: String(form.get("manager_name")), manager_email: String(form.get("manager_email")) });
     } catch (error) {
       if (error instanceof OfferError || error instanceof z.ZodError) throw error;
       return "The email could not be sent. Try again.";

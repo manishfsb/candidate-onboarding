@@ -4,6 +4,8 @@ import { limits } from "./config";
 /** Work that is done once per interview. The table remembers what ran, so a repeated job is harmless. */
 
 export type StepName = "guide" | "guide_email" | "notetaker" | "notes" | "analysis" | "ask" | "ready" | "check" | "compare" | "remind" | "summary" | "analysis_again"
+  /** The email that asks the hiring manager to confirm the offer. */
+  | "offer_terms"
   /** Not work: the candidate does not want to be recorded. */
   | "no_recording";
 
