@@ -2944,6 +2944,30 @@ describe("when plans change", () => {
       expect(sent.at(-1)!.body).toContain(`/interview/feedback/${i.interviewer_token}`);
     });
 
+    it("says today only on the reader's own day, and puts the page behind a small button", async () => {
+      const { soonEmail } = await import("@/features/scheduling/emails");
+      const { i } = await booked();
+      const candidate = { ...i, meet_link: "https://meet.example.com/x", candidate_timezone: "Asia/Kathmandu" };
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-12T16:30:00Z") });
+      try {
+        // 1:30 PM on Tuesday in New York is 12:15 AM on Wednesday in Kathmandu.
+        const at = new Date("2027-01-12T18:30:00Z");
+        const [to, from] = (["candidate", "interviewer"] as const).map((who) => soonEmail(candidate, at, who));
+        expect(from.subject).toBe(`Reminder: interview with ${i.candidate_name} today at 1:30 PM EST`);
+        expect(from.text).toContain("role is today at 1:30 PM EST.");
+        expect(to.subject).toMatch(/interview, Wednesday, January 13 at 12:15 AM/);
+        expect(to.text).toContain("role is on Wednesday, January 13");
+        for (const [mail, label, path] of [[to, "Open your interview page", `/interview/${i.candidate_token}`], [from, "Open your plan and review form", `/interview/feedback/${i.interviewer_token}`]] as const) {
+          expect(mail.text).toMatch(new RegExp(`${label}: \\S+${path}`));
+          // The address is only behind the button.
+          expect(mail.html.split(path)).toHaveLength(2);
+          expect(mail.html).toMatch(new RegExp(`href="[^"]+${path}"[^>]*>${label}<`));
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("never gives one person the private page of the other", async () => {
       const { i } = await booked();
       await startsInHours(i, 1);
