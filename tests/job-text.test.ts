@@ -72,7 +72,12 @@ describe("pay", () => {
     };
     expect(offered("$175k - $350k", "$175k - $350k OTE")).toEqual(["$175k - $350k OTE", "target"]);
     expect(offered("$85K", "OTE $85K - $110K")).toEqual(["OTE $85K - $110K", "target"]);
-    expect(offered("$200K - $280K", "On-target earnings", "$200K - $280K")).toEqual(["$200K - $280K (On-target)", "target"]);
+    expect(offered("$200K - $280K", "On-target earnings", "$200K - $280K")).toEqual(["On-target earnings: $200K - $280K", "target"]);
+    expect(offered("$175k - $350k", "On target earnings: $175k - $350k")).toEqual(["On target earnings: $175k - $350k", "target"]);
+    // The words are there, but this is base pay.
+    expect(offered("$100,000 per year", "No OTE", "Base salary: $100,000 per year")).toEqual(["$100,000 per year", "year"]);
+    expect(offered("$100,000 per year", "Our reps love the OTE here", "Salary: $100,000 per year")).toEqual(["$100,000 per year", "year"]);
+    expect(offered("$100,000", "$100,000 base salary, no OTE")[1]).toBe("a person decides");
     expect(offered("$60,000", "We pay $60,000 plus commission.")).toEqual(["We pay $60,000 plus commission.", "a person decides"]);
     expect(offered("$20 - $25", "$20 - $25 per hour")).toEqual(["$20 - $25 per hour", "hour"]);
     expect(offered("$80,000", "Salary: $80,000 to $95,000 USD per year, plus equity")).toEqual(["$80,000 to $95,000 USD per year", "year"]);
@@ -103,6 +108,11 @@ describe("a paragraph with several kinds of information", () => {
     expect(pieces.map((piece) => piece.text)).toEqual(["Payroll Analyst", "Responsibilities", "Run payroll.", "You must have three years of experience.", "Strong SQL is required.", "You use it daily."]);
     const { fields } = checkReading({ ...nothing, responsibilities: [3], requirements: [4, 5, 6] }, pieces.map((p) => p.text), pieces);
     expect(fields).toMatchObject({ responsibilities: "Run payroll.", requirements: "You must have three years of experience.\nStrong SQL is required. You use it daily." });
+  });
+  it("knows a demand without the word must, and an optional item next to it", () => {
+    expect(jobLines("- Run payroll. Applicants have at least three years of experience.")).toHaveLength(2);
+    expect(jobLines("- SQL is required. Spanish is preferred.")).toHaveLength(2);
+    expect(jobLines("- Move fast. Talk to users.")).toHaveLength(1);
   });
   it("stays whole when the text has lists", () => {
     expect(jobLines(`Payroll Lead\nWe pay people. You will help.\n${"- Run payroll for our customers\n".repeat(4)}`)).toHaveLength(6);

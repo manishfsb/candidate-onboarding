@@ -22,14 +22,14 @@ const ABOUT_PAY = /\b(salary|wage|pay|compensation|OTE|per (year|hour))\b/i;
 const amount = (digits: string, thousands: boolean) => Number(digits.replaceAll(",", "")) * (thousands ? 1000 : 1);
 
 /** "CAD $100,000" and "C$100,000" are not US dollars. */
-const OTHER_CURRENCY = /\b(?:CAD|AUD|NZD|SGD|HKD|MXN|EUR|GBP|CHF|INR|NPR|JPY)\b|\b(?:CA|C|AU|A|NZ|SG|S|HK|MX)\$|[€£¥₹]/;
-/** Places where "$" usually means another dollar. */
-const OTHER_DOLLARS = /\b(Canada|Toronto|Vancouver|Montr[eé]al|Ottawa|Calgary|Australia|Sydney|Melbourne|Brisbane|New Zealand|Auckland|Singapore|Hong Kong|Mexico)\b/i;
+const OTHER_CURRENCY = /\b(?:CAD|AUD|NZD|SGD|HKD|MXN|EUR|GBP|CHF|INR|NPR|JPY)\b|\b(?:CA|C|AU|A|NZ|SG|S|HK|MX)\$|[€£¥₹]/i;
+/** "No OTE" and "plus commission": the words are there, but the amount does not include it. */
+const NOT_INCLUDED = /\b(?:no|not|non|without|excl\w*|before|plus)\b[^.;]{0,25}\b(?:OTE|on[- ]target|commissions?)\b/i;
 
 const sentences = (text: string) => text.split(/(?<=[.!?;])\s+|\n/);
 /** Money that is not base pay. */
 const EXTRA = /bonus|incentive|variable|stipend|allowance|reimburs|relocation|commission|per diem|budget|premium|refund|award/i;
-const TARGET = /\bOTE\b|on-target/i;
+const TARGET = /\bOTE\b|\bon[- ]target\b/i;
 const HOURLY = /\b(per|an) hour\b|\bhourly\b|\/\s?h(ou)?r/i;
 const OTHER_PERIOD = /\b(per|a) (month|week|day)\b|\b(monthly|weekly|daily)\b|\/\s?(mo|month|wk|week|day)\b/i;
 /** Base pay outside these amounts is a misread, such as an hourly rate read as a yearly salary. */
@@ -46,7 +46,7 @@ export function findPay(lines: { heading?: string; text: string }[]): Pay | null
     for (const sentence of sentences(text)) {
       const matches = [...sentence.matchAll(new RegExp(RANGE, "gi"))];
       if (!matches.length || (!titled && !ABOUT_PAY.test(sentence))) continue;
-      if (OTHER_CURRENCY.test(sentence)) { extras = true; continue; }
+      if (OTHER_CURRENCY.test(sentence) || NOT_INCLUDED.test(sentence)) { extras = true; continue; }
       if (matches.length > 1 || OTHER_PERIOD.test(sentence) || (EXTRA.test(sentence) && !TARGET.test(sentence))) {
         extras = true;
         continue;
@@ -94,15 +94,15 @@ export function readPost(job: { id: string; location: string; summary: string; r
   ];
   const several = / or /i.test(job.location);
   const us = /New York|San Francisco|United States|\bUSA?\b/i.test(job.location);
-  const elsewhere = OTHER_DOLLARS.test(job.location);
-  const other = job.pay && (OTHER_CURRENCY.test(job.pay) || (elsewhere && !/\bUSD\b|US\$/i.test(job.pay))) ? job.pay : undefined;
+  // "$" means US dollars only when the pay or the place says so. Many countries have a dollar.
+  const other = job.pay && (OTHER_CURRENCY.test(job.pay) || !(us || /\bUSD\b|\bUS\s?\$/i.test(job.pay))) ? job.pay : undefined;
   return {
     ...(other && { otherPay: other }),
     pay: other ? null : findPay(lines),
     equity: findEquity(lines.map(({ text }) => text)),
     location: several ? "" : job.location,
     locationHint: job.location,
-    region: us ? "us" : elsewhere || /Nepal|India/i.test(job.location) ? "other" : "",
+    region: us ? "us" : /Nepal|India/i.test(job.location) ? "other" : "",
   };
 }
 

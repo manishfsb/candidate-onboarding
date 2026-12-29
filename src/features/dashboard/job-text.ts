@@ -68,12 +68,10 @@ interface Line { text: string; bullet: boolean; source: number }
 /** The end of a sentence, but not "U.S.", "St." or "vs.". */
 const SENTENCE = /(?<=(?:\p{L}{2}|\p{N}|[)"”%])[.!?])(?<!(?:^|[^\p{L}])(?:[Vv]s|[Ii]ncl|[Aa]pprox|Inc|Ltd|Corp|Asst|[Dd]ept|St|Jr|Sr|Dr|Mrs?|Ms|No|Co)\.)\s+(?=\p{Lu})/u;
 
-const DEMAND = /\b(?:must|required?|needs?|needed|preferred|nice to have|a (?:\w+ )?(?:plus|bonus)|would be (?:great|nice|helpful|ideal))\b/i;
+const OPTIONAL = /\b(?:preferred|nice to have|optional|a (?:\w+ )?(?:plus|bonus)|would be (?:great|nice|helpful|ideal))\b/i;
+const DEMAND = /\b(?:must|required?|needs?|needed|should|at least|minimum|years?|(?:you|applicants?|candidates?) have)\b/i;
 /** "Run payroll. You must have three years of experience." is a task and a requirement in one bullet. */
-const mixed = (text: string) => {
-  const demands = text.split(SENTENCE).map((part) => DEMAND.test(part));
-  return demands.includes(true) && demands.includes(false);
-};
+const mixed = (text: string) => new Set(text.split(SENTENCE).map((part) => (OPTIONAL.test(part) ? "optional" : DEMAND.test(part) ? "demand" : "other"))).size > 1;
 
 /** The pasted text as short pieces, so that Claude can point at them instead of repeating them. */
 export function jobLines(text: string): Line[] {
@@ -135,6 +133,7 @@ const NOT_PAY = /\d\s?\+?\s?(?:m|mm|mn|b|bn|million|billion)\b/i;
 const PERIOD = new RegExp(`^,?\\s*\\(?(?:(?:per|an?|/)\\s?(?:hour|hr|day|week|month|year|annum)|hourly|daily|weekly|monthly|yearly|annually|${CURRENCY})(?![\\p{L}\\p{N}])\\)?`, "iu");
 /** The amount is more than base pay. An offer must not promise all of it. */
 const COMMISSION = /\bOTE\b|\bon[- ]target\b|\bcommissions?\b/i;
+const EARNINGS_HEADING = /^(?:(?:compensation|pay|salary)\s*[(:–-]\s*)?(?:OTE|on[- ]target (?:earnings|income|pay|compensation))(?:\s*\(OTE\))?\)?\s*:?$/i;
 
 /** Pay with both ends of its range, its currency, its period and words such as "OTE", also when Claude left them out. */
 function payInSource(value: string | null, lines: string[]): Found | null {
@@ -151,10 +150,10 @@ function payInSource(value: string | null, lines: string[]): Found | null {
   if (!COMMISSION.test(text)) {
     const sentence = line.split(SENTENCE).find((part) => part.includes(text));
     if (sentence && COMMISSION.test(sentence)) return { ...found, text: sentence, parts: [sentence], exact: false };
-    // "On-target earnings" can also be the heading above the amount.
+    // "On-target earnings" can also be the heading above the amount. "No OTE" is not such a heading.
     const above = found.lines[0] - 1;
-    const label = !/\d/.test(lines[above] ?? "0") && lines[above].length <= 60 && COMMISSION.exec(lines[above])?.[0];
-    if (label) return { ...found, text: `${text} (${label})`, lines: [above, found.lines[0]], parts: [text, lines[above]], exact: false };
+    if (EARNINGS_HEADING.test(lines[above] ?? "") && !/\bbase\b/i.test(line))
+      return { ...found, text: `${lines[above].replace(/\s*:$/, "")}: ${text}`, lines: [above, found.lines[0]], parts: [text, lines[above]], exact: false };
   }
   return { ...found, text, parts: [text], exact: found.exact && text === found.text };
 }
