@@ -89,7 +89,7 @@ const Shell = ({ children }: { children: React.ReactNode }) => (
   <ViewerTimeZone><div className={w.shell}><div className={w.content}><div className={`${w.page} ${s.page}`}>{children}</div></div></div></ViewerTimeZone>
 );
 
-const SignOut = () => <form action={signOut} className={s.out}><button className={w.outline}>Sign out</button></form>;
+const SignOut = () => <form action={signOut} className={s.out}><button className={w.outline}>Log out</button></form>;
 
 function Section({ title, count, empty, children }: { title: string; count: number; empty: string; children: React.ReactNode }) {
   return (

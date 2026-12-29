@@ -158,6 +158,7 @@ describe("navigation", () => {
 
   it("keeps the recruiter navigation inside the dashboard", () => {
     const html = renderToStaticMarkup(createElement(AdminNavigation, { roles: [] }));
+    expect(html).toMatch(/<button[^>]*aria-label="Log out"/);
     expect(html).toContain('href="/admin"');
     expect(html).toContain('href="/admin/candidates"');
     expect(html).not.toMatch(/notifications/i);
