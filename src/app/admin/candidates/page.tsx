@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { findJob, jobSections } from "@/features/portal/jobs";
+import { jobSections } from "@/features/portal/job-sections";
+import { findJob } from "@/features/portal/jobs";
 import { config } from "@/lib/config";
 import { listCandidates, type SearchParams } from "@/features/dashboard/candidates";
 import { CandidateBoard } from "@/features/dashboard/board";

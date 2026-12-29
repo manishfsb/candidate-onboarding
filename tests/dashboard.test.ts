@@ -13,7 +13,11 @@ import { stageKeys, stages } from "@/features/dashboard/stages";
 import { GET } from "@/app/api/admin/resumes/[id]/route";
 import { changeStatus, publishJob } from "@/features/dashboard/actions";
 import { listCandidates, listRoles, type SearchParams } from "@/features/dashboard/candidates";
-import { findJob, jobSections } from "@/features/portal/jobs";
+import { jobSections } from "@/features/portal/job-sections";
+import { findJob } from "@/features/portal/jobs";
+import { JobPreview } from "@/features/dashboard/job-preview";
+import { JobPost } from "@/features/portal/job-post";
+import { ABOUT_NIURAL } from "@/features/portal/niural";
 import { AdminNavigation } from "@/features/dashboard/navigation";
 import { boardMoves } from "@/features/dashboard/overrides";
 import { ProfilePanel } from "@/features/dashboard/panel";
@@ -520,16 +524,45 @@ describe("board stages", () => {
 });
 
 describe("job creation", () => {
-  it("copies every round's interviewer from a template, and the job's own when none was chosen", async () => {
-    const form = async (slug: string) => {
-      const [{ id: template }] = await db.query<{ id: string }>("select id from jobs where slug = $1", [slug]);
-      return renderToStaticMarkup(await NewJob({ searchParams: Promise.resolve({ template }) }));
+  it("starts every job with Dana, Rachel and Marcus, unless the template has its own interviewers", async () => {
+    const form = async (slug?: string) => {
+      const [job] = slug ? await db.query<{ id: string }>("select id from jobs where slug = $1", [slug]) : [];
+      return renderToStaticMarkup(await NewJob({ searchParams: Promise.resolve({ template: job?.id }) }));
     };
     const chosen = (html: string) => Array.from(html.matchAll(/<option value="[^"]+" selected="">([^<]+)</g), (m) => m[1]);
     expect(chosen(await form("ai-product-operator-new-york-city"))).toEqual(["3", "Dana Ellis", "Rachel Stone", "Marcus Lee"]);
+    // Nobody chose the interviewers of Niural's other posts.
+    for (const slug of [undefined, "account-executive-new-york-city", "senior-software-engineer-i-backend-nepal"])
+      expect(chosen(await form(slug))).toEqual(["3", "Dana Ellis", "Rachel Stone", "Marcus Lee"]);
+
+    const [{ id: job }] = await db.query<{ id: string }>("select id from jobs where slug = 'account-executive-new-york-city'");
+    await db.query("insert into job_interviewers (job_id, round, interviewer_id) values ($1, 1, $2)", [job, id(2)]);
     const single = await form("account-executive-new-york-city");
-    expect(chosen(single)).toEqual(["1", "Rachel Stone"]);
+    expect(chosen(single)).toEqual(["1", "Marcus Lee"]);
     expect(single).not.toContain("Second interviewer");
+    await db.query("delete from job_interviewers where job_id = $1", [job]);
+  });
+
+  it("shows the draft with the page that candidates see, and publishes only from there", async () => {
+    const text = {
+      title: "Payroll Tester", team: "Finance", location: "Austin", experience_level: "2 years", pay: "$60K", summary: "Test payroll.",
+      responsibilities: "Test\n\n Report ", requirements: "SQL", nice_to_have: "Python", why_niural: "Your tests keep pay correct.\nPeople notice.",
+    };
+    const props = { interviewers: ["Dana Ellis"], pending: false, field: () => ({}), notice: null, whyNote: null, onBack() {}, onPublish() {} };
+    const preview = renderToStaticMarkup(createElement(JobPreview, { ...props, text, writing: false }));
+    // Without the buttons of the preview, it is the published page.
+    const post = (html: string) => html.replace(/<(button|h1)[^]*?<\/\1>/g, "").replace("The same text on every job", "").replace(/<[^>]+>/g, "|").replace(/[|\s]+/g, "|");
+    const published = renderToStaticMarkup(JobPost({ apply: "Apply now", job: {
+      id: "", slug: "", title: text.title, team: text.team, location: text.location, experience_level: text.experience_level, pay: text.pay, summary: text.summary,
+      responsibilities: ["Test", "Report"], requirements: ["SQL", "Nice to have: Python"], why_niural: text.why_niural } }));
+    expect(post(preview)).toContain(post(published));
+    expect(preview).not.toContain("<a ");
+    expect(preview).toContain("Publish job");
+    expect(renderToStaticMarkup(createElement(JobPreview, { ...props, text: { ...text, why_niural: "" }, writing: true }))).toContain("Claude is writing this for the role…");
+
+    const form = renderToStaticMarkup(await NewJob({ searchParams: Promise.resolve({}) }));
+    expect(form).toContain(">Preview</button>");
+    expect(form).not.toContain("Publish job");
   });
 
   it("requires admin access, validates fields, and publishes at most once per submission", async () => {
@@ -571,7 +604,7 @@ describe("job creation", () => {
     const fill = (values: Record<string, string>) => { for (const [key, value] of Object.entries(values)) form.set(key, value); };
     fill({
       requestId: job(810), title: "Payroll Tester", team: "Finance", location: "Austin, TX (Hybrid)", summary: "Test payroll", experience_level: "2 years", pay: " $60K - $70K per year ",
-      responsibilities: "Test", requirements: "SQL", nice_to_have: "Python\nNice to have: German", interviewer_1: id(3), interview_rounds: "1",
+      responsibilities: "Test", requirements: "SQL", nice_to_have: "Python\nNice to have: German", why_niural: " Pay is right.\r\n\r\nYou see why. ", interviewer_1: id(3), interview_rounds: "1",
     });
     await expect(publishJob(null, form)).rejects.toThrow("redirect");
     // A double click is not a second opening.
@@ -580,11 +613,17 @@ describe("job creation", () => {
     const [first] = await saved(810);
     expect(first).toMatchObject({ pay: "$60K - $70K per year", requirements: ["SQL", "Nice to have: Python", "Nice to have: German"] });
     expect(jobSections((await findJob(first.slug))!)).toEqual([
-      { heading: "Responsibilities", bullets: ["Test"] }, { heading: "Requirements", bullets: ["SQL"] },
-      { heading: "Nice to have", bullets: ["Python", "German"] }, { heading: "Compensation", paragraphs: ["$60K - $70K per year"] },
+      { part: "about", heading: "About Niural", paragraphs: [ABOUT_NIURAL] },
+      { part: "responsibilities", heading: "Responsibilities", bullets: ["Test"] }, { part: "requirements", heading: "Requirements", bullets: ["SQL"] },
+      { part: "nice_to_have", heading: "Nice to have", bullets: ["Python", "German"] },
+      { part: "why_niural", heading: "Why Niural", paragraphs: ["Pay is right.", "You see why."] },
+      { part: "pay", heading: "Compensation", paragraphs: ["$60K - $70K per year"] },
     ]);
+    // Changing the text after publishing is not a double click.
+    form.set("why_niural", "Something else");
+    expect(await publishJob(null, form)).toMatchObject({ error: expect.stringMatching(/already used/) });
 
-    fill({ requestId: job(811), title: "payroll tester", location: "Austin", pay: "", nice_to_have: "" });
+    fill({ requestId: job(811), title: "payroll tester", location: "Austin", pay: "", nice_to_have: "", why_niural: "" });
     const refused = await publishJob(null, form);
     expect(refused).toMatchObject({ error: expect.stringContaining("already open"), open: expect.arrayContaining([expect.objectContaining({ id: job(810) })]) });
     form.set("second_opening", id(1)); // Confirmed for another job.
@@ -592,7 +631,9 @@ describe("job creation", () => {
     expect(await saved(811)).toEqual([]);
     form.set("second_opening", job(810));
     await expect(publishJob(null, form)).rejects.toThrow("redirect");
-    expect(await saved(811)).toMatchObject([{ pay: null, requirements: ["SQL"] }]);
+    const [secondOpening] = await saved(811);
+    expect(secondOpening).toMatchObject({ pay: null, requirements: ["SQL"] });
+    expect(jobSections((await findJob(secondOpening.slug))!).map(({ heading }) => heading)).toEqual(["About Niural", "Responsibilities", "Requirements"]);
 
     // Only open jobs count.
     await db.query("update jobs set status = 'closed' where id = any($1::uuid[])", [[job(810), job(811)]]);

@@ -89,6 +89,16 @@ const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]
 const isHeading = (line: string) =>
   /^(about (the|this|your) \p{L}+|(the |your |our )?(job|role|position|opportunity|mission)|(job |role |position )?(overview|summary|description|purpose)|introduction)\s*[:?]?$/iu.test(line);
 
+const WHY = /^why (?:(?:join|work (?:at|for|with)) )?(?:niural|us)\s*[?:]*$/i;
+/** The numbers of the lines below "Why Niural", up to the next heading. A post that has this text keeps it word for word. */
+function whyLines(lines: string[]) {
+  const heading = lines.findIndex((line) => WHY.test(line));
+  if (heading < 0) return [];
+  const rest = lines.slice(heading + 1);
+  const next = rest.findIndex((line) => line.length < 50 && !/[.!…]["”)]?$/.test(line));
+  return rest.slice(0, next < 0 ? undefined : next).map((_, i) => heading + 2 + i);
+}
+
 /** `parts` is what the answer takes from its lines. */
 interface Found { text: string; lines: number[]; parts: string[]; exact: boolean }
 
@@ -163,7 +173,8 @@ export function checkReading(reading: Reading, lines: string[], sources = lines.
       || (whole.join(" ").length <= LONG_ITEM && taken.filter((other) => sources[other] === sources[i]).length === whole.length));
     return (together ? " " : "\n") + lines[i];
   }).join("");
-  // First, because a bonus must never become a requirement.
+  const why_niural = join(take(whyLines(lines)), true);
+  // Before the requirements, because a bonus must never become one.
   const nice_to_have = join(take(reading.nice_to_have));
   const requirements = join(take(reading.requirements));
   const responsibilities = join(take(reading.responsibilities));
@@ -181,13 +192,13 @@ export function checkReading(reading: Reading, lines: string[], sources = lines.
   return {
     fields: {
       title: text("title"), team: text("team"), location: text("location"), experience_level: text("experience_level"), pay: text("pay"),
-      summary, responsibilities, requirements, nice_to_have,
+      summary, responsibilities, requirements, nice_to_have, why_niural,
     },
     sources: Object.fromEntries(names.flatMap((name) => {
       const found = short[name];
       return found ? [[name, { line: found.lines.map((i) => lines[i]).join(" … "), check: !found.exact }]] : [];
     })),
-    unused: lines.flatMap((line, i) => (used.has(i + 1) || usedUp(line, i) ? [] : [{ text: line, partly: from(i).length > 0 }])),
+    unused: lines.flatMap((line, i) => (used.has(i + 1) || usedUp(line, i) || (why_niural && WHY.test(line)) ? [] : [{ text: line, partly: from(i).length > 0 }])),
   };
 }
 

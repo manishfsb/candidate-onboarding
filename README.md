@@ -26,6 +26,24 @@ Useful to know:
 - `npm run db:reset-local` deletes the local database. Stop the app first.
 - `npm run check` runs the type check, lint, tests and build.
 
+## Creating a job
+
+The recruiter pastes a job description or fills in the form, looks at the careers page as it will be, and publishes from there. Nothing is saved or public before that.
+
+| Step | Done by | Person decides |
+|---|---|---|
+| Sort a pasted text into the fields | Claude points at lines, code copies them word for word | The recruiter fills the gaps, which are marked |
+| Find a job that is already open | Rule: same title and place | The recruiter can publish a second opening |
+| Start with three interviews: recruiter, product, engineering | Rule | The recruiter can change people and rounds |
+| Add "About Niural" | Rule: the same text on every job | - |
+| Write "Why Niural" for the role | Claude writes it from the job, code checks numbers and promises. A pasted one is kept | The recruiter edits it on the preview |
+| Publish | - | The recruiter, on the preview |
+
+If Claude fails twice, a standard "Why Niural" is used and marked. Reloading the page loses a draft that is not published.
+
+- Run `npm test -- tests/job-text.test.ts tests/why-niural.test.ts` for the rules and the fallback.
+- Run `npm run eval:jobs` and `npm run eval:why` to check Claude's answers. They need a key and cost a few cents.
+
 ## Interview scheduling
 
 The candidate chooses 3 to 5 times from the interviewer's free calendar, and the interviewer confirms one. The calendar invite with the Meet link then goes to both. If none of them work, the interviewer sends 3 to 5 of their own and the candidate's choice is booked at once. If that fails too, a recruiter is told to call.

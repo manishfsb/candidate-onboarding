@@ -19,3 +19,42 @@
 .already .second input { width: auto; }
 /* Always on the page for screen readers, but without a gap while it is empty. */
 .notice:empty { position: absolute; }
+.hint, .why { color: var(--sub); font-size: 13px; }
+.why { display: grid; gap: 8px; margin-top: 10px; line-height: 1.45; }
+.why summary { cursor: pointer; }
+.why ul { margin-top: 6px; padding-left: 20px; list-style: disc; }
+
+/* The preview: a bar of the dashboard above the careers page. */
+.bar {
+  position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 12px 20px; padding: 14px var(--pad); background: white; border-bottom: 1px solid var(--line);
+}
+.bar h1 { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 650; }
+.bar h1:focus { outline: none; }
+.bar > div:first-child p { color: var(--sub); font-size: 13px; }
+.bar > div:first-child span { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; }
+.bar p[role=alert] { flex-basis: 100%; color: #ab2437; }
+.bar > .notice:not(:empty) { flex-basis: 100%; }
+/* The width and text size that the careers page has outside the dashboard. */
+.site { max-width: 64rem; margin: 24px auto; padding: 2rem 1rem; border-radius: 16px; background: white; color: #1c1c1a; font-size: 1rem; line-height: 1.5; letter-spacing: normal; }
+.inert { cursor: default; }
+.inert:hover { background: var(--blue); }
+.part { position: relative; }
+.shown > * + * { margin-top: .75rem; }
+.shown[data-writing] { opacity: .6; }
+.pen {
+  position: absolute; top: 0; left: 100%; display: grid; place-items: center; width: 32px; height: 32px; margin-left: 4px;
+  border: 1px solid #dce2ed; border-radius: 9px; background: white; color: #2d51c8;
+}
+/* In the blue box, the pen stays next to the words and away from "Apply now". */
+.part[data-short] { width: fit-content; max-width: 100%; padding-right: 40px; }
+.part[data-short] .pen { top: 50%; left: auto; right: 0; transform: translateY(-50%); }
+.pen:hover { background: #e8efff; }
+.same { color: #606d83; font-size: 13px; }
+.inPlace { margin-block: 4px 12px; padding: 16px; font-size: 14px; line-height: 1.45; color: #192439; }
+.inPlace :is(input, textarea) { font-size: 14px; }
+@media (max-width: 1100px) {
+  .site { margin-inline: 12px; }
+  .part { padding-right: 40px; }
+  .pen { left: auto; right: 0; }
+}

@@ -132,7 +132,7 @@ describe("what gets into the form", () => {
     }, lines);
     expect(fields).toEqual({
       title: "Payroll Analyst (Night Shift)", team: "Finance", location: "Chicago, IL - Hybrid", experience_level: "3+ years",
-      summary: "You will keep payroll correct for 2,000 people.",
+      why_niural: "", summary: "You will keep payroll correct for 2,000 people.",
       responsibilities: "Run payroll twice a month.\nAnswer questions from managers.", requirements: "3+ years in payroll", nice_to_have: "Knowledge of Python", pay: "",
     });
     expect(unused).toContainEqual({ text: "Unlimited vacation", partly: false });
@@ -214,6 +214,38 @@ describe("what gets into the form", () => {
     const { fields } = checkReading({ ...nothing, requirements: [at("3+"), at("Knowledge")], nice_to_have: [at("Knowledge")] }, lines);
     expect(fields.requirements).toBe("3+ years in payroll");
     expect(fields.nice_to_have).toBe("Knowledge of Python");
+  });
+});
+
+describe("a pasted Why Niural", () => {
+  const fields = (text: string, change = {}) => {
+    const pasted = jobLines(text).map((line) => line.text);
+    return checkReading({ ...nothing, title: "Payroll Analyst", ...change }, pasted);
+  };
+  it("is kept word for word, up to the next heading", () => {
+    const read = fields(`Payroll Analyst
+Why Niural?
+At Niural, pay has to be right.
+You see your work used every day.
+Compensation
+$80K`, { responsibilities: [3, 4] });
+    expect(read.fields.why_niural).toBe("At Niural, pay has to be right.\nYou see your work used every day.");
+    expect(read.fields.responsibilities).toBe("");
+    expect(read.unused.map(({ text }) => text)).toEqual(["Compensation", "$80K"]);
+  });
+  it("is found in every one of Niural's posts that has it", () => {
+    for (const job of snapshot.jobs) {
+      const section = job.sections.find(({ heading }) => /^why/i.test(heading ?? "")) as { paragraphs?: string[]; bullets?: string[] } | undefined;
+      const text = job.sections.flatMap((s: { heading?: string; paragraphs?: string[]; bullets?: string[] }) =>
+        [s.heading ?? "", ...(s.paragraphs ?? []), ...(s.bullets ?? []).map((line) => `- ${line}`)]).join("\n");
+      const flat = (value: string) => value.replace(/[\s●]+/g, " ").trim();
+      const expected = [...(section?.paragraphs ?? []), ...(section?.bullets ?? [])].filter((line) => line !== "--").join(" ");
+      expect(flat(fields(text).fields.why_niural), job.slug).toBe(flat(expected));
+    }
+  });
+  it("is left to Claude when the text has none", () => {
+    expect(fields(POST).fields.why_niural).toBe("");
+    expect(fields("Payroll Analyst\nWhy Niural\nRequirements\n- SQL").fields.why_niural).toBe("");
   });
 });
 
