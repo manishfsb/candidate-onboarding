@@ -12,7 +12,7 @@ import { continueAfter } from "./feedback";
 import { earlierThan } from "./earlier";
 import { factsFor, templateFor, writeGuide } from "./guide";
 import { canRecord, collectNotes, loadSample, sendNotetaker } from "./notes";
-import { dropSummary, givenUp, runStep, type Save } from "./steps";
+import { dropSummary, givenUp, runStep, transcriptChanged, type Save } from "./steps";
 import { backgroundOf, isUnbooked, jobOf, loadRound, realTranscript, roundsOf, topicsOf, UNBOOKED, type Round } from "./store";
 import { isUncompared, plainDisagreements, sourcesFor, whyPaused, writeSummary } from "./summary";
 
@@ -158,7 +158,7 @@ async function analyseNotes(db: Db, { i, transcript }: Round) {
       // Fireflies' free plan writes only a few summaries, so Claude's fills the gap.
       await t.query("update transcripts set analysis = $2, summary = case when summary in ('', $4) then $3 else summary end where interview_id = $1",
         [i.id, dbJson(analysis), analysis.summary, old?.summary ?? ""]);
-      await dropSummary(t, i.id);
+      await transcriptChanged(t, i.id);
     };
   }));
 }

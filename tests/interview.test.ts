@@ -18,7 +18,7 @@ import { savePlan } from "@/features/interview/plan";
 import { InterviewPanel, roundCards } from "@/features/interview/panel";
 import { assumedSpeaker, contains, personalQuestion, personalTopics, turnsOf, whoSaid } from "@/features/interview/quotes";
 import { RecordingNotice } from "@/features/interview/recording-notice";
-import { dropSummary, givenUp, runStep, type Steps } from "@/features/interview/steps";
+import { dropSummary, givenUp, runStep, transcriptChanged, type Steps } from "@/features/interview/steps";
 import { isLate, jobOf, loadRound, roundsOf, type Round } from "@/features/interview/store";
 import { actionLabel, checkSummary, plainDisagreements, sourcesFor, whyPaused, withoutIds } from "@/features/interview/summary";
 import { pointsByStage, readLabel, stageName } from "@/features/interview/by-stage";
@@ -876,22 +876,38 @@ describe("each round builds on the ones before it", () => {
     return { i, two: two.id, finish };
   }
 
-  it("gives the next plan the questions, the answers and the feedback", async () => {
+  it("gives the next plan the questions and answers, and never what the earlier interviewer thought", async () => {
     const { two, finish } = await twoRounds();
     await finish();
     await advance(two);
     const { system, prompt } = calls("guide").at(-1)![0];
-    for (const text of ["Do you know SQL?", "I write joins most days", "Not sure they talked to the users", "Who used the tool?", "product design and skills interview", "How they would solve a realistic problem"])
+    for (const text of ["Do you know SQL?", "I write joins most days", "Who used the tool?", "Not asked in the recruiter screen: Leading", "Left open in the recruiter screen: Writing", "product design and skills interview", "How they would solve a realistic problem"])
       expect(prompt).toContain(text);
     expect(prompt).not.toContain("Why this role interests them");
     expect(system).toContain("Never reveal");
     const html = await page();
-    expect(html).toMatch(/This round:[\s\S]*scope, design[\s\S]*Earlier interviews[\s\S]*Do you know SQL\?[\s\S]*I write joins most days[\s\S]*Not sure they talked/);
-    expect(html).toContain("4 of 5");
-    expect(html).not.toMatch(/>Yes<|Strong yes/); // Their yes or no is not shown to the next interviewer.
+    expect(html).toMatch(/This round:[\s\S]*scope, design/);
+    // The author's name is there as this round's interviewer too, so it is the opinion that is looked for.
+    for (const text of [prompt, html]) expect(text).not.toMatch(/Not sure they talked|Clear about their work|"stars"|\d of 5|feedback on the|>Yes<|Strong yes/);
+    expect(html).not.toMatch(/Earlier interviews<|I write joins most days/);
+    // The same while they write their own review.
+    await db.query("update interview_slots set starts_at = now() - interval '3 minutes', ends_at = now() + interval '40 minutes' where interview_id = $1", [two]);
+    expect(await page()).not.toMatch(/Earlier interviews<|Not sure they talked|I write joins most days/);
   });
 
-  it("drafts the next plan again when an earlier round changes, unless it was edited or emailed", async () => {
+  it("suggests what the last interview left out, and drafts nothing again for feedback alone", async () => {
+    const { i, two, finish } = await twoRounds();
+    await finish();
+    const facts = (await contextOf(db, (await loadRound(db, two))!)).facts.filter((f) => f.topic === "open").map((f) => f.text);
+    expect(facts).toEqual(["Who used the tool?", "Not asked in the recruiter screen: Leading", "Left open in the recruiter screen: Writing"]);
+    await advance(two);
+    const drafts = calls("guide").length;
+    await dropSummary(db, i.id);
+    await advance(two);
+    expect(calls("guide")).toHaveLength(drafts);
+  });
+
+  it("drafts the next plan again when an earlier transcript changes, unless it was edited or emailed", async () => {
     const { two, finish } = await twoRounds();
     await advance(two);
     expect(calls("guide")).toHaveLength(1);
@@ -904,12 +920,12 @@ describe("each round builds on the ones before it", () => {
     expect(calls("guide")).toHaveLength(2);
     const [first] = await roundsOf(db, app(5));
     await savePlan(db, "i2", { plan: JSON.stringify([topic("Mine", "My question?")]), forEveryone: false });
-    await dropSummary(db, first.i.id);
+    await transcriptChanged(db, first.i.id);
     await advance(two);
     expect(calls("guide")).toHaveLength(2);
     await db.query("update interviews set guide = guide - 'edited_at' where id = $1", [two]);
     await db.query("insert into interview_steps (interview_id, step, tries, tried_at, done_at) values ($1, 'guide_email', 1, now(), now())", [two]);
-    await dropSummary(db, first.i.id);
+    await transcriptChanged(db, first.i.id);
     await advance(two);
     expect(calls("guide")).toHaveLength(2);
   });
@@ -919,7 +935,7 @@ describe("each round builds on the ones before it", () => {
     await advance(two);
     const emailed = () => db.query("select 1 from messages where dedupe_key = $1", [`interview-guide:${two}`]);
     await db.query("update interview_slots set starts_at = now() + interval '20 hours', ends_at = now() + interval '21 hours' where interview_id = $1", [two]);
-    await dropSummary(db, i.id);
+    await transcriptChanged(db, i.id);
     expect(await page()).toContain("Claude is updating this plan");
     claude.guide = new Error("overloaded");
     for (let n = 0; n < 2; n++) {
@@ -961,42 +977,35 @@ describe("each round builds on the ones before it", () => {
     await expect(savePlan(db, "i2", { plan: JSON.stringify(unmarked), forEveryone: true })).rejects.toThrow("only about this candidate");
   });
 
-  it("keeps ratings and names out of the sample questions", async () => {
-    const past = { round: 1, name: "Recruiter Screen", interviewer: "Dana Ellis", topics: [{ topic: "SQL", question: "", shown: null, answer: null, note: "", stars: 2, planned: true }], open_questions: [], feedback: "Weak on joins." };
+  it("names only the topic in the sample questions", async () => {
+    const past = { round: 1, name: "Recruiter Screen", topics: [{ topic: "SQL", question: "", shown: "none" as const, answer: null, note: "Thin", planned: true }], open_questions: [] };
     const job = await jobOf(db, app(5));
     const facts = factsFor(job, { screening: null, research: null }, [past], 2);
-    expect(facts.map(({ text }) => text)).toContain("Rated 2 of 5 in the recruiter screen: SQL");
     const { questions } = await writeGuide(job, facts, { round: 2, earlier: [past] });
     const asked = questions.map(({ title, question }) => `${title} ${question}`).join("\n");
     expect(asked).toContain("SQL");
-    expect(asked).not.toMatch(/Rated|of 5|Dana|feedback|recruiter screen/i);
+    expect(asked).not.toMatch(/left open|thin|recruiter screen/i);
   });
 
-  it("keeps feedback back while its wording is checked, and personal remarks for good", async () => {
-    const { finish } = await twoRounds({ notes: "Clear about SQL. He is young and energetic." });
-    await finish();
-    expect(earlierThan(await roundsOf(db, app(5)), 2)[0]).toMatchObject({ feedback: null, topics: [{ stars: null }, {}, {}] });
-    await settleFeedback(db, (await roundsOf(db, app(5)))[0].i.interviewer_token, { notes: "Clear about SQL. He is young and energetic.", reason: "It is meant kindly" });
-    const [past] = earlierThan(await roundsOf(db, app(5)), 2);
-    expect(past.feedback).toContain("Clear about SQL.");
-    expect(past.feedback).not.toMatch(/young/);
-  });
-
-  it("marks a made-up review for people, but does not tell Claude", async () => {
+  it("uses the sample transcript of a made-up interview, marks it for people and does not tell Claude", async () => {
     const { i, two, finish } = await twoRounds();
     await finish();
-    await advance(two);
-    const label = /What [\s\S]{0,60} wrote <span[^>]*>Mocked<\/span>/;
-    expect(await page()).toMatch(/What [\s\S]{0,60} wrote /);
+    const label = /Who used the tool\?/;
+    const mocked = /Mocked<\/span><p>Who used the tool\?/;
+    await db.query("update interviews set guide = $2 where id = $1", [two, JSON.stringify({ questions: [topic("Mine", "My question?")], model: "m", is_mock: false })]);
+    expect(await page()).toMatch(label);
+    expect(await page()).not.toMatch(mocked);
+    // A stand-in for a real interview is another conversation, so nothing is taken from it.
+    await db.query("update transcripts set is_mock = true where interview_id = $1", [i.id]);
     expect(await page()).not.toMatch(label);
     await db.query("update feedback set bias_check = $2 where interview_id = $1", [i.id, JSON.stringify({ flags: [], model: "sample", is_mock: true, summary: "", compared: "nothing" })]);
-    expect(await page()).toMatch(label);
+    expect(await page()).toMatch(mocked);
     expect(renderToStaticMarkup((await roundCards(app(5)))[1])).toMatch(/Review by [\s\S]{0,60}<span[^>]*>Mocked<\/span>/);
     const own = (await loadRound(db, i.id))!;
     expect(renderToStaticMarkup(createElement(InterviewerPage, { round: own, ...(await contextOf(db, own)) }))).toMatch(/Your review <span[^>]*>Mocked<\/span>/);
-    await dropSummary(db, i.id);
+    await transcriptChanged(db, i.id);
     await advance(two);
-    expect(calls("guide").at(-1)![0].prompt).toContain("Not sure they talked to the users");
+    expect(calls("guide").at(-1)![0].prompt).toContain("Who used the tool?");
     expect(calls("guide").at(-1)![0].prompt).not.toMatch(/is_mock|sample/i);
   });
 
@@ -1007,7 +1016,9 @@ describe("each round builds on the ones before it", () => {
     const said = (evidence: string) => ({ open_questions: [], topics: [shown("SQL", evidence)] });
     expect(earlierThan([past(1, null)], 2)).toEqual([]);
     expect(earlierThan([past(1, null, { transcript: { is_mock: true, analysis: said("strong") } })], 2)).toEqual([]);
-    expect(leftOpen(earlierThan([past(1, said("none"))], 2))).toEqual(["Asked in the recruiter screen, but the answer did not show it: SQL"]);
+    expect(leftOpen(earlierThan([past(1, said("none"))], 2))).toEqual([{ text: "Left open in the recruiter screen: SQL" }]);
+    // Nobody planned topics, so they are the job's requirements. Those are on the list anyway.
+    expect(leftOpen(earlierThan([past(1, { ...said("not_asked"), open_questions: ["Which tools?"] }, { guide: null })], 2))).toEqual([{ text: "Which tools?" }]);
     expect(leftOpen(earlierThan([past(1, said("none")), past(2, said("strong"))], 3))).toEqual([]);
     expect(earlierThan([past(2, said("none"))], 2)).toEqual([]);
   });
@@ -1107,7 +1118,7 @@ describe("an interview that is being arranged", () => {
     expect(calls("guide")).toHaveLength(1);
   });
 
-  it("is drafted again when an earlier round changes", async () => {
+  it("is drafted again when an earlier transcript changes", async () => {
     await settings(3);
     const { i } = await startsIn(-50);
     await submitFeedback(db, i.interviewer_token, { recommendation: "hire", notes: GOOD });
@@ -1115,7 +1126,7 @@ describe("an interview that is being arranged", () => {
     const two = (await openInterview(db, app(5)))!;
     const drafted = async () => { const before = calls("guide").length; await runInterviewJobs(); return calls("guide").length - before; };
     expect([await drafted(), await drafted()]).toEqual([1, 0]);
-    await dropSummary(db, i.id);
+    await transcriptChanged(db, i.id);
     expect((await loadRound(db, two))!.guide).toMatchObject({ outdated: true });
     expect(await card(2)).toMatch(/Claude is updating these questions[\s\S]*<ol/);
     expect([await drafted(), await drafted()]).toEqual([1, 0]);
@@ -1142,7 +1153,8 @@ describe("an interview that is being arranged", () => {
     expect((await loadRound(db, extra!))!.i).toMatchObject({ round: 2, interviewer_id: i.interviewer_id, status: "awaiting_candidate" });
     expect(await panel()).not.toMatch(/Send [^<]*&#x27;s times/);
     await advance(extra!);
-    expect(calls("guide").at(-1)![0].prompt).toContain("earlier_interviews");
+    // There is no transcript, and what the interviewer wrote is never passed on.
+    expect(calls("guide").at(-1)![0].prompt).not.toContain(GOOD);
     // The extra round is over and Claude suggests an offer. A page from before that still has the button.
     await db.query("update interviews set status = 'completed', decision_summary = '{\"action\": \"offer\"}' where id = $1", [extra]);
     for (const extraAfter of [i.id, extra!]) expect(await openInterview(db, app(5), { extraAfter })).toBeNull();

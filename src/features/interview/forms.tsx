@@ -1,6 +1,7 @@
 "use client";
 
 import { startTransition, useActionState, useEffect, useRef, useState } from "react";
+import { MockLabel } from "@/components/panel";
 import { Icon } from "@/features/dashboard/icons";
 import type { FormState } from "./actions";
 import type { Planned } from "./analysis";
@@ -89,7 +90,7 @@ export function PlanForm({ action, questions, suggestions, max, source, children
             <ul className={s.suggestions}>
               {open.slice(0, all ? undefined : 5).map((fact) => (
                 <li key={fact.id}>
-                  <div>{fact.topic !== "requirement" && <span className={s.chip} data-topic={fact.topic}>{TOPIC_LABELS[fact.topic]}</span>}<p>{fact.text}</p></div>
+                  <div>{fact.topic !== "requirement" && <span className={s.chip} data-topic={fact.topic}>{TOPIC_LABELS[fact.topic]}</span>}{fact.is_mock && <> <MockLabel /></>}<p>{fact.text}</p></div>
                   <button type="button" aria-label={`Add: ${fact.text}`} disabled={rows.length >= max}
                     onClick={() => add({ title: fact.topic === "requirement" ? shorten(fact.text) : "", question: "", topic: fact.topic, about: fact.text, listen_for: "" })}><Icon name="plus" size={16} /></button>
                 </li>
