@@ -919,7 +919,11 @@ describe("pages", () => {
   it("shows each step to the right person", async () => {
     expect(await panel(3)).toContain("Send interview times");
     const i = await offered();
-    expect((await candidatePage(i)).match(/aria-label="[^"]*, free /g)!.length).toBeGreaterThan(3);
+    // Every free day of the first week. How many that is depends on holidays and the time of day.
+    const now = new Date();
+    const free = (await openTimes(db, i)).soon.filter((b) => weekAfter(now, b.start, NY) === 1);
+    expect(free.length).toBeGreaterThan(0);
+    expect((await candidatePage(i)).match(/aria-label="[^"]*, free /g)).toHaveLength(free.length);
     expect(await interviewerPage(i)).toContain("Nothing is waiting");
     claudeSays({ quote: "<b>10 to 12</b>", ok: [w({ from: day(8), to: day(8), start: "10:00", end: "12:00" })] });
     await asks(i, "<b>10 to 12</b> please");
