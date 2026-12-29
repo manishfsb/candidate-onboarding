@@ -17,6 +17,19 @@ export function termsEmail(input: { manager: string; candidate: string; job: str
   });
 }
 
+/** `drafted`: they filled in the letter and only have to approve it. */
+export function remindTermsEmail(input: { manager: string; candidate: string; job: string; token: string; drafted: boolean; until: string }) {
+  const { manager, candidate, job, token, drafted, until } = input;
+  return compose({
+    subject: `Reminder: ${candidate}'s offer is waiting for you`,
+    name: manager,
+    before: [drafted ? `You filled in the offer letter for ${candidate}, for the ${job} role. It goes out as soon as you approve it.`
+      : `${candidate} is ready for an offer for the ${job} role. Please confirm the terms. It takes a few minutes.`],
+    button: { label: "Open the offer letter", url: termsLink(token) },
+    after: ["If you are away, tell the recruiter, and they will ask someone else.", `This link is private and works until ${until}.`],
+  });
+}
+
 export function offerEmail(input: { candidate: string; job: string; token: string; signBy: string }) {
   const { candidate, job, token, signBy } = input;
   return compose({

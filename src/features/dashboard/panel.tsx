@@ -204,7 +204,7 @@ function ContactLinks({ profile, applicationId }: { profile: Profile; applicatio
 }
 
 /** The parts of the profile that belong to each stage, in the order of the visits. */
-function stageContents(visits: StageVisit[], profile: Profile, unbooked: boolean, { screening, research, interviews, scheduling, offer, onboarding }: Omit<Slots, "applicationId">): StageContent[] {
+function stageContents(visits: StageVisit[], profile: Profile, unbooked: boolean, { screening, research, interviews, summary, scheduling, offer, onboarding }: Omit<Slots, "applicationId">): StageContent[] {
   const review = <>{screening}{research}</>;
   const current = currentIndex(visits);
   // A first interview that is being arranged has its own stage above the current one. Otherwise the current one arranges it.
@@ -226,7 +226,10 @@ function stageContents(visits: StageVisit[], profile: Profile, unbooked: boolean
     if (stage === "onboarding" || stage === "onboarded") return onboarding;
     return null;
   };
+  const held = visits.filter(({ round, upcoming }) => round !== undefined && !upcoming); // the latest one first
+  const lastRound = visits.indexOf(held.find(({ round }) => round === summary?.round) ?? held[0]);
   return visits.map((visit, index) => {
+    const letter = index === current && visit.stage !== "offer" && offer?.draft;
     const own = ownOf(visit, index);
     const now = index === arranging && scheduling?.now;
     const past = [...homes].filter(([, home]) => home === index).map(([round]) => scheduling!.past[round]);
@@ -237,7 +240,7 @@ function stageContents(visits: StageVisit[], profile: Profile, unbooked: boolean
       cards: visit.stage === "applied" ? <>{!wasScreened && review}<Background profile={profile}/></>
         : visit.stage === "screened" || visit.stage === "shortlisted" ? review
         // Every interview is finished, but not everyone said a strong yes, so there is no Offer stage yet.
-        : index === current && visit.stage !== "offer" && offer?.draft ? <section><h2>Offer letter</h2>{offer.draft}</section> : undefined,
+        : (summary && index === lastRound) || letter ? <>{index === lastRound && summary?.card}{letter && <section><h2>Offer letter</h2>{letter}</section>}</> : undefined,
     };
   });
 }
@@ -250,6 +253,8 @@ interface Slots {
   research?: React.ReactNode;
   /** Phase 4's feedback and notes for each interview round. */
   interviews?: Record<number, React.ReactNode>;
+  /** Phase 4's comparison of all finished rounds, for the stage of the latest one. */
+  summary?: { round: number; card: React.ReactNode } | null;
   /** Phase 3's controls for the current stage, and the messages about earlier rounds. */
   scheduling?: SchedulingParts;
   /** Phase 5's letter: being written, sent and signed. */
@@ -258,7 +263,7 @@ interface Slots {
   onboarding?: React.ReactNode;
 }
 
-export async function ProfilePanel({ applicationId, screening, research, interviews, scheduling, offer, onboarding }: Slots) {
+export async function ProfilePanel({ applicationId, screening, research, interviews, summary, scheduling, offer, onboarding }: Slots) {
   const db = await getDb();
   const [profile] = await db.query<Profile>(
     `with peers as (
@@ -308,6 +313,6 @@ export async function ProfilePanel({ applicationId, screening, research, intervi
     <ContactLinks profile={profile} applicationId={applicationId}/>
     <StatusForm key={applicationId} applicationId={applicationId} status={profile.status}/>
     <HiringStages key={`stages-${applicationId}`} visits={visits}
-      contents={stageContents(visits, profile, rounds.some(({ status }) => status.startsWith("awaiting")), { screening, research, interviews, scheduling, offer, onboarding })}/>
+      contents={stageContents(visits, profile, rounds.some(({ status }) => status.startsWith("awaiting")), { screening, research, interviews, summary, scheduling, offer, onboarding })}/>
   </>;
 }

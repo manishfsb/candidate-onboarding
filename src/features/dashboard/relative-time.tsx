@@ -2,7 +2,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { ageOf, agoText, untilText } from "./relative";
+import { ageOf, agoText, leftText, untilText } from "./relative";
 
 const MINUTE = 60_000;
 
@@ -16,7 +16,7 @@ function subscribe(onChange: () => void) {
   };
 }
 
-const TEXT: Record<"ago" | "until" | "age", (at: Date, now: Date, end?: Date) => string> = { ago: agoText, until: untilText, age: ageOf };
+const TEXT: Record<"ago" | "until" | "age" | "left", (at: Date, now: Date, end?: Date) => string> = { ago: agoText, until: untilText, age: ageOf, left: leftText };
 
 /** The current minute, kept up to date while the page is open. `loaded` is the server's clock, for the first render. */
 export function useNow(loaded: Date) {

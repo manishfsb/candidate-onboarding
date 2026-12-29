@@ -172,18 +172,21 @@ export function findNeeds(p: Facts, now: Date): Need[] {
     });
   }
 
-  function offer({ status, terms, has_letter, created_at, sent_at }: NonNullable<Facts["offer"]>) {
+  function offer({ status, terms, has_letter, created_at, sent_at, reminded_at }: NonNullable<Facts["offer"]>) {
     if (status === "draft") {
       const request = terms.request;
-      if (has_letter) { if (waited(created_at)) add({
-        kind: "offer_draft", group: "you", since: created_at, section: "offer", text: "The offer letter is written, but nobody has approved it.", suggestion: "Read it and approve it, or ask the hiring manager to." }); }
-      else if (request) {
+      if (request) {
+        // Someone who changed the letter just now is working on it.
+        const since = has_letter ? last([request.sent_at, created_at]) : new Date(request.sent_at);
         const closed = hours(request.sent_at) >= offerConfig.linkDays * 24;
-        if (waited(request.sent_at)) add({
-          kind: "offer_terms", group: closed ? "you" : "others", since: new Date(request.sent_at), section: "offer",
-          text: closed ? `${request.name} never filled in the offer terms, and their link has stopped working.` : `${request.name} has not filled in the offer terms.`,
-          suggestion: closed ? "Send them a new link, or fill in the letter yourself." : `Remind ${request.name}, or fill in the letter yourself.` });
-      }
+        const ignored = reminded_at && waited(reminded_at);
+        const missing = has_letter ? "has not approved the offer letter" : "has not filled in the offer terms";
+        if (closed || waited(since)) add({
+          kind: "offer_terms", group: closed || ignored ? "you" : "others", since, section: "offer", reminded: reminded_at ?? undefined,
+          text: `${request.name} ${missing}${closed ? ", and their link has stopped working" : ""}.`,
+          suggestion: closed || ignored ? "Ask someone else, or do it yourself on the profile." : reminded_at ? "Give them today to answer the reminder." : "Nothing yet. A reminder goes out by itself." });
+      } else if (has_letter && waited(created_at)) add({
+        kind: "offer_draft", group: "you", since: created_at, section: "offer", text: "The offer letter is written, but nobody has approved it.", suggestion: "Read it and approve it, or ask the hiring manager to." });
     }
     if (status === "sent" && sent_at) {
       const { signBy } = deadlines(sent_at, terms.start_date!);

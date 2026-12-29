@@ -41,7 +41,20 @@
 .consent { display: flex; gap: 10px; align-items: flex-start; }
 .stack .consent { font-weight: 400; cursor: pointer; }
 .consent input { flex: none; margin-top: 2px; width: 18px; height: 18px; accent-color: var(--blue); }
-.ask { border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 20px; }
+.ask { display: grid; gap: 14px; margin-bottom: 18px; }
+.status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.status > span { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--sub); }
+.status > .asked { color: #7052bb; }
+.status > [data-problem], .status > .told[data-problem] { color: #a32219; background: #fff0ed; }
+.status > .told { font-weight: 600; padding: 4px 10px; border-radius: 8px; color: #086448; background: #e4f8f1; }
+.told small { font-weight: 400; font-size: 12px; }
+.other summary {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 13px; border: 1px solid var(--line); border-radius: 8px;
+  font-size: 13px; font-weight: 600; color: var(--blue); cursor: pointer; list-style: none;
+}
+.other summary::-webkit-details-marker { display: none; }
+.other summary:hover { background: #edf2ff; }
+.other form { margin-top: 14px; }
 .buttons button {
   padding: 11px 18px; min-height: 44px; border-radius: 8px; font-size: 14px;
   font-weight: 620; cursor: pointer;
@@ -49,6 +62,8 @@
 .primary { background: var(--blue); color: white; }
 .primary:enabled:hover { background: #1d3ca4; }
 .danger { background: #a52b24; color: white; }
+.buttons .quiet { padding: 0; min-height: 0; color: #a52b24; background: none; font-size: 13px; }
+.quiet:hover { text-decoration: underline; }
 .buttons button:disabled { opacity: .6; cursor: wait; }
 .review { grid-template-columns: minmax(0, 1.5fr) minmax(290px, 1fr); align-items: start; gap: 24px; }
 .paper {

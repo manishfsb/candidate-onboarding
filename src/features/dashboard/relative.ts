@@ -20,6 +20,14 @@ export function agoText(at: Date, now: Date): string {
   return `${minutes < 60 ? count(minutes, "minute") : ageOf(at, now)} ago`;
 }
 
+/** What is left of a deadline: "13d 23h", "5h 10m", "20m", and "expired" */
+export function leftText(at: Date, now: Date): string {
+  const minutes = Math.ceil((at.getTime() - now.getTime()) / MINUTE);
+  if (minutes <= 0) return "expired";
+  const [days, hours] = [Math.floor(minutes / 1440), Math.floor((minutes % 1440) / 60)];
+  return (days ? [`${days}d`, hours && `${hours}h`] : [hours && `${hours}h`, minutes % 60 && `${minutes % 60}m`]).filter(Boolean).join(" ");
+}
+
 /** "in 2 days, 4 hours", "in 3 hours, 10 minutes", "in 20 minutes", "now", and "ended" after `end` */
 export function untilText(at: Date, now: Date, end?: Date): string {
   if (end && end <= now) return "ended";

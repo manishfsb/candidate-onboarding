@@ -18,7 +18,7 @@ import { contextOf, InterviewerPage } from "@/features/interview/interviewer-pag
 import { saveNotes, setRecording } from "@/features/interview/notes";
 import { coverageOf } from "@/features/interview/labels";
 import { savePlan } from "@/features/interview/plan";
-import { InterviewPanel, roundCards } from "@/features/interview/panel";
+import { interviewSummary, roundCards } from "@/features/interview/panel";
 import { assumedSpeaker, contains, personalQuestion, personalTopics, turnsOf, whoSaid } from "@/features/interview/quotes";
 import { RecordingNotice } from "@/features/interview/recording-notice";
 import { dropSummary, givenUp, runStep, transcriptChanged, type Steps } from "@/features/interview/steps";
@@ -98,7 +98,7 @@ const page = async () => {
   return renderToStaticMarkup(createElement(InterviewerPage, { round, ...(await contextOf(db, round)) }));
 };
 /** The summary, and the card of every round as it appears next to the hiring stages. */
-const panel = async () => renderToStaticMarkup(await InterviewPanel({ applicationId: app(5) }))
+const panel = async () => renderToStaticMarkup((await interviewSummary(app(5)))?.card)
   + Object.values(await roundCards(app(5))).map((card) => renderToStaticMarkup(card)).join("");
 const agoStep = (step: string, hours: number) =>
   db.query("update interview_steps set done_at = now() - make_interval(hours => $2) where step = $1", [step, hours]);
@@ -393,7 +393,7 @@ describe("the interviewer's plan", () => {
     const card = renderToStaticMarkup(cards[1]);
     for (const text of ["Strong yes", "4 of 5", "Joins every day", "Interview plan"]) expect(card).toContain(text);
     // The feedback is shown once, with its stage. Below the profile there is only the summary of all rounds.
-    const below = renderToStaticMarkup(await InterviewPanel({ applicationId: app(5) }));
+    const below = renderToStaticMarkup((await interviewSummary(app(5)))?.card);
     expect(below).toContain("Interview summary");
     expect(below).not.toContain("Joins every day");
     expect(calls("summary")[0][0].prompt).toContain("Working with SQL 4 of 5");

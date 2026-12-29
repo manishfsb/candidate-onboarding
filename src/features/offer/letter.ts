@@ -86,7 +86,7 @@ export function wording(t: Answers, region: Region): string[] {
   const { benefits, employment, conditions } = sections[region];
   return [
     `Dear ${t.full_name},`,
-    `We are pleased to offer you the position of ${t.job_title} at Niural. Your work location is ${t.work_location}. Your start date is ${t.start_date}, and you will report to ${t.manager_name} (${t.manager_email}).`,
+    `We are pleased to offer you the position of ${t.job_title} at Niural. Your work location is ${t.work_location}. Your start date is ${t.start_date}, and you will report to ${t.manager_name}.`,
     team,
     confidential,
     "Compensation",

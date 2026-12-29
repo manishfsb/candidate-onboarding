@@ -51,8 +51,8 @@ function NextRound({ round, job }: { round: Round; job: Job }) {
   );
 }
 
-/** The decision summary, which compares all finished rounds. */
-export async function InterviewPanel({ applicationId }: { applicationId: string }) {
+/** The decision summary, which compares all finished rounds. It belongs to the stage of the latest one. */
+export async function interviewSummary(applicationId: string): Promise<{ round: number; card: React.ReactNode } | null> {
   const db = await getDb();
   const [rounds, next] = await Promise.all([roundsFor(applicationId), unbookedFor(applicationId)]);
   const finished = rounds.filter((round) => round.i.status === "completed");
@@ -61,13 +61,13 @@ export async function InterviewPanel({ applicationId }: { applicationId: string 
   const disagreements = plainDisagreements(finished, await backgroundOf(db, applicationId));
   const job = await jobOf(db, applicationId);
   const free = latest === rounds.at(-1) && !next && latest.i.application_status === "in_interview";
-  return (
+  return { round: latest.i.round, card: (
     <Panel title="Interview summary">
       <div className={s.panel}>
         <Decision round={latest} finished={finished} disagreements={disagreements} rounds={job.rounds} free={free} />
       </div>
     </Panel>
-  );
+  ) };
 }
 
 function Failed({ round, step, text }: { round: Round; step: StepName; text: string }) {

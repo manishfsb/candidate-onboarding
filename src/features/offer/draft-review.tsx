@@ -21,7 +21,7 @@ export function DraftReview({ offer, post, pdf, action, children }: {
     <LetterView text={offer.letter_text} pdf={pdf}/>
     <div className={s.stack}>
       <h3>Review before sending</h3>
-      <p>To {review.candidate} · {review.recipient}</p>
+      <p>To {review.candidate}</p>
       <p className={s.success}>The letter uses our template and the confirmed terms.</p>
       {warning && <p className={s.warning}>{warning}</p>}
       {review.warning && <p className={s.warning}>{review.warning}</p>}

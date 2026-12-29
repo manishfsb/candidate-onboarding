@@ -1,5 +1,7 @@
 export const offerConfig = {
   linkDays: 14,
+  /** The hiring manager gets one reminder by itself after this. */
+  remindAfterHours: 24,
   /** An email still marked "sending" after this was interrupted. Nobody knows if it arrived. */
   stuckMinutes: 10,
   maxSalary: 999_999_999_999,

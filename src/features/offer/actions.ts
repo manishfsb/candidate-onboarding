@@ -8,7 +8,7 @@ import { requireAdmin } from "@/lib/auth";
 import { getDb, type Db } from "@/lib/db";
 import { TransitionError } from "@/lib/status";
 import { Terms } from "./letter";
-import { OfferEmail, OfferError, approve, deliver, readRequest, releaseStuck, requestTerms, revokeRequest, saveDraft, sign, withdraw } from "./service";
+import { OfferEmail, OfferError, approve, deliver, hiringManager, lookup, readRequest, releaseStuck, requestTerms, revokeRequest, saveDraft, sign, withdraw } from "./service";
 
 function message(error: unknown) {
   if (error instanceof OfferError || error instanceof TransitionError) return error.message;
@@ -28,7 +28,9 @@ async function run(db: Db, id: string, revision: string, form: FormData, link?: 
     await saveDraft(db, id, revision, Terms.parse({ ...Object.fromEntries(form), base_salary: Number(raw) }), link);
   } else if (intent === "ask") {
     try {
-      await requestTerms(db, id, { manager_name: String(form.get("manager_name")), manager_email: String(form.get("manager_email")) });
+      // Without a name, the button is for the hiring manager we already know.
+      const known = form.has("manager_name") ? undefined : await hiringManager(db, id, (await lookup(db, id)).offer);
+      await requestTerms(db, id, { manager_name: known?.name ?? String(form.get("manager_name") ?? ""), manager_email: known?.email ?? String(form.get("manager_email") ?? "") });
     } catch (error) {
       if (error instanceof OfferError || error instanceof z.ZodError) throw error;
       return "The email could not be sent. Try again.";

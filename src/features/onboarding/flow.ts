@@ -300,7 +300,7 @@ export async function linkAccount(db: Db, id: string, email: string, by: string)
   const result = await join(db, id, user);
   if (result === "taken") throw new OnboardingError("That Slack account already belongs to another active application.");
   if (result === "already") throw new OnboardingError("This changed in the meantime. Refresh the page.");
-  await tellHr(db, `slack-linked:${id}:${user}`, `${by} linked ${h.name} to the Slack account ${email}. The invite went to ${h.row.invited_email}.`, id);
+  await tellHr(db, `slack-linked:${id}:${user}`, `${by} linked ${h.name} to a Slack account with a different address than the invite.`, id);
 }
 
 export async function recordCheck(db: Db, id: string, input: { check: OnboardingCheck; result: Result; note: string; by: string }) {

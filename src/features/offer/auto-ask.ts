@@ -28,3 +28,11 @@ export async function askHiringManager(db: Db, interviewId: string, applicationI
     await requestTerms(db, applicationId, { manager_name: last.name, manager_email: last.email });
   });
 }
+
+/** True right after the last strong yes, until the timed job has sent the email. After a few minutes a person can do it. */
+export async function asksSoon(db: Db, applicationId: string): Promise<boolean> {
+  const [due] = await db.query(
+    `select 1 from applications a ${stageJoins}
+     where a.id = $1 and won.at > now() - interval '5 minutes' and not exists (select 1 from offers o where o.application_id = a.id and o.created_at >= won.at)`, [applicationId]);
+  return Boolean(due);
+}
