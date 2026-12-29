@@ -161,7 +161,10 @@ describe("navigation", () => {
     expect(html).toContain('href="/admin"');
     expect(html).toContain('href="/admin/candidates"');
     expect(html).not.toMatch(/notifications/i);
-    expect(html).not.toContain('href="/careers"');
+    // The only way out is the careers page, in its own tab.
+    const outside = [...html.matchAll(/<a [^>]*href="(?!\/admin)[^>]*>/g)].map(([tag]) => tag);
+    expect(outside).toHaveLength(1);
+    expect(outside[0]).toMatch(/href="\/careers" target="_blank"/);
   });
 });
 
