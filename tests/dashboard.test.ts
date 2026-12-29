@@ -76,7 +76,7 @@ const ids = async (params: SearchParams) => (await listCandidates(params)).rows.
 describe("dashboard navigation", () => {
   it("places Show more after the fourth role only when more jobs are available", async () => {
     const roles = await listRoles();
-    const nav = (count: number) => renderToStaticMarkup(createElement(AdminNavigation, { roles: roles.slice(0, count) }));
+    const nav = (count: number) => renderToStaticMarkup(createElement(AdminNavigation, { roles: roles.slice(0, count), user: "Dana" }));
     const [jobs, afterJobs] = nav(5).split('id="your-jobs"')[1].split("</nav>");
     expect(jobs.match(/href="\/admin\/candidates\?role=/g)).toHaveLength(4);
     expect(afterJobs).toMatch(/^<button[^>]*aria-controls="your-jobs"[^>]*><span>Show more<\/span>/);
@@ -190,12 +190,12 @@ describe("dashboard navigation", () => {
   it("shows the home summary, job shortcuts and confirmed interviews", async () => {
     const home = renderToStaticMarkup(await Home());
     const nav = renderToStaticMarkup(await AdminLayout({children: null}));
-    for (const label of ["Home", "Events", "Create job", "Your jobs", "Insights", "Settings", "admin"]) {
+    for (const label of ["Home", "Events", "Create job", "Your jobs", "Insights", "Settings", "<strong>Dana</strong>"]) {
       expect(nav).toContain(label);
     }
     expect(nav).toMatch(/<a href="\/careers" target="_blank"[^>]*aria-label="Careers page \(opens in a new tab\)"/);
     expect(nav).not.toMatch(/View careers|Running as mocks/);
-    expect(home).toContain("Hi, admin");
+    expect(home).toContain("Hi, Dana");
     expect(home).toContain("Recent activity");
     expect(home).toContain('href="/admin/activity"');
     expect(home).toMatch(/<time[^>]*>in \d+ (day|hour|minute)/);

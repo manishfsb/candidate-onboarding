@@ -11,9 +11,7 @@ import { changeStatus } from "@/features/dashboard/actions";
 import { contextOf, InterviewerPage } from "@/features/interview/interviewer-page";
 import { joinLink } from "@/features/interview/join";
 import { roundsOf } from "@/features/interview/store";
-import { recruitingInbox } from "@/features/needs-you/digest";
 import { signIn } from "@/features/signin/actions";
-import { listPeople, roleOf } from "@/features/signin/people";
 import { isAdmin, newSession, profileOf, requireAdmin, SESSION_COOKIE, type Profile } from "@/lib/auth";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import { proxy } from "@/proxy";
@@ -27,7 +25,6 @@ vi.mock("next/navigation", () => ({
 const sent = vi.hoisted(() => ({ headers: new Headers() }));
 const jar = vi.hoisted(() => ({ set: vi.fn(), delete: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => sent.headers, cookies: async () => jar }));
-vi.mock("@/features/needs-you/digest", async (original) => ({ ...(await original<object>()), recruitingInbox: vi.fn() }));
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [RACHEL, MARCUS, DANA] = [1, 2, 3].map(uuid);
@@ -157,17 +154,15 @@ describe("choosing a profile", () => {
   it("shows only a picture for each person above the password", async () => {
     const html = renderToStaticMarkup(await LoginPage({ searchParams: Promise.resolve({}) }));
     for (const gone of ["Demo sign-in", "Looking for a job", "/careers"]) expect(html).not.toContain(gone);
-    const [admin, dana, rachel, marcus] = ["Admin", "Dana", "Rachel", "Marcus"].map((name) => html.indexOf(`<strong>${name}</strong>`));
-    expect([admin, dana, rachel, marcus].every((at) => at > 0)).toBe(true);
-    expect([admin, dana, rachel, marcus]).toEqual([admin, dana, rachel, marcus].toSorted((a, b) => a - b));
+    const tiles = [...html.matchAll(/<strong>(.*?)<\/strong><small>(.*?)<\/small>/g)].map(([, name, job]) => [name, job]);
+    expect(tiles).toEqual([["Dana", "Admin/recruiter"], ["Rachel", "Technical interviewer"], ["Marcus", "Hiring manager"]]);
     expect(html).not.toContain("@example.com");
-    // A picture of each person, and the plain symbol for the shared account.
     for (const id of [DANA, RACHEL, MARCUS]) expect(html).toMatch(new RegExp(`value="${id}"/><svg[^>]*viewBox="0 0 40 40"`));
   });
 
-  it("still offers the admin account when the database does not answer", async () => {
+  it("still offers Dana when the database does not answer", async () => {
     vi.stubGlobal("__db", Promise.reject(new Error("down")));
-    expect(renderToStaticMarkup(await LoginPage({ searchParams: Promise.resolve({}) }))).toContain("<strong>Admin</strong>");
+    expect(renderToStaticMarkup(await LoginPage({ searchParams: Promise.resolve({}) }))).toContain("<strong>Dana</strong><small>Admin/recruiter</small>");
   });
 
   it("opens the dashboard for Dana and their own page for the others", async () => {
@@ -177,10 +172,10 @@ describe("choosing a profile", () => {
     expect([dana, rachel]).toEqual([{ id: DANA, role: "recruiter" }, { id: RACHEL, role: "interviewer" }]);
   });
 
-  it("says what to do when the database does not answer, and still opens the admin account", async () => {
+  it("says what to do when the database does not answer, and still opens the dashboard for Dana", async () => {
     vi.stubGlobal("__db", Promise.reject(new Error("down")));
-    expect(await submit(RACHEL)).toEqual({ error: expect.stringContaining("choose Admin"), profile: RACHEL });
-    await expect(submit("admin")).rejects.toThrow("redirect /admin");
+    expect(await submit(RACHEL)).toEqual({ error: expect.stringContaining("choose Dana"), profile: RACHEL });
+    await expect(submit(DANA)).rejects.toThrow("redirect /admin");
   });
 
   it("needs the password and a known person", async () => {
@@ -192,48 +187,6 @@ describe("choosing a profile", () => {
   it("skips the form for someone who is signed in", async () => {
     signedIn(as(RACHEL));
     await expect(LoginPage({ searchParams: Promise.resolve({ next: "/admin" }) })).rejects.toThrow("redirect /my-interviews");
-  });
-});
-
-describe("who the recruiter is, with Google", () => {
-  const roles = async () => {
-    const people = await listPeople(db);
-    return Object.fromEntries(await Promise.all(people.map(async (p) => [p.name.split(" ")[0], await roleOf(p, people)])));
-  };
-  const address = (id: string, email: string) => db.query("update interviewers set email = $2 where id = $1", [id, email]);
-  const nobody = { Dana: "interviewer", Rachel: "interviewer", Marcus: "interviewer" };
-  beforeEach(() => {
-    for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]) vi.stubEnv(key, "x");
-    vi.mocked(recruitingInbox).mockResolvedValue("hiring@gmail.com");
-  });
-
-  it("is the person who uses the recruiting inbox", async () => {
-    await address(DANA, "hiring+dana.ellis@gmail.com");
-    expect(await roles()).toEqual({ ...nobody, Dana: "recruiter" });
-  });
-
-  it("is nobody when no address matches, or when two do", async () => {
-    expect(await roles()).toEqual(nobody);
-    await address(DANA, "hiring+dana@gmail.com");
-    await address(MARCUS, "hiring+marcus@gmail.com");
-    expect(await roles()).toEqual(nobody);
-  });
-
-  it("is nobody because of the demo inbox", async () => {
-    vi.stubEnv("DEMO_INBOX", "hiring@gmail.com");
-    expect(await roles()).toEqual(nobody);
-    vi.stubEnv("DEMO_INBOX", "");
-  });
-
-  it("is nobody when Google does not answer", async () => {
-    await address(DANA, "hiring+dana.ellis@gmail.com");
-    vi.mocked(recruitingInbox).mockRejectedValue(new Error("Google is down"));
-    expect(await roles()).toEqual(nobody);
-  });
-
-  it("does not take the made-up address for the recruiter", async () => {
-    vi.mocked(recruitingInbox).mockResolvedValue("recruiting@example.com");
-    expect(await roles()).toEqual(nobody);
   });
 });
 

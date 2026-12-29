@@ -1,11 +1,11 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { Avatar, Icon } from "@/features/dashboard/icons";
+import { Avatar } from "@/features/dashboard/icons";
 import { signIn } from "./actions";
 import styles from "./sign-in.module.css";
 
-/** One picture to choose. `id` "admin" is the shared account. */
+/** One picture to choose. The first one is chosen at the start. */
 export interface Tile { id: string; name: string; note: string }
 
 export function SignInForm({ next, tiles }: { next: string; tiles: Tile[] }) {
@@ -21,8 +21,8 @@ export function SignInForm({ next, tiles }: { next: string; tiles: Tile[] }) {
       <fieldset className={styles.tiles} aria-label="Profile" key={state?.profile}>
         {tiles.map(({ id, name, note }) => (
           <label key={id}>
-            <input type="radio" name="profile" value={id} defaultChecked={id === (state?.profile ?? "admin")} required />
-            {id === "admin" ? <i><Icon name="user" size={24} /></i> : <Avatar id={id} />}
+            <input type="radio" name="profile" value={id} defaultChecked={id === (state?.profile ?? tiles[0].id)} required />
+            <Avatar id={id} />
             <strong>{name}</strong><small>{note}</small>
           </label>
         ))}
