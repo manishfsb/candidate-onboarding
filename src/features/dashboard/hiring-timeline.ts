@@ -18,6 +18,8 @@ export interface StageVisit {
   stage: ProfileStage;
   /** Only for interview stages. */
   round?: number;
+  /** The interview is being arranged, and the candidate moves here once a time is booked. */
+  upcoming?: true;
   /** Null when the start was never recorded. */
   start: Date | null;
   /** Full days in the stage. Null while it is unknown or the stage was passed at once. */
@@ -25,6 +27,9 @@ export interface StageVisit {
   by: { type: ActorType; name: string } | null;
   note: string | null;
 }
+
+/** The interview that is being arranged comes before the stage the candidate is in. */
+export const currentIndex = (visits: StageVisit[]) => Math.max(0, visits.findIndex(({ upcoming }) => !upcoming));
 
 interface Input {
   history: HistoryEntry[];
@@ -40,8 +45,9 @@ const DAY = 86_400_000;
 const isBucket = (status: Status) => status === "screened" || status === "shortlisted";
 
 /**
- * Every stage the candidate has been in, newest first, with the names used on the board, plus Onboarding. The status
- * history says only "In Interview", so the rounds come from the interviews themselves.
+ * Every stage the candidate has been in, newest first, with the names used on the board, plus Onboarding. A first
+ * interview that is being arranged comes above them. The status history says only "In Interview", so the rounds come
+ * from the interviews themselves.
  */
 export function buildHiringTimeline({ history, rounds, submitted, current, onboarding }: Input): StageVisit[] {
   const steps: { status: Status; start: Date | null; by: StageVisit["by"]; note: string | null }[] =
@@ -91,10 +97,13 @@ export function buildHiringTimeline({ history, rounds, submitted, current, onboa
   if (signed >= 0 && (onboarding || current.status === "offer_signed") && visits[signed + 1]?.stage !== "onboarded")
     visits.splice(signed + 1, 0, { stage: "onboarding", start: visits[signed].start, by: null, note: null });
 
-  return visits.map((visit, index) => {
+  const past = visits.map((visit, index): StageVisit => {
     const next = visits[index + 1]?.start;
     if (index === visits.length - 1) return { ...visit, days: current.days };
     const spent = visit.start && next ? next.getTime() - visit.start.getTime() : 0;
     return { ...visit, days: spent > 0 ? Math.floor(spent / DAY) : null };
   }).reverse();
+  // Later rounds are the current stage as soon as they are being arranged. Before the first one, the candidate stays Shortlisted.
+  const next = current.status === "shortlisted" && rounds.find(({ status }) => status.startsWith("awaiting"));
+  return next ? [{ stage: boardStage("in_interview", next.round), round: next.round, upcoming: true, start: null, days: null, by: null, note: null }, ...past] : past;
 }

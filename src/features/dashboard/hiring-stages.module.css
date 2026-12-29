@@ -36,6 +36,11 @@
 .stages :is([data-stage=offer], [data-stage=offer_signed], [data-stage=onboarding], [data-stage=onboarded]) { --tone: #12a56c; }
 .stages [data-stage=rejected] { --tone: #cc6375; }
 .stages [data-stage=withdrawn] { --tone: #7d8596; }
+.stages i[data-upcoming] { background: white; box-shadow: inset 0 0 0 2px var(--tone); }
+.upcoming { display: inline-flex; align-items: center; gap: 5px; border-radius: 6px; padding: 1px 8px; color: #36539a; background: #e8effe; font-size: 12px; font-weight: 550; white-space: nowrap; }
+.when .upcoming svg { opacity: 1; }
+[aria-expanded=true] > .when .upcoming { background: white; }
+.head .upcoming { align-self: center; }
 .what { min-width: 0; }
 .what strong { display: block; font-weight: 600; }
 .note { display: block; margin-top: 1px; overflow: hidden; color: var(--sub); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
