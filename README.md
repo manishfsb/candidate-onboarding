@@ -17,7 +17,7 @@ npm run dev
 There are two separate areas:
 
 - **Hiring dashboard:** http://localhost:3000. Choose who to be and enter your `ADMIN_PASSWORD`. It stays closed until that is set. Admin and Dana, the recruiter, open the full dashboard. Rachel and Marcus open a page with only their own interviews: what waits for them, what is booked with suggested questions, and what is done. This is a demo sign-in: everyone shares one password, so it does not prove who someone is. A sign-in lasts 12 hours, or 30 days with "Remember me". Changing the password signs everyone out. The Google button is a placeholder and says so when clicked.
-- **Careers pages:** http://localhost:3000/careers. Open to everyone, with no links to the dashboard. The sign-in page links here.
+- **Careers pages:** http://localhost:3000/careers. Open to everyone, with no links to the dashboard.
 
 Useful to know:
 

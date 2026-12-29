@@ -18,8 +18,7 @@ export function SignInForm({ next, tiles }: { next: string; tiles: Tile[] }) {
       <input type="hidden" name="next" value={next} />
       {/* Password managers save the password under this name. */}
       <input type="text" autoComplete="username" defaultValue="admin" hidden />
-      <fieldset className={styles.tiles} key={state?.profile}>
-        <legend>Demo sign-in: choose who to be</legend>
+      <fieldset className={styles.tiles} aria-label="Profile" key={state?.profile}>
         {tiles.map(({ id, name, note }) => (
           <label key={id}>
             <input type="radio" name="profile" value={id} defaultChecked={id === (state?.profile ?? "admin")} required />
