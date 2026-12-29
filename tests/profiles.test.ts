@@ -154,9 +154,9 @@ describe("an interviewer and the dashboard", () => {
 });
 
 describe("choosing a profile", () => {
-  it("shows a picture for each person and says that it is a demo", async () => {
+  it("shows only a picture for each person above the password", async () => {
     const html = renderToStaticMarkup(await LoginPage({ searchParams: Promise.resolve({}) }));
-    expect(html).toContain("Demo sign-in");
+    for (const gone of ["Demo sign-in", "Looking for a job", "/careers"]) expect(html).not.toContain(gone);
     const [admin, dana, rachel, marcus] = ["Admin", "Dana", "Rachel", "Marcus"].map((name) => html.indexOf(`<strong>${name}</strong>`));
     expect([admin, dana, rachel, marcus].every((at) => at > 0)).toBe(true);
     expect([admin, dana, rachel, marcus]).toEqual([admin, dana, rachel, marcus].toSorted((a, b) => a - b));
