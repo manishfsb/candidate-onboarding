@@ -102,7 +102,7 @@ test("each link opens only its own letter, and only while it works", async () =>
   const current = async () => (await lookup(db, id)).offer;
   const read = async (response: Response) => pages(Buffer.from(await response.arrayBuffer())).join("");
 
-  await requestTerms(db, id, form({ manager_name: "Marcus Lee", manager_email: "marcus@example.com" }));
+  await requestTerms(db, id, { manager_name: "Marcus Lee", manager_email: "marcus@example.com" });
   const waiting = await current();
   const token = waiting.terms.request!.token;
   expect((await manager(token)).status).toBe(404); // no letter yet
@@ -200,7 +200,7 @@ test("the hiring manager's signed copy leaves out the IP address and fingerprint
   vi.stubGlobal("__db", Promise.resolve(db));
   await migrate(db);
   await seedDemo(db);
-  await requestTerms(db, id, form({ manager_name: "Marcus Lee", manager_email: "marcus@example.com" }));
+  await requestTerms(db, id, { manager_name: "Marcus Lee", manager_email: "marcus@example.com" });
   const waiting = (await lookup(db, id)).offer;
   const draft = await saveDraft(db, id, waiting.id, terms, waiting.terms.request!.token);
   await approve(db, id, draft, form({ reviewer: "Marcus Lee", confirmed: "on" }));

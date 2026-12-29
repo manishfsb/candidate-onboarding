@@ -1,3 +1,4 @@
+import { askHiringManager } from "@/features/offer/auto-ask";
 import { deliver } from "@/features/scheduling/deliver";
 import { dbJson } from "@/features/screening/json";
 import { explainAiError } from "@/features/screening/errors";
@@ -122,6 +123,7 @@ async function after(db: Db, interviewId: string) {
   round = (await loadRound(db, interviewId))!;
 
   await Promise.all([analyseNotes(db, round), checkNotes(db, round)]);
+  if (done) await askHiringManager(db, i.id, i.application_id);
   await tellReady(db, (await loadRound(db, interviewId))!);
   if (done) await summarise(db, (await loadRound(db, interviewId))!);
 }

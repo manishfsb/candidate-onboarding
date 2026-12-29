@@ -349,7 +349,7 @@ test("the hiring manager gets an email, confirms the terms, sees the letter and 
   const current = async () => (await lookup(db, id)).offer;
   const gone = /no longer available/;
 
-  await expect(requestTerms(db, id.slice(0, -1) + "5", form(manager))).rejects.toThrow(/every interview/);
+  await expect(requestTerms(db, id.slice(0, -1) + "5", manager)).rejects.toThrow(/every interview/);
   await expect(manage(id, "", form({ intent: "ask", manager_name: "Dana Ellis", manager_email: "nope" }))).resolves.toMatch(/manager email/);
   expect(await current()).toBeUndefined();
   await expect(manage(id, "", form({ intent: "ask", ...manager }))).resolves.toBe("");

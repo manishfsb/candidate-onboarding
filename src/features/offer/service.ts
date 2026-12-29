@@ -86,9 +86,16 @@ function checkLink(offer: Offer | undefined, link?: string) {
   if (link !== undefined && !linkWorks(offer?.terms.request, link)) throw new OfferError(linkGone);
 }
 
+const askedKey = (request: TermsRequest) => "offer-terms:" + sha256(request.token);
+/** What became of the email with the hiring manager's link. Null when there never was one. */
+export async function askedDelivery(db: Db, request: TermsRequest): Promise<string | null> {
+  const [email] = await db.query<{ status: string }>(`select ${messageStatus("m")} as status from messages m where dedupe_key=$1`, [askedKey(request)]);
+  return email?.status ?? null;
+}
+
 /** Emails the hiring manager a private link to the form. Asking again replaces the link. */
-export async function requestTerms(db: Db, id: string, form: FormData) {
-  const { manager_name, manager_email } = Manager.parse(Object.fromEntries(form));
+export async function requestTerms(db: Db, id: string, manager: z.input<typeof Manager>) {
+  const { manager_name, manager_email } = Manager.parse(manager);
   const request: TermsRequest = { token: newToken(), name: manager_name, email: manager_email, sent_at: new Date().toISOString() };
   const person = await db.tx(async t => {
     const { person, offer } = await lookup(t, id, true);
@@ -99,7 +106,7 @@ export async function requestTerms(db: Db, id: string, form: FormData) {
     return person;
   });
   await sendEmail({
-    applicationId: id, dedupeKey: "offer-terms:" + sha256(request.token), to: request.email,
+    applicationId: id, dedupeKey: askedKey(request), to: request.email,
     ...termsEmail({ manager: request.name, candidate: person.full_name, job: person.title, token: request.token, until: utc(new Date(requestUntil(request))) }),
   });
 }

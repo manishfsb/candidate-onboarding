@@ -31,6 +31,8 @@ interface Application {
   round: number | null;
   /** See `boardStage`. */
   cleared: boolean;
+  /** The hiring manager was asked to confirm the offer and has not written the letter yet. */
+  asked: { name: string; sent: boolean } | null;
   days: number;
   score: number | null;
   screening_state: "pending" | "running" | "failed" | "done";
@@ -119,6 +121,11 @@ export async function listCandidates(params: SearchParams = {}) {
   const applications = await db.query<Application>(
     `select a.id, c.full_name, a.job_id, j.title, j.location, a.submitted_at, a.status, a.screening_state,
        ${stageFields},
+       (select json_build_object('name', o.terms->'request'->>'name', 'sent', exists (
+          select 1 from messages m where m.status = 'sent'
+            and m.dedupe_key = 'offer-terms:' || encode(sha256((o.terms->'request'->>'token')::bytea), 'hex')))
+        from offers o where won.at is not null and o.application_id = a.id and o.status = 'draft'
+          and o.letter_text is null and o.terms ? 'request') as asked,
        case when a.status = any($5::text[]) then
          (select score from screenings where application_id = a.id order by id desc limit 1)
        end as score

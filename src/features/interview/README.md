@@ -15,6 +15,7 @@ From a booked interview to a page that helps a hiring manager decide.
 | Review checked for personal remarks, vague judgements and claims the transcript contradicts | Claude, backed by a word list | Interviewer edits or keeps each passage. Edits are checked again |
 | Decision summary, grouped by the stage that showed each point. It knows which interviews are still planned, and never suggests an offer before the last one | Rules find plain disagreements, Claude writes the rest and must cite sources | Hiring manager |
 | Next round started after a clear "Hire" that nothing contradicts | Rule | Recruiter, in every other case |
+| Hiring manager emailed to confirm the offer, right after a strong yes in every round. That is the last interviewer, and the email goes out once | Rule | Hiring manager approves the letter. The recruiter can stop the link or ask someone else |
 | One more interview after the last planned one | Claude suggests it. One button emails the last interviewer's free times, two weeks and then two more. No offer goes out while it is open | Recruiter |
 
 ## Choices
