@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { lookUpGithub } from "@/features/screening/github";
 import { ResearchPanel } from "@/features/screening/panel";
-import { checkQuote, claimAbout, claimsOf, compareProjects, factDifferences, filesToRead, README_SYSTEM } from "@/features/screening/projects";
+import { checkCodeQuote, checkQuote, claimAbout, claimsOf, compareProjects, factDifferences, filesToRead, README_SYSTEM } from "@/features/screening/projects";
 import { canReadGithub, refreshGithub, research, type StoredResearch } from "@/features/screening/research";
 import * as aiAdapter from "@/lib/adapters/ai";
 import { GithubError, liveGithub, mockGithub, type Github, type MockAccount } from "@/lib/adapters/github";
@@ -276,6 +276,21 @@ describe("comparing the code", () => {
     expect((await withCode({ result: "differs", quote: "return model.rank(ticket.text, QUEUES)", file: 9 })).report.projects[0].code).toEqual(unclear);
   });
 
+  it("shows the line from the file, and refuses one with another sign", async () => {
+    const source = "if (score >= minimum) {\n  approve(  claim );\n}";
+    const says = (quote: string) => checkCodeQuote({ result: "agrees", quote }, source);
+    expect(says("score >= minimum) { approve( claim );")).toEqual({ result: "agrees", quote: "score >= minimum) { approve( claim );" });
+    for (const quote of ["if (score < minimum)", "if (score > minimum)", "score minimum approve", "claim"]) expect(says(quote)).toEqual({ result: "unclear", quote: null });
+  });
+
+  it("reports a language only when it was looked up", async () => {
+    const names = ["ledger-one", "ledger-two", "ledger-three", "ledger-four"];
+    answer({ projects: [] });
+    const { discrepancies } = await compare(account(names.map((name) => repo(name, { language: "JavaScript", languages: ["JavaScript"] }))),
+      resume(names.map((name) => `Built ${name} in Python for the finance team`)));
+    expect(discrepancies).toHaveLength(3);
+  });
+
   it("reports code that clearly does something else, as a small difference to ask about", async () => {
     const { discrepancies } = await withCode({ result: "differs", quote: "return model.rank(ticket.text, QUEUES)" });
     expect(discrepancies).toMatchObject([{ severity: "minor", online_says: "code in src/triage.py: return model.rank(ticket.text, QUEUES)" }]);
@@ -355,10 +370,76 @@ describe("GitHub inside research", () => {
     expect(await stored()).toMatchObject({ profiles: [{ confidence: "low" }], github: { projects: [] } });
     expect(await panel()).not.toContain("invoice-review");
 
+    // The same name is not enough.
     await save(waiting);
+    await refreshGithub(id(203), mockGithub({ "sam-example": priya() }));
+    expect(await stored()).toMatchObject({ profiles: [{ confidence: "low", match_reason: expect.stringContaining("many people share a name") }], github: { projects: [] } });
+
+    for (const [user, others] of [[{ company: "@Cobalt Payments" }, []], [{ x_url: "https://x.com/priya" }, [{ platform: "x", url: "https://twitter.com/priya", confidence: "high", match_reason: "Same employer.", findings: [] }]]] as const) {
+      await save({ ...waiting, profiles: [profile("low"), ...others] });
+      answer({ projects: [] });
+      await refreshGithub(id(203), mockGithub({ "sam-example": priya(user) }));
+      expect((await stored()).profiles.find((p) => p.platform === "github")?.confidence).toBe("medium");
+      expect(await stored()).toMatchObject({ github: { projects: [{ name: "invoice-review" }] } });
+    }
+  });
+
+  const limited = { kind: "limit" as const, until: null };
+  const report = (over = {}) => ({ username: "sam-example", projects: [], contributions: null, dead_links: [], ...over });
+
+  it("adds the GitHub profile when there was only a portfolio", async () => {
+    const portfolio = { platform: "portfolio", url: "https://priya.example", confidence: "high", match_reason: "Same employer.", findings: [] };
+    await save({ profiles: [portfolio], github: report({ problem: limited }) });
+    await refreshGithub(id(203), mockGithub({}));
+    answer({ projects: [] });
+    await save({ profiles: [portfolio], github: report({ problem: limited }) });
+    await refreshGithub(id(203), mockGithub({ "sam-example": priya({ company: "Cobalt Payments" }) }));
+    expect(await stored()).toMatchObject({ profiles: [{ platform: "github", confidence: "medium" }, { platform: "portfolio" }], github: { projects: [{ name: "invoice-review" }] } });
+  });
+
+  it("replaces differences of an earlier reading, and keeps those from the web", async () => {
+    const web = { resume_says: "Lead", online_says: "Engineer", source_url: "https://x.com/priya", severity: "minor" };
+    const old = { resume_says: "100 stars", online_says: "20 stars on GitHub", source_url: "https://github.com/sam-example/invoice-review", severity: "major" };
+    await save({ discrepancies: [web, old], github: report({ problem: limited, differences: [old] }) });
     answer({ projects: [] });
     await refreshGithub(id(203), mockGithub({ "sam-example": priya() }));
-    expect(await stored()).toMatchObject({ profiles: [{ confidence: "medium" }], github: { projects: [{ name: "invoice-review" }] } });
+    const result = await stored();
+    expect(result.discrepancies).toEqual([web, ...result.github!.differences!]);
+    expect(result.discrepancies).not.toContainEqual(old);
+  });
+
+  it("keeps what an earlier try found when the next one fails", async () => {
+    const own = priya();
+    await save({});
+    answer({ projects: [] });
+    await refreshGithub(id(203), { ...mockGithub({ "sam-example": own }), contributions: async () => { throw new GithubError("limit", "limit"); } });
+    const first = await stored();
+    expect(first.github).toMatchObject({ projects: [{ name: "invoice-review" }], problem: { kind: "limit" } });
+    await refreshGithub(id(203), { ...mockGithub({}), account: async () => { throw new GithubError("failed", "down"); } });
+    expect(await stored()).toMatchObject({ discrepancies: first.discrepancies, github: { projects: first.github!.projects, problem: { kind: "failed" } } });
+  });
+
+  it("lets only one of two clicks read GitHub, and a reading that broke off can be started again", async () => {
+    await save({});
+    const github = mockGithub({ "sam-example": priya() });
+    const asked = vi.spyOn(github, "account");
+    answer({ projects: [] });
+    expect((await Promise.all([refreshGithub(id(203), github), refreshGithub(id(203), github)])).sort()).toEqual(["done", "skipped"]);
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect((await stored()).github).not.toHaveProperty("reading_since");
+    const since = (minutes: number) => ({ github: report({ username: "", reading_since: new Date(Date.now() - minutes * 60_000).toISOString() }) });
+    await save(since(1));
+    expect(await refreshGithub(id(203), github)).toBe("skipped");
+    await save(since(5));
+    answer({ projects: [] });
+    expect(await refreshGithub(id(203), github)).toBe("done");
+  });
+
+  it("shows contributions without projects, and the confidence with its reason", async () => {
+    await save({ github: report({ contributions: { total: 12, repos: [{ name: "example-org/toolkit", url: null, count: 12 }] } }) });
+    const html = await panel();
+    expect(html).toContain("12 merged");
+    expect(html).toMatch(/High confidence[\s\S]*Same employer\./);
   });
 
   it("does nothing for mocked, running or unconfirmed research, or without a key", async () => {
@@ -424,7 +505,11 @@ describe("GitHub inside research", () => {
   });
 
   it("never changes a score", async () => {
-    const [{ score }] = await db.query<{ score: number }>("select score from screenings where application_id = $1 order by id desc limit 1", [id(203)]);
-    expect(score).toBe(88);
+    const scores = () => db.query("select id, score, result from screenings order by id");
+    const before = await scores();
+    await save({});
+    answer({ projects: [] });
+    expect(await refreshGithub(id(203), mockGithub({ "sam-example": priya() }))).toBe("done");
+    expect(await scores()).toEqual(before);
   });
 });

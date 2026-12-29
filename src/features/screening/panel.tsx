@@ -351,7 +351,7 @@ function PlatformMark({ platform }: { platform: keyof typeof PLATFORMS }) {
 }
 
 function Findings({ row }: { row: ResearchRow }) {
-  const { profiles, github } = row.result;
+  const { profiles, github, invented } = row.result;
   const discrepancies = differencesOf(row);
   const confirmed = profiles.filter(isConfirmed);
   const others = profiles.filter((profile) => !isConfirmed(profile));
@@ -375,10 +375,14 @@ function Findings({ row }: { row: ResearchRow }) {
       )}
       {confirmed.map((profile, i) => (
         <section key={i} className={s.found}>
-          <h3><PlatformMark platform={profile.platform} />{PLATFORMS[profile.platform]} <Source url={profile.url} label="Open profile" /></h3>
-          {profile.platform === "github" && github?.projects.length
-            ? <GithubProjects report={github} />
-            : <Bullets items={profile.findings.length ? profile.findings : [profile.match_reason]} />}
+          <h3>
+            <PlatformMark platform={profile.platform} />{PLATFORMS[profile.platform]}
+            {!invented && <span className={s.confidence}>{profile.confidence === "high" ? "High" : "Medium"} confidence</span>}
+            <Source url={profile.url} label="Open profile" />
+          </h3>
+          {!invented && <p className={s.why}>{profile.match_reason}</p>}
+          {(profile.platform !== "github" || !github?.projects.length) && profile.findings.length > 0 && <Bullets items={profile.findings} />}
+          {profile.platform === "github" && github && <GithubProjects report={github} />}
         </section>
       ))}
       {github && <GithubProblems report={github} />}

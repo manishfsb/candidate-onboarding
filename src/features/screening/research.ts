@@ -294,7 +294,7 @@ export async function research(subject: Subject, search: typeof generateText = g
       return [{ url: `https://${owner}`, shows: account ? detailShown(account, subject) : ("unavailable" as const) }];
     }),
   });
-  const projects = isLive.ai() ? await readProjects(liveGithub, checked.profiles, lookups, resumeOf(screening)) : null;
+  const projects = isLive.ai() ? await readProjects(liveGithub, checked.profiles, lookups, subject) : null;
   if (projects) checked.discrepancies.push(...projects.discrepancies);
   const brief = await generateObject({
     schema: Brief,
@@ -308,7 +308,7 @@ export async function research(subject: Subject, search: typeof generateText = g
     mock: () => mockBrief(subject, screening),
   });
   const result: StoredResearch = {
-    ...checked, brief: joinBrief(brief.data.brief_sentences, checked), ...(projects && { github: projects.report }),
+    ...checked, brief: joinBrief(brief.data.brief_sentences, checked), ...(projects && { github: { ...projects.report, differences: projects.discrepancies } }),
   };
   return { result, model: report.model, isMock: notes.isMock || report.isMock };
 }
@@ -345,23 +345,28 @@ async function githubAccounts(given: string[]): Promise<Map<string, Lookup>> {
 }
 
 const githubName = (url: string | null) => /^github\.com\/([^/]+)/.exec(pageKey(url) ?? "")?.[1] ?? null;
-const resumeOf = (screening: StoredScreening) => ({
-  achievements: screening.achievements, skills: screening.skills, requirements: screening.requirements, links: screening.links ?? [],
+const resumeOf = ({ portfolio_url }: Subject, screening: StoredScreening) => ({
+  achievements: screening.achievements, skills: screening.skills, requirements: screening.requirements,
+  links: [...(portfolio_url ? [webUrl(portfolio_url) ?? ""] : []), ...(screening.links ?? [])],
 });
 
 /**
  * Reads the projects of the confirmed GitHub account. Returns null if there is no such account, unless a link from
- * the candidate leads nowhere or GitHub did not answer, which the recruiter should see.
+ * the candidate leads nowhere or GitHub did not answer, which the recruiter should see. An account that names neither
+ * the candidate nor an employer is not read, whoever found it.
  */
 async function readProjects(
-  github: Github, profiles: Profile[], lookups: Map<string, Lookup>, resume: ReturnType<typeof resumeOf>,
+  github: Github, profiles: Profile[], lookups: Map<string, Lookup>, subject: Subject,
 ): Promise<Awaited<ReturnType<typeof compareProjects>> | null> {
   const profile = profiles.find((p) => p.platform === "github");
   const confirmed = profile && isConfirmed(profile) ? githubName(profile.url) : null;
   const empty = (username: string): GithubReport => ({ username, projects: [], contributions: null, dead_links: [] });
   if (confirmed) {
     const lookup = lookups.get(confirmed) ?? (await lookUpGithub(confirmed, github));
-    if (lookup.state === "found") return compareProjects(github, { username: confirmed, repos: lookup.repos }, resume);
+    if (lookup.state === "found") {
+      if (detailShown(lookup.account, subject) === "nothing") return null;
+      return compareProjects(github, { username: confirmed, repos: lookup.repos }, resumeOf(subject, subject.screening!));
+    }
     if (lookup.state !== "missing")
       return { report: { ...empty(confirmed), problem: { kind: lookup.state, until: lookup.until } }, discrepancies: [] };
   }
@@ -375,9 +380,12 @@ async function readProjects(
 /** True if a click can add the GitHub projects to finished research, without a new web search. */
 export function canReadGithub(result: StoredResearch): boolean {
   if (result.state) return false;
-  if (result.github) return Boolean(result.github.problem || result.github.not_compared);
+  if (result.github?.username) return Boolean(result.github.problem || result.github.not_compared);
   return result.profiles.some((p) => p.platform === "github" && isConfirmed(p) && githubName(p.url));
 }
+
+/** Longer than reading GitHub ever takes. After this, somebody can start again. */
+const READING_MINUTES = 3;
 
 /**
  * Adds or completes the GitHub part of finished research. It needs no web search: only GitHub's free API and one short
@@ -385,43 +393,84 @@ export function canReadGithub(result: StoredResearch): boolean {
  */
 export async function refreshGithub(applicationId: string, github: Github | null = isLive.ai() ? liveGithub : null): Promise<Outcome> {
   if (!github) return "skipped";
+  let started: Awaited<ReturnType<typeof claimGithub>> = null;
   try {
     const db = await getDb();
-    const [row] = await db.query<{ id: number; result: StoredResearch; is_mock: boolean }>(
-      "select id, result, is_mock from research_profiles where application_id = $1 order by id desc limit 1", [applicationId],
-    );
-    if (!row || row.is_mock || !canReadGithub(row.result)) return "skipped";
-    const subject = await loadSubject(db, applicationId);
-    if (OUT.includes(subject.status) || !subject.screening) return "skipped";
-
-    const { result } = row;
-    const confirmed = result.profiles.find((p) => p.platform === "github" && isConfirmed(p));
-    const name = githubName(confirmed?.url ?? null) ?? result.github!.username;
-    const lookup = await lookUpGithub(name, github);
-    let profiles = result.profiles;
-    if (!confirmed && lookup.state === "found") {
-      // Nobody could say whose account this is when the research ran.
-      const shows = detailShown(lookup.account, subject);
-      const profile: Profile = shows === "nothing"
-        ? { ...noMatch("github", NOT_NAMED), url: lookup.account.url, confidence: "low" }
-        : { ...noMatch("github", `The account names ${shows === "employer" ? "an employer from the resume" : "the candidate"}.`), url: lookup.account.url, confidence: "medium" };
-      profiles = profiles.map((p) => (p.platform === "github" ? profile : p));
-    }
-    const read = await readProjects(github, profiles, new Map([[name, lookup]]), resumeOf(subject.screening));
-    const same = (a: Discrepancy, b: Discrepancy) => a.source_url === b.source_url && a.online_says === b.online_says;
-    const added = (read?.discrepancies ?? []).filter((d) => !result.discrepancies.some((known) => same(known, d)));
-    const discrepancies = [...result.discrepancies, ...added];
-    const updated: StoredResearch = {
-      ...result, profiles, discrepancies, brief: result.brief.replace(ONLINE, onlineSentence({ profiles, discrepancies })),
-      github: read?.report ?? { username: name, projects: [], contributions: null, dead_links: [] },
-    };
-    // A person may have clicked twice, or new research may have started. The older answer never replaces a newer row.
-    await db.query("update research_profiles set result = $2 where id = $1", [row.id, dbJson(updated)]);
+    started = await claimGithub(db, applicationId);
+    if (!started) return "skipped";
+    const { rowId, reading, before } = started;
+    const updated = await readAgain(await loadSubject(db, applicationId), before, github);
+    await saveGithub(db, rowId, reading, updated);
     return "done";
   } catch (error) {
     console.error(`GitHub could not be read for ${applicationId}: ${error instanceof Error ? error.message : error}`);
+    if (started) await saveGithub(await getDb(), started.rowId, started.reading, started.before).catch(() => {});
     return "failed";
   }
+}
+
+/** Only one person at a time can start this. Returns null if there is nothing to do. */
+async function claimGithub(db: Db, applicationId: string): Promise<{ rowId: number; reading: string; before: StoredResearch } | null> {
+  return db.tx(async (t) => {
+    const [application] = await t.query<{ status: Status; screened: boolean }>(
+      `select status, exists (select 1 from screenings where application_id = a.id) as screened from applications a where id = $1 for update`,
+      [applicationId],
+    );
+    if (!application?.screened || OUT.includes(application.status)) return null;
+    const [row] = await t.query<{ id: number; result: StoredResearch; is_mock: boolean }>(
+      "select id, result, is_mock from research_profiles where application_id = $1 order by id desc limit 1", [applicationId],
+    );
+    if (!row || row.is_mock || !canReadGithub(row.result)) return null;
+    const { github } = row.result;
+    if (Date.now() - Date.parse(github?.reading_since ?? "") < READING_MINUTES * 60_000) return null;
+    const reading = new Date().toISOString();
+    const empty = { username: "", projects: [], contributions: null, dead_links: [] };
+    await t.query("update research_profiles set result = $2 where id = $1", [row.id, dbJson({ ...row.result, github: { ...(github ?? empty), reading_since: reading } })]);
+    return { rowId: row.id, reading, before: { ...row.result, github: github && { ...github, reading_since: undefined } } };
+  });
+}
+
+/** Saves only if nobody else started in the meantime. */
+const saveGithub = (db: Db, rowId: number, reading: string, result: StoredResearch) =>
+  db.query("update research_profiles set result = $2 where id = $1 and result->'github'->>'reading_since' = $3", [rowId, dbJson(result), reading]);
+
+async function readAgain(subject: Subject, before: StoredResearch, github: Github): Promise<StoredResearch> {
+  const old = before.github;
+  const confirmed = before.profiles.find((p) => p.platform === "github" && isConfirmed(p));
+  const name = githubName(confirmed?.url ?? null) ?? old!.username;
+  const lookup = await lookUpGithub(name, github);
+  let profiles = before.profiles;
+  if (!confirmed && lookup.state === "found") {
+    // Nobody could say whose account this is when the research ran.
+    const profile = ownerOf(lookup.account, subject, profiles);
+    const others = profiles.filter((p) => p.platform !== "github");
+    const at = others.findIndex((p) => p.platform === "portfolio");
+    profiles = at < 0 ? [...others, profile] : [...others.slice(0, at), profile, ...others.slice(at)];
+  }
+  const read = await readProjects(github, profiles, new Map([[name, lookup]]), subject);
+  const report: GithubReport = read?.report ?? { username: name, projects: [], contributions: null, dead_links: [] };
+  // A try that fails never takes away what an earlier one found.
+  if (old?.projects.length && (report.problem || report.not_compared))
+    return { ...before, github: { ...old, contributions: old.contributions ?? report.contributions, problem: report.problem, not_compared: report.not_compared } };
+
+  const same = (a: Discrepancy, b: Discrepancy) => a.source_url === b.source_url && a.online_says === b.online_says && a.resume_says === b.resume_says;
+  const kept = before.discrepancies.filter((d) => !old?.differences?.some((earlier) => same(earlier, d)));
+  const differences = (read?.discrepancies ?? []).filter((d) => !kept.some((known) => same(known, d)));
+  const discrepancies = [...kept, ...differences];
+  return {
+    ...before, profiles, discrepancies, brief: before.brief.replace(ONLINE, onlineSentence({ profiles, discrepancies })), github: { ...report, differences },
+  };
+}
+
+/** Whose account it is, by rules only. A name alone is not enough, because many people share one. */
+function ownerOf(account: GithubAccount, subject: Subject, profiles: Profile[]): Profile {
+  const shows = detailShown(account, subject);
+  const links = linksOf([account]).map(({ to }) => pageKey(to));
+  const linked = profiles.find((p) => p.platform !== "github" && isConfirmed(p) && p.url && links.includes(pageKey(p.url)));
+  const answer = (confidence: "medium" | "low", why: string): Profile => ({ ...noMatch("github", why), url: account.url, confidence });
+  if (shows === "employer") return answer("medium", "The account names an employer from the resume.");
+  if (shows === "name" && linked) return answer("medium", `The account names the candidate and links to the confirmed profile on ${PLATFORMS[linked.platform]}.`);
+  return answer("low", shows === "name" ? "Link from the candidate. Only the name agrees, and many people share a name." : NOT_NAMED);
 }
 
 /** The X account the candidate gave, if X has no such account. */

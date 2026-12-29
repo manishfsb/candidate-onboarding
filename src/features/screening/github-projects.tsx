@@ -15,9 +15,11 @@ export function GithubProjects({ report }: { report: GithubReport }) {
   const { projects, contributions } = report;
   return (
     <>
-      <ul className={s.projects}>
-        {projects.map((project) => <li key={project.name}><ProjectCard project={project} /></li>)}
-      </ul>
+      {projects.length > 0 && (
+        <ul className={s.projects}>
+          {projects.map((project) => <li key={project.name}><ProjectCard project={project} /></li>)}
+        </ul>
+      )}
       {contributions && contributions.total > 0 && (
         <p className={s.merged}>
           <Icon name="merge" size={16} />

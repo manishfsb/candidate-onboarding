@@ -4,8 +4,9 @@
  *   npm run demo:profiles                                      lists who it is for. Changes nothing
  *   npm run demo:profiles -- --write "Ethan Parker" ...        adds them for these people only
  *   npm run demo:profiles -- --undo "Ethan Parker" ...         removes them. Earlier research shows again
+ * If two applications have the same name, or real research would be hidden, use the ID from the list and not the name.
  */
-import { addInvented, plannedPeople, removeInvented } from "@/features/screening/load-invented";
+import { addInvented, choosePeople, plannedPeople, removeInvented } from "@/features/screening/load-invented";
 import { isLive } from "@/lib/config";
 import { getDb } from "@/lib/db";
 
@@ -16,15 +17,13 @@ async function main() {
   const db = await getDb();
   const people = await plannedPeople(db);
   console.log(isLive.database() ? "Database: the one in DATABASE_URL (live)" : "Database: local");
-  const unknown = names.filter((name) => !people.some((person) => person.name === name));
-  if (unknown.length) throw new Error(`Not in the list: ${unknown.join(", ")}. Nothing was changed.`);
-  for (const { id, name, email, job, kind, research, is_mock, at } of people) {
+  const chosen = mode ? choosePeople(people, names, mode === "--write") : people;
+  for (const { id, name, email, job, kind, research, is_mock, at } of chosen) {
     const now = !research ? "no research" : research.invented ? "mocked profiles" : research.state ? `research ${research.state}`
       : `${is_mock ? "plain mock" : "real research"} from ${at!.toISOString().slice(0, 10)}${is_mock ? "" : ", which would be hidden and not deleted"}`;
-    const label = `${name} <${email}>, ${job}: ${kind}. Now: ${now}`;
+    const label = `${id}  ${name} <${email}>, ${job}: ${kind}. Now: ${now}`;
     if (!mode) console.log(label);
-    else if (names.includes(name))
-      console.log(`${label}. ${mode === "--write" ? await addInvented(db, id, kind) : `${await removeInvented(db, id)} removed`}`);
+    else console.log(`${label}. ${mode === "--write" ? await addInvented(db, id, kind) : `${await removeInvented(db, id)} removed`}`);
   }
   if (!mode) console.log("Nothing was changed.");
 }

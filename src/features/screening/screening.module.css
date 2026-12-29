@@ -60,12 +60,14 @@
 .found:first-child { margin-top: 0; }
 .platform { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: #edf0f5; }
 .platform[data-platform=linkedin] { background: #0a66c2; color: white; font: bold 14px/1 Arial, sans-serif; }
+.confidence { border-radius: 999px; padding: 2px 8px; background: #edf0f5; color: var(--sub); font-size: 12px; font-weight: 500; }
+.why { margin-top: 6px; color: var(--sub); font-size: 13px; line-height: 1.5; }
 .nothing { display: flex; align-items: center; gap: 6px; margin-top: 18px; color: var(--sub); font-size: 13px; }
 .nothing .platform { opacity: .55; filter: grayscale(1); }
 .conflicts { margin-top: 8px; }
 .conflicts > li { margin-top: 8px; border-radius: 9px; padding: 10px 12px; background: #fff6e0; line-height: 1.55; }
 .conflicts > li[data-severity=major] { background: #ffeef0; }
-.button { border: 1px solid var(--line); border-radius: 9px; padding: 9px 14px; font-size: 13px; font-weight: 600; background: white; }
+.button { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 9px; padding: 9px 14px; font-size: 13px; font-weight: 600; background: white; }
 .button:hover { border-color: #abbeee; background: #edf3ff; }
 @media (max-width: 640px) {
   .columns, .ratings { grid-template-columns: 1fr; }

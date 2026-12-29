@@ -11,12 +11,32 @@ const SELECT = `select a.id, c.full_name as name, c.email, j.title as job, r.res
   where exists (select 1 from screenings s where s.application_id = a.id)`;
 
 /** Everyone in the database who has a kind of invented profile planned. Reads only. */
-export async function plannedPeople(db: Db): Promise<(Person & { kind: Kind })[]> {
+export async function plannedPeople(db: Db): Promise<Planned[]> {
   const people = await db.query<Person>(`${SELECT} order by c.full_name`);
   return people.flatMap((person) => {
     const kind = inventedKind(person.name);
     return kind ? [{ ...person, kind }] : [];
   });
+}
+
+type Planned = Person & { kind: Kind };
+
+/**
+ * The applications that the names or IDs stand for. A name is refused when it could be the wrong person: several
+ * applications have it, or the application has real research, which mocked profiles would hide.
+ */
+export function choosePeople(people: Planned[], wanted: string[], hidesResearch: boolean): Planned[] {
+  const chosen = wanted.map((value) => {
+    const byId = people.find(({ id }) => id === value);
+    if (byId) return byId;
+    const same = people.filter(({ name }) => name === value);
+    const list = same.map(({ id, email }) => `${id} (${email})`).join(", ");
+    if (!same.length) throw new Error(`Not in the list: ${value}. Nothing was changed.`);
+    if (same.length > 1) throw new Error(`Several applications are from ${value}. Use an ID: ${list}. Nothing was changed.`);
+    if (hidesResearch && same[0].research && !same[0].is_mock) throw new Error(`${value} has real research, which would be hidden. To do it anyway, use the ID: ${list}. Nothing was changed.`);
+    return same[0];
+  });
+  return [...new Set(chosen)];
 }
 
 /** Adds a mocked row on top. Real research stays in the database and shows again after `removeInvented`. */

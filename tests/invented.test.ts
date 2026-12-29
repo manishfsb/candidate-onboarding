@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProfilePanel } from "@/features/dashboard/panel";
 import { backgroundOf } from "@/features/interview/store";
 import { inventedKind, inventResearch, projectName } from "@/features/screening/invented";
-import { addInvented, plannedPeople, removeInvented } from "@/features/screening/load-invented";
+import { addInvented, choosePeople, plannedPeople, removeInvented } from "@/features/screening/load-invented";
 import { ResearchPanel, ScreeningPanel } from "@/features/screening/panel";
 import { loadSubject, researchApplication, type StoredResearch } from "@/features/screening/research";
 import * as aiAdapter from "@/lib/adapters/ai";
@@ -96,6 +96,18 @@ describe("adding them to a database", () => {
     expect(await removeInvented(db, PRIYA)).toBe(1);
     expect(await latest(PRIYA)).toMatchObject({ is_mock: false, result: real });
     expect(await removeInvented(db, PRIYA)).toBe(0);
+  });
+
+  it("refuses a name that could be the wrong person", async () => {
+    const [grace, omar] = await plannedPeople(db);
+    const twin = { ...grace, id: id(299), email: "other@example.com" };
+    expect(choosePeople([grace, omar], ["Grace Kim", grace.id], true)).toEqual([grace]);
+    expect(() => choosePeople([grace, twin], ["Grace Kim"], false)).toThrow(/Several applications[\s\S]*Nothing was changed/);
+    expect(choosePeople([grace, twin], [twin.id], true)).toEqual([twin]);
+    const researched = { ...omar, research: real, is_mock: false };
+    expect(() => choosePeople([researched], ["Omar Haddad"], true)).toThrow("has real research");
+    expect(choosePeople([researched], [omar.id], true)).toEqual([researched]);
+    expect(() => choosePeople([grace], ["Sam Rivera"], true)).toThrow("Not in the list");
   });
 
   it("lists only people with a planned profile, and waits for running research", async () => {
