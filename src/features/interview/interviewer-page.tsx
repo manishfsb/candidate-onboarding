@@ -151,7 +151,7 @@ function Discussed({ round }: { round: Round }) {
         ) : transcript ? <p className={s.overview}>{failed ? "Claude could not read the transcript yet. You can read it below." : <>Claude is reading the transcript. <AutoRefresh /></>}</p>
           : canRecord(round) ? <p className={s.overview}>The overview appears here a few minutes after the call has ended for everyone. You can write your review without it.</p>
           : <p className={s.overview}>This interview is not recorded, so there is no overview.</p>}
-        {transcript && <Transcript content={transcript.content} />}
+        {transcript && <Transcript transcript={transcript} />}
       </section>
       {transcript && (
         <section className={s.hint}>
@@ -206,7 +206,7 @@ function Reviewed({ round, job }: { round: Round; job: Job }) {
           <section className={s.card}>
             <SideHead title="What was discussed" by={<>Summary of the call {transcript.is_mock && <MockLabel />}</>} />
             <Overview text={transcript.summary || "The summary is being written."} />
-            <Transcript content={transcript.content} />
+            <Transcript transcript={transcript} />
           </section>
         )}
         {round.guide && (

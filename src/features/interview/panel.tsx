@@ -12,7 +12,7 @@ import { markFinished, pasteTranscript, recordingFor, retry, scheduleExtra, useS
 import { pointsByStage, readLabel, stageName, type PointSource, type SourceKind, type StagePoints } from "./by-stage";
 import { limits, purposeOf } from "./config";
 import { canRecord } from "./notes";
-import { AnswerMark, AnswerPill, Chat, countEvidence, Evidence, Face, Flags, GuideList, Overview, ReviewView } from "./parts";
+import { AnswerMark, AnswerPill, Chat, countEvidence, Evidence, Face, Flags, GuideList, Original, Overview, ReviewView } from "./parts";
 import { givenUp, type StepName } from "./steps";
 import { backgroundOf, hasEnded, isLate, isSampleReview, jobOf, roundsOf, topicsOf, unbookedOf, type Job, type Round } from "./store";
 import { actionLabel, plainDisagreements, whyPaused, withoutIds, type Disagreement, type SuggestedAction, type Summary } from "./summary";
@@ -235,6 +235,7 @@ function RoundCard({ round, job }: { round: Round; job: Job }) {
           <Failed round={round} step="analysis_again" text="The sample analysis could not be replaced." />
           <h4>Full transcript</h4>
           <Chat content={transcript.content} title="Full transcript" />
+          <Original transcript={transcript} />
         </>
       )}
       {guide && <Plan open={!transcript?.analysis}>

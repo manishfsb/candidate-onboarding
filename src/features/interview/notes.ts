@@ -25,6 +25,7 @@ export async function setRecording(db: Db, interviewId: string, allowed: boolean
     await t.query("insert into interview_steps (interview_id, step, done_at) values ($1, 'no_recording', now())", [interviewId]);
     const removed = await t.query(
       "delete from transcripts where interview_id = $1 and source = 'fireflies' and not is_mock returning id", [interviewId]);
+    await t.query("update transcripts set original = null, original_note = null where interview_id = $1", [interviewId]);
     if (!removed.length) return;
     await resetSteps(t, interviewId, READS_TRANSCRIPT);
     await forgetComparison(t, interviewId);
@@ -74,6 +75,10 @@ export async function saveNotes(db: Db, interviewId: string, notes: MeetingNotes
        on conflict (interview_id) do update set external_id = excluded.external_id, source = excluded.source, content = excluded.content,
          summary = case when excluded.summary = '' and excluded.content = transcripts.content then transcripts.summary else excluded.summary end,
          is_mock = excluded.is_mock,
+         -- A corrected copy never hides what Fireflies really sent.
+         original = case when excluded.source <> 'pasted' then null
+           when transcripts.source = 'fireflies' and not transcripts.is_mock then transcripts.content else transcripts.original end,
+         original_note = case when excluded.content = transcripts.content then transcripts.original_note end,
          analysis = case when excluded.content = transcripts.content then transcripts.analysis end`,
       [interviewId, notes.externalId, source, content, summary, notes.isMock],
     );
