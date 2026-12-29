@@ -18,7 +18,7 @@ const pages = [
   ["/admin/settings", "settings", "Settings"],
 ] as const;
 
-export function AdminNavigation({ roles }: { roles: Role[] }) {
+export function AdminNavigation({ roles, user }: { roles: Role[]; user: string }) {
   const path = usePathname();
   const roleId = useSearchParams().get("role");
   const [collapsed, setCollapsed] = useState(false);
@@ -39,12 +39,12 @@ export function AdminNavigation({ roles }: { roles: Role[] }) {
     <div className={styles.rail} data-open={open} data-folded={collapsed} onKeyDown={e => { if (e.key === "Escape") close(); }}>
       <div className={styles.mobileBar}>
         <button aria-label="Open navigation" aria-expanded={open} onClick={() => setOpen(true)}><Icon name="menu" /></button>
-        <strong>admin</strong>
+        <strong>{user}</strong>
       </div>
       {open && <button className={styles.overlay} aria-label="Dismiss navigation" onClick={close} />}
       <aside>
         <div className={styles.account}>
-          <span><Icon name="user" size={21} /></span><strong>admin</strong>
+          <span><Icon name="user" size={21} /></span><strong>{user}</strong>
           <button className={styles.desktop} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             onClick={() => setCollapsed(!collapsed)}><Icon name="sidebar" /></button>
           <button className={styles.mobile} aria-label="Close navigation" onClick={close}><Icon name="x"/></button>

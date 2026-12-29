@@ -3,6 +3,7 @@ import { ViewerTimeZone } from "@/features/dashboard/local-time";
 import { listRoles } from "@/features/dashboard/candidates";
 import styles from "@/features/dashboard/workspace.module.css";
 import { AdminNavigation } from "@/features/dashboard/navigation";
+import { ADMIN } from "@/features/signin/people";
 import { serviceStatus } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +19,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   return (
     <ViewerTimeZone>
       <div className={styles.shell}>
-        <AdminNavigation roles={roles} />
+        <AdminNavigation roles={roles} user={ADMIN.name} />
         <div className={styles.content}>{children}</div>
       </div>
     </ViewerTimeZone>

@@ -1,15 +1,15 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { Avatar, Icon } from "@/features/dashboard/icons";
+import { Avatar } from "@/features/dashboard/icons";
 import { signIn } from "./actions";
 import styles from "./sign-in.module.css";
 
-/** One picture to choose. `id` "admin" is the shared account. */
+/** One picture to choose. */
 export interface Tile { id: string; name: string; note: string }
 
-/** `chosen` = who is picked already, so that only the password is left. */
-export function SignInForm({ next, tiles, chosen = "admin" }: { next: string; tiles: Tile[]; chosen?: string }) {
+/** `chosen` = who is picked already, so that only the password is left. Without it, the first one is. */
+export function SignInForm({ next, tiles, chosen }: { next: string; tiles: Tile[]; chosen?: string }) {
   const [state, action, pending] = useActionState(signIn, null);
   const [visible, setVisible] = useState(false);
   const [askedGoogle, setAskedGoogle] = useState(false);
@@ -22,8 +22,8 @@ export function SignInForm({ next, tiles, chosen = "admin" }: { next: string; ti
       <fieldset className={styles.tiles} aria-label="Profile" key={state?.profile}>
         {tiles.map(({ id, name, note }) => (
           <label key={id}>
-            <input type="radio" name="profile" value={id} defaultChecked={id === (state?.profile ?? chosen)} required />
-            {id === "admin" ? <i><Icon name="user" size={24} /></i> : <Avatar id={id} />}
+            <input type="radio" name="profile" value={id} defaultChecked={id === (state?.profile ?? chosen ?? tiles[0].id)} required />
+            <Avatar id={id} />
             <strong>{name}</strong><small>{note}</small>
           </label>
         ))}
