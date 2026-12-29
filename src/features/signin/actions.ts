@@ -2,17 +2,28 @@
 
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { checkSignIn, dashboardPath, newSession, SESSION_COOKIE } from "@/lib/auth";
+import { checkPassword, dashboardPath, INTERVIEWER_HOME, newSession, SESSION_COOKIE, type Profile } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+import { listPeople, roleOf } from "./people";
 
-export type SignInState = { error: string; username: string } | null;
+export type SignInState = { error: string; profile: string } | null;
 
 export async function signIn(_previous: SignInState, form: FormData): Promise<SignInState> {
-  const username = String(form.get("username") ?? "");
-  if (!checkSignIn(username, String(form.get("password") ?? ""))) {
-    return { error: "That username or password is not right.", username };
+  const chosen = String(form.get("profile") ?? "");
+  if (!checkPassword(String(form.get("password") ?? ""))) return { error: "That password is not right.", profile: chosen };
+  let profile: Profile | undefined;
+  if (chosen !== "admin") {
+    const everyone = await getDb().then(listPeople).catch((error) => {
+      console.error("Could not look up the profile:", error instanceof Error ? error.message : error);
+      return null;
+    });
+    if (!everyone) return { error: "We could not open this profile just now. Try again in a minute, or choose Admin.", profile: chosen };
+    const person = everyone.find((p) => p.id === chosen);
+    if (!person) return { error: "Choose who you are.", profile: "admin" };
+    profile = { id: person.id, role: await roleOf(person, everyone) };
   }
   const remember = form.get("remember") === "on";
-  const session = newSession(remember);
+  const session = newSession(remember, profile);
   (await cookies()).set(SESSION_COOKIE, session.value, {
     httpOnly: true,
     sameSite: "lax",
@@ -21,7 +32,7 @@ export async function signIn(_previous: SignInState, form: FormData): Promise<Si
     // Without an age, the browser forgets the cookie when it closes.
     ...(remember && { maxAge: session.seconds }),
   });
-  redirect(dashboardPath(form.get("next")));
+  redirect(profile?.role === "interviewer" ? INTERVIEWER_HOME : dashboardPath(form.get("next")));
 }
 
 export async function signOut() {

@@ -28,6 +28,7 @@ const allowed = (response: Response) => response.headers.get("x-middleware-next"
 
 beforeEach(() => {
   vi.stubEnv("ADMIN_PASSWORD", "test-password");
+  vi.stubGlobal("__db", Promise.resolve({ query: async () => [] }));
   sent.headers = new Headers();
   vi.clearAllMocks();
 });
@@ -82,13 +83,13 @@ describe.each(["development", "production"])("dashboard access in %s", (mode) =>
 
 function submit(fields: Record<string, string>) {
   const form = new FormData();
-  for (const [key, value] of Object.entries({ username: "admin", password: "test-password", ...fields })) form.set(key, value);
+  for (const [key, value] of Object.entries({ profile: "admin", password: "test-password", ...fields })) form.set(key, value);
   return signIn(null, form);
 }
 const loginPage = async (next?: string) => renderToStaticMarkup(await LoginPage({ searchParams: Promise.resolve({ next }) }));
 
 describe("sign-in", () => {
-  it.each<Record<string, string>>([{ password: "wrong" }, { password: "" }, { username: "someone" }, { username: "admin:test", password: "password" }])("refuses %o", async (fields) => {
+  it.each<Record<string, string>>([{ password: "wrong" }, { password: "" }, { profile: "someone" }, { profile: "" }])("refuses %o", async (fields) => {
     expect(await submit(fields)).toHaveProperty("error");
     expect(jar.set).not.toHaveBeenCalled();
   });
@@ -131,8 +132,8 @@ describe("sign-in", () => {
 
   it("offers the open roles, and skips the form for a signed-in recruiter", async () => {
     const html = await loginPage();
-    for (const text of ['href="/careers"', "Username", "Remember me", "Continue with Google"]) expect(html).toContain(text);
-    expect(html).toMatch(/<input[^>]*name="username"[^>]*value="admin"/);
+    for (const text of ['href="/careers"', "Admin", "Remember me", "Continue with Google"]) expect(html).toContain(text);
+    expect(html).toMatch(/<input[^>]*name="profile"[^>]*checked[^>]*value="admin"/);
     sent.headers = new Headers(recruiter());
     await expect(loginPage("/admin/outbox")).rejects.toThrow("redirect /admin/outbox");
   });
@@ -142,7 +143,7 @@ describe("which addresses need sign-in", () => {
   it.each(["/admin", "/admin/", "/admin/outbox", "/admin/candidates/1", "/admin/any/new/page", "/admin?x=1", "/api/admin", "/api/admin/export"])(
     "%s does", (url) => expect(proxyRunsOn({ config, url })).toBe(true),
   );
-  it.each(["/login", "/careers", "/jobs/ai-product-operator", "/jobs/ai-product-operator/apply", "/api/applications"])(
+  it.each(["/login", "/my-interviews", "/careers", "/jobs/ai-product-operator", "/jobs/ai-product-operator/apply", "/api/applications"])(
     "%s does not", (url) => expect(proxyRunsOn({ config, url })).toBe(false),
   );
 });

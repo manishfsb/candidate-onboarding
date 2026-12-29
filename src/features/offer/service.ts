@@ -159,6 +159,9 @@ export async function approve(db: Db, id: string, revision: string, form: FormDa
     const { person, offer } = await lookup(t, id, true);
     checkLink(offer, link);
     if (!eligible(person) || offer?.id !== revision || offer.status !== "draft") throw new OfferError(stale);
+    // One more interview can be arranged after the last planned one. An offer must not cross with its invitation.
+    const [open] = await t.query("select 1 from interviews where application_id=$1 and status not in ('completed', 'cancelled')", [id]);
+    if (open) throw new OfferError("Another interview is still open. The recruiter has to finish or cancel it before the offer goes out.");
     const terms = Terms.safeParse(offer.terms);
     const review = offer.terms.review;
     if (!terms.success || person.full_name !== review?.candidate || person.email !== review.recipient ||
