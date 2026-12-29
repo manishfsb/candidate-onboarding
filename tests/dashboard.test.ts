@@ -187,6 +187,7 @@ describe("dashboard navigation", () => {
     for (const label of ["Home", "Events", "Create job", "Your jobs", "Insights", "Settings", "admin"]) {
       expect(nav).toContain(label);
     }
+    expect(nav).toMatch(/<a href="\/careers" target="_blank"[^>]*aria-label="Careers page \(opens in a new tab\)"/);
     expect(nav).not.toMatch(/View careers|Running as mocks/);
     expect(home).toContain("Hi, admin");
     expect(home).toContain("Recent activity");
