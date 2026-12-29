@@ -6,9 +6,10 @@ From a booked interview to a page that helps a hiring manager decide.
 |---|---|---|
 | Interview plan: 4 to 6 topics with questions about resume gaps, differences found online and points left open earlier. Each round has its own purpose: the recruiter screen covers motivation, behavior and experience, the second interview product design and skills, the last one engineering rigor. Later rounds build on what was asked and answered before, from the transcript | Claude. Code drops personal questions and anything not tied to a listed point | Interviewer changes, removes and adds topics until the interview starts, and can reuse their own for everyone in the job. Questions drafted from earlier interviews stay with that candidate |
 | Plan drafted as soon as an interview is being arranged, and shown on the profile before a time is chosen. It waits up to 15 minutes for online research that is still running | Rule | - |
-| Plan emailed 24 hours ahead, feedback requested after the interview, one reminder after 24 hours | Rule | - |
+| Plan emailed 24 hours ahead, one reminder after 24 hours without feedback | Rule | - |
+| Feedback requested the moment Claude has read the transcript, also when the call ended early or late. The email says how far each planned topic was discussed. Without a transcript, a plain request goes out 45 minutes after the planned end, or at once when nothing is recorded | Rule, with Claude's reading of the transcript | - |
 | Fireflies joins the Google Meet call and records it | Rule, on a timer | Candidate can refuse with one click |
-| Transcript and summary saved with the interview | Fireflies webhook, or a search for the meeting when the webhook is lost | - |
+| Transcript and summary saved with the interview | Fireflies webhook, or a search for the meeting every 2 minutes when the webhook is lost | - |
 | Transcript compared with the planned topics only: enough evidence, some, asked but not shown, or not asked | Claude. Code checks that every quote is real, that the candidate said it, and that the question was asked | - |
 | Review: takeaways, stars per topic, and a five-step answer on whether to continue | - | Interviewer |
 | Review checked for personal remarks, vague judgements and claims the transcript contradicts | Claude, backed by a word list | Interviewer edits or keeps each passage. Edits are checked again |
@@ -19,7 +20,7 @@ From a booked interview to a page that helps a hiring manager decide.
 ## Choices
 
 - **Fireflies** was chosen because one API call sends it into a live meeting and a signed webhook reports the transcript. Its bot can only join a call that has started, and three requests are allowed per 20 minutes.
-- **The interviewer writes first.** Next to the form they see a neutral overview and which topics came up. How well the answers support each topic appears only after their own opinion is saved.
+- **The interviewer writes first.** Next to the form they see a neutral overview and how far each topic was discussed: enough to judge it, only touched on, or not at all. How well the answers support each topic appears only after their own opinion is saved.
 - **The next interviewer never sees what an earlier one thought.** No stars, no written feedback, no yes or no, and Claude does not get them either when it drafts the next plan. Their page only lists what was not asked or is still open, taken from the transcript, without saying how well an answer went. The recruiter and the hiring manager still see every review on the profile.
 - **A plan is drafted again** when the transcript of an earlier round changes, unless the interviewer edited it or was already emailed. The email waits for the new plan. After three failed tries the old one goes out, and its page says what it lacks.
 - **"Not asked" never counts against a candidate.** An interview is short, so the transcript is held against the interviewer's plan and not against the whole job post.

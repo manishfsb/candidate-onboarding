@@ -2,7 +2,7 @@ import { Avatar, Icon } from "@/features/dashboard/icons";
 import type { Analysis } from "./analysis";
 import type { Flag, FlagKind } from "./check";
 import type { Guide } from "./guide";
-import { TOPIC_LABELS } from "./labels";
+import { coverageOf, TOPIC_LABELS } from "./labels";
 import { turnsOf } from "./quotes";
 import { ANSWERS, answerKey, splitNotes, type Feedback, type Rating } from "./store";
 import { Star, Glyph, type GlyphName } from "./symbols";
@@ -109,16 +109,17 @@ export function Evidence({ analysis }: { analysis: Analysis }) {
   );
 }
 
-/** Which planned topics came up, without saying how well it went. Shown before the interviewer has written an opinion. */
+/** How far each planned topic was discussed, without saying how well it went. Shown before the interviewer has written an opinion. */
 export function CameUp({ analysis }: { analysis: Analysis }) {
   return (
     <ul className={s.cameUp}>
       {analysis.topics.map((r) => {
-        const [state, text] = r.unproven ? ["unproven", "Unclear"] : r.evidence === "not_asked" ? ["not_asked", "Not asked"] : ["asked", "Came up"];
+        const { state, label } = coverageOf(r);
+        const talked = state === "enough" || state === "asked";
         return (
           <li key={r.topic} data-state={state}>
-            <i>{state === "asked" ? <Icon name="check" size={11} /> : <Glyph name={state === "not_asked" ? "minus" : "ask"} size={12} />}</i>
-            <span>{r.topic}</span><small>{text}</small>
+            <i>{talked ? <Icon name="check" size={11} /> : <Glyph name={state === "unproven" ? "ask" : "minus"} size={12} />}</i>
+            <span>{r.topic}</span><small>{label}</small>
           </li>
         );
       })}

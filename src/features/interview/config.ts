@@ -4,10 +4,18 @@ export const limits = {
   guideHoursBefore: 24,
   /** The questions wait this long for online research that is still running. */
   researchMinutes: 15,
+  /** With a notetaker, feedback is asked for once Claude has read the transcript. Without a transcript, this long after the planned end. */
+  askWithoutNotesMinutes: 45,
   remindAfterHours: 24,
   lateAfterReminderHours: 24,
-  /** Fireflies usually needs some minutes after a meeting. Asked every 10 minutes for 3 hours. */
-  notesTries: 18,
+  /**
+   * Fireflies reports a transcript by webhook. In case that gets lost, it is asked too: from some minutes into the
+   * call, because calls can end early, every 2 minutes until feedback is asked for without it, then every 10.
+   * That covers about 3 hours after the call, with 55 of the 500 requests that the free plan allows in a day.
+   */
+  lookAfterMinutes: 10,
+  lookEveryMinutes: 2,
+  notesTries: 55,
   /** Older interviews are left alone by the timed job. */
   daysBack: 14,
   /** Takeaways and topic notes together. */

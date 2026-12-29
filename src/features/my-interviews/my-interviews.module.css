@@ -11,8 +11,9 @@
 .who strong { font-weight: 610; }
 .page small { display: block; margin-top: 2px; color: var(--sub); font-size: 12px; font-weight: 400; }
 .when { font-size: 13px; text-align: right; }
-.since, .answer, .warn { display: inline-flex; align-items: center; gap: 6px; color: var(--sub); font-size: 13px; }
+.since, .answer, .warn, .ready { display: inline-flex; align-items: center; gap: 6px; color: var(--sub); font-size: 13px; }
 .warn { padding: 3px 9px; border-radius: 15px; background: #fff1d6; color: #855000; font-weight: 550; }
+.ready { padding: 3px 9px; border-radius: 15px; background: #e8edff; color: #2f49b8; font-weight: 550; }
 .quiet { padding: 18px 20px; color: var(--sub); }
 .tell { display: flex; gap: 8px; margin: 0 20px 12px 70px; color: var(--sub); font-size: 13px; }
 .tell svg { margin-top: 2px; }

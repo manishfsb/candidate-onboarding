@@ -169,7 +169,8 @@ textarea.filled { field-sizing: content; resize: none; }
 .cameUp { margin-top: 6px; }
 .cameUp li { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 13.5px; }
 .cameUp i { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #eef1f6; color: #7b879c; }
-.cameUp [data-state=asked] i { background: #dfe8ff; color: var(--blue); }
+.cameUp :is([data-state=asked], [data-state=enough]) i { background: #dfe8ff; color: var(--blue); }
+.cameUp [data-state=briefly] i { background: #fdf0d5; color: #8a5a00; }
 .cameUp i svg { stroke-width: 3; }
 .cameUp span { flex: 1; min-width: 0; }
 .cameUp small { flex: none; color: var(--sub); font-size: 12px; }

@@ -7,13 +7,13 @@ import { getDb, type Db } from "@/lib/db";
 import { analyse } from "./analysis";
 import { checkFeedback, withComparison } from "./check";
 import { limits } from "./config";
-import { askEmail, guideEmail, remindEmail } from "./emails";
+import { askEmail, guideEmail, readyEmail, remindEmail } from "./emails";
 import { continueAfter } from "./feedback";
 import { earlierThan } from "./earlier";
 import { factsFor, templateFor, writeGuide } from "./guide";
 import { canRecord, collectNotes, loadSample, sendNotetaker } from "./notes";
 import { dropSummary, givenUp, runStep, transcriptChanged, type Save } from "./steps";
-import { backgroundOf, isUnbooked, jobOf, loadRound, realTranscript, roundsOf, topicsOf, UNBOOKED, type Round } from "./store";
+import { backgroundOf, hasEnded, isUnbooked, jobOf, loadRound, realAnalysis, realTranscript, roundsOf, topicsOf, UNBOOKED, type Round } from "./store";
 import { isUncompared, plainDisagreements, sourcesFor, whyPaused, writeSummary } from "./summary";
 
 const HOUR = 3_600_000;
@@ -97,20 +97,23 @@ async function during(db: Db, round: Round) {
   if (i.status !== "confirmed" || !slot || slot.starts_at > now || slot.ends_at < now || !canRecord(round)) return;
   // The bot can only join once the call is open, so a few tries are normal. Fireflies allows 3 per 20 minutes.
   await runStep(db, i.id, "notetaker", () => sendNotetaker(db, round), { waitMinutes: 7 });
+  if (round.steps.notetaker?.done_at && !realTranscript(round) && hoursSince(slot.starts_at) * 60 >= limits.lookAfterMinutes) await lookForNotes(db, round);
 }
+
+const lookForNotes = (db: Db, round: Round) => runStep(db, round.i.id, "notes", () => collectNotes(db, round),
+  { waitMinutes: round.slot && hoursSince(round.slot.ends_at) * 60 < limits.askWithoutNotesMinutes ? limits.lookEveryMinutes : 10 });
 
 async function after(db: Db, interviewId: string) {
   let round = (await loadRound(db, interviewId))!;
-  const { i, slot } = round;
+  const { i } = round;
   const done = i.status === "completed";
-  const over = done || Boolean(slot && slot.ends_at <= new Date());
-  if (!over || round.not_held_at) return;
+  if (!hasEnded(round) || round.not_held_at) return;
 
-  if (!round.feedback) await runStep(db, i.id, "ask", () => email(db, round, askEmail(i), "ask"));
+  if (!round.feedback && !realAnalysis(round) && !assessmentComing(round)) await runStep(db, i.id, "ask", () => email(db, round, askEmail(i), "ask"));
   await remind(db, round);
 
   if (!round.transcript || round.transcript.is_mock) {
-    if (canRecord(round)) await runStep(db, i.id, "notes", () => collectNotes(db, round));
+    if (canRecord(round)) await lookForNotes(db, round);
     // Without a notetaker, or when it failed for good, the sample stands in once someone says the interview
     // took place. After a refusal there is nothing to stand in for.
     const failed = !canRecord(round) || givenUp((await loadRound(db, i.id))!.steps, "notes");
@@ -119,7 +122,23 @@ async function after(db: Db, interviewId: string) {
   round = (await loadRound(db, interviewId))!;
 
   await Promise.all([analyseNotes(db, round), checkNotes(db, round)]);
+  await tellReady(db, (await loadRound(db, interviewId))!);
   if (done) await summarise(db, (await loadRound(db, interviewId))!);
+}
+
+/** Then one email asks for the feedback and brings the assessment too. It must not wait forever for either. */
+function assessmentComing(round: Round): boolean {
+  const { slot, steps } = round;
+  if (realTranscript(round)) return isLive.ai() && !round.transcript!.analysis && !givenUp(steps, "analysis");
+  return canRecord(round) && Boolean(steps.notetaker?.done_at) && !givenUp(steps, "notes")
+    && Boolean(slot) && hoursSince(slot!.ends_at) * 60 < limits.askWithoutNotesMinutes;
+}
+
+/** Right after Claude has read the transcript, while the interviewer still remembers the call. Also after a plain request that went out first. */
+async function tellReady(db: Db, round: Round) {
+  const analysis = realAnalysis(round);
+  if (!analysis || round.feedback) return;
+  await runStep(db, round.i.id, "ready", () => email(db, round, readyEmail(round.i, analysis), "ready"));
 }
 
 async function email(db: Db, { i }: Round, content: Omit<Parameters<typeof sendEmail>[0], "to" | "dedupeKey">, name: string) {
@@ -131,7 +150,7 @@ async function email(db: Db, { i }: Round, content: Omit<Parameters<typeof sendE
 async function remind(db: Db, round: Round) {
   const { i, feedback, steps } = round;
   if (feedback?.settled_at || (feedback && !feedback.bias_check)) return;
-  const since = feedback ? feedback.created_at : steps.ask?.done_at;
+  const since = feedback ? feedback.created_at : steps.ready?.done_at ?? steps.ask?.done_at;
   if (hoursSince(since) >= limits.remindAfterHours)
     await runStep(db, i.id, "remind", () => email(db, round, remindEmail(i, Boolean(feedback)), "remind"));
 }

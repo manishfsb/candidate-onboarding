@@ -5,10 +5,11 @@ import { Avatar } from "@/features/dashboard/icons";
 import { signIn } from "./actions";
 import styles from "./sign-in.module.css";
 
-/** One picture to choose. The first one is chosen at the start. */
+/** One picture to choose. */
 export interface Tile { id: string; name: string; note: string }
 
-export function SignInForm({ next, tiles }: { next: string; tiles: Tile[] }) {
+/** `chosen` = who is picked already, so that only the password is left. Without it, the first one is. */
+export function SignInForm({ next, tiles, chosen }: { next: string; tiles: Tile[]; chosen?: string }) {
   const [state, action, pending] = useActionState(signIn, null);
   const [visible, setVisible] = useState(false);
   const [askedGoogle, setAskedGoogle] = useState(false);
@@ -21,7 +22,7 @@ export function SignInForm({ next, tiles }: { next: string; tiles: Tile[] }) {
       <fieldset className={styles.tiles} aria-label="Profile" key={state?.profile}>
         {tiles.map(({ id, name, note }) => (
           <label key={id}>
-            <input type="radio" name="profile" value={id} defaultChecked={id === (state?.profile ?? tiles[0].id)} required />
+            <input type="radio" name="profile" value={id} defaultChecked={id === (state?.profile ?? chosen ?? tiles[0].id)} required />
             <Avatar id={id} />
             <strong>{name}</strong><small>{note}</small>
           </label>

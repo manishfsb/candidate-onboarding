@@ -40,6 +40,7 @@ export function MyInterviews({ person, recruiter, tasks, upcoming, finished, now
           return (
             <li key={task.id + task.kind} className={s.row}>
               <Who meeting={task} />
+              {task.assessed && <span className={s.ready}><Icon name="spark" size={14} />Overview ready</span>}
               <span className={s.since} title="Waiting since"><Icon name="hourglass" size={14} /><RelativeTime at={task.since} now={now} as="ago" /></span>
               <a href={task[page]} className={w.blue}><Icon name={icon} size={16} />{label}</a>
             </li>
