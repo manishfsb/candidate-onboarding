@@ -37,6 +37,8 @@ export interface TimeRequest {
   told?: boolean;
   /** The candidate chose these times from the calendar and the interviewer confirms one. */
   picked?: boolean;
+  /** The time the interviewer confirmed out of `proposed`, and when. A recruiter's booking by phone does not set it. */
+  approved?: { start: string; at: string };
   /** The interviewer can make the `proposed` times, so the candidate's choice is booked at once. */
   offered?: boolean;
   /** When the interviewer was reminded to answer. */
