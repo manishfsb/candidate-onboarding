@@ -22,12 +22,12 @@ function places(location: string) {
 }
 const remote = (location: string) => /\bremote\b/i.test(location);
 
-/** "Remote" without a country covers every remote job, so a person should look. */
+/** "Remote" without a country covers every remote job, and "Hybrid" alone says nothing that tells two jobs apart. A person should look. */
 function samePlace(a: string, b: string) {
-  if (clean(a).join(" ") === clean(b).join(" ")) return true;
   const [first, second] = [places(a), places(b)];
   if (first.some((place) => place && second.includes(place))) return true;
-  return remote(a) && remote(b) && (!first.some(Boolean) || !second.some(Boolean));
+  const [known, alsoKnown] = [first.some(Boolean), second.some(Boolean)];
+  return (!known && !alsoKnown) || (remote(a) && remote(b) && (!known || !alsoKnown));
 }
 
 export function sameJobs(job: { title: string; location: string }, open: OpenJob[]): OpenJob[] {

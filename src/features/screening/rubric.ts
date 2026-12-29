@@ -19,9 +19,12 @@ export interface Criterion {
 /** How the main-work criterion is saved, because its full text lists every responsibility. */
 export const MAIN_WORK = "Direct experience with the main work";
 
+/** "Python is a bonus" is optional. "Experience managing bonus payments" and "preferred vendors" are about the work. */
+const OPTIONAL = /\b(is|are|would be) an? (\w+ )?(plus|bonus)\b|nice to have|\bpreferred\b(?! (vendor|supplier|partner|provider|customer|client|stock)s?\b)|^bonus( points)?\b(?= ?[:(–-])|\bbonus points?\b|[:,;(–-] ?(an? )?bonus\)?[.!]?$/i;
+
 /** Brackets in the middle describe one example, as in "tools like Figma (preferred) or Framer". */
 export const isOptional = (text: string) =>
-  /\b(is|are|would be) a (\w+ )?plus\b|nice to have|\bpreferred\b|\bbonus\b/i.test(text.replace(/\([^)]*\)(?=.*\w)/g, ""));
+  OPTIONAL.test(text.replace(/\([^)]*\)(?=.*\w)/g, ""));
 
 const isMandatory = (text: string) => /\b(?:must|(?<!not )required)\b/i.test(text);
 

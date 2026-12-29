@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { isAdmin } from "@/lib/auth";
+import { INTERVIEWER_HOME, isAdmin, profileOf } from "@/lib/auth";
 
 export function proxy(request: NextRequest) {
   if (isAdmin(request.headers)) return NextResponse.next();
@@ -7,6 +7,7 @@ export function proxy(request: NextRequest) {
   if (pathname.startsWith("/api/") || !["GET", "HEAD"].includes(request.method)) {
     return new NextResponse("Sign in to see this page", { status: 401 });
   }
+  if (profileOf(request.headers)) return NextResponse.redirect(new URL(INTERVIEWER_HOME, request.url));
   const login = new URL("/login", request.url);
   if (pathname !== "/admin" || search) login.searchParams.set("next", pathname + search);
   return NextResponse.redirect(login);

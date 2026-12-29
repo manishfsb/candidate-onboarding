@@ -1,10 +1,14 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { Avatar, Icon } from "@/features/dashboard/icons";
 import { signIn } from "./actions";
 import styles from "./sign-in.module.css";
 
-export function SignInForm({ next, username }: { next: string; username: string }) {
+/** One picture to choose. `id` "admin" is the shared account. */
+export interface Tile { id: string; name: string; note: string }
+
+export function SignInForm({ next, tiles }: { next: string; tiles: Tile[] }) {
   const [state, action, pending] = useActionState(signIn, null);
   const [visible, setVisible] = useState(false);
   const [askedGoogle, setAskedGoogle] = useState(false);
@@ -12,8 +16,18 @@ export function SignInForm({ next, username }: { next: string; username: string 
   return (
     <form action={action} className={styles.form} onSubmit={() => setAskedGoogle(false)}>
       <input type="hidden" name="next" value={next} />
-      <input name="username" aria-label="Username" placeholder="Username" autoComplete="username"
-        autoCapitalize="none" spellCheck={false} required key={state?.username} defaultValue={state?.username ?? username} />
+      {/* Password managers save the password under this name. */}
+      <input type="text" autoComplete="username" defaultValue="admin" hidden />
+      <fieldset className={styles.tiles} key={state?.profile}>
+        <legend>Demo sign-in: choose who to be</legend>
+        {tiles.map(({ id, name, note }) => (
+          <label key={id}>
+            <input type="radio" name="profile" value={id} defaultChecked={id === (state?.profile ?? "admin")} required />
+            {id === "admin" ? <i><Icon name="user" size={24} /></i> : <Avatar id={id} />}
+            <strong>{name}</strong><small>{note}</small>
+          </label>
+        ))}
+      </fieldset>
       <div className={styles.password}>
         <input name="password" type={visible ? "text" : "password"} aria-label="Password" placeholder="Password"
           autoComplete="current-password" required autoFocus />
@@ -38,7 +52,7 @@ export function SignInForm({ next, username }: { next: string; username: string 
         </svg>
         Continue with Google
       </button>
-      {askedGoogle && <p role="status" className={styles.notice}>Google sign-in is not connected yet. Use your username and password.</p>}
+      {askedGoogle && <p role="status" className={styles.notice}>Google sign-in is not connected yet. Choose a profile and use the password.</p>}
     </form>
   );
 }

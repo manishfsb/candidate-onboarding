@@ -13,18 +13,21 @@ export interface JobPost {
   location: string;
   locationHint: string;
   region: Region | "";
-  /** The pay is not in US dollars, so a person enters the amount and the currency. */
-  otherCurrency: boolean;
+  /** The job's own words about pay, when they are not clearly in US dollars. A person then enters the pay and the currency. */
+  otherPay?: string;
 }
 
 const RANGE = /\$\s?([\d,]+(?:\.\d+)?)\s*(k\b)?(?:\s*(?:-|–|—|to)\s*\$?\s?([\d,]+(?:\.\d+)?)\s*(k\b)?)?(?!\s*[MB+\d])/i;
 const ABOUT_PAY = /\b(salary|wage|pay|compensation|OTE|per (year|hour))\b/i;
 const amount = (digits: string, thousands: boolean) => Number(digits.replaceAll(",", "")) * (thousands ? 1000 : 1);
 
+/** Places where "$" usually means another dollar. */
+const OTHER_DOLLARS = /\b(Canada|Toronto|Vancouver|Montr[eé]al|Ottawa|Calgary|Australia|Sydney|Melbourne|Brisbane|New Zealand|Auckland|Singapore|Hong Kong|Mexico)\b/i;
+
 const sentences = (text: string) => text.split(/(?<=[.!?;])\s+|\n/);
 const CODES = "CAD|AUD|NZD|SGD|HKD|EUR|GBP|CHF|SEK|NOK|DKK|PLN|INR|NPR|JPY|CNY|MXN|BRL|ZAR|AED|Rs";
 /** An amount in another currency, such as "CAD $80,000", "C$80,000", "$80,000 CAD" or "€60,000". */
-const OTHER_CURRENCY = new RegExp(`[€£¥₹]\\s?\\d|\\d\\s?k?\\s?[€£¥₹]|\\b(?:C|CA|A|AU|NZ|S|HK)\\$|\\b(?:${CODES})\\b\\.?\\s?\\$?\\s?\\d|\\d\\s?k?\\s?(?:${CODES})\\b|\\b(?:Canadian|Australian|Singapore|New Zealand|Hong Kong) dollars?\\b`, "i");
+const OTHER_CURRENCY = new RegExp(`[€£¥₹]\\s?\\d|\\d\\s?k?\\s?[€£¥₹]|\\b(?:C|CA|A|AU|NZ|S|SG|HK|MX)\\$|\\b(?:${CODES})\\b\\.?\\s?\\$?\\s?\\d|\\d\\s?k?\\s?(?:${CODES})\\b|\\b(?:Canadian|Australian|Singapore|New Zealand|Hong Kong) dollars?\\b`, "i");
 /** `ownPay`: the text is only about pay, so "All amounts in CAD" counts too. Elsewhere, CAD can be a drawing program. */
 export const isOtherCurrency = (text: string, ownPay = false) => OTHER_CURRENCY.test(text) || (ownPay && new RegExp(`\\b(?:${CODES})\\b`).test(text));
 /** Money that is not base pay, or not only base pay. */
@@ -35,16 +38,21 @@ const OTHER_PERIOD = /\b(per|a) (month|week|day)\b|\b(monthly|weekly|daily)\b|\/
 /** Base pay outside these amounts is a misread, such as an hourly rate read as a yearly salary. */
 const PLAUSIBLE = { year: [10_000, Infinity], hour: [1, 1_000], target: [10_000, Infinity] };
 
+const PAY_HEADING = /compensation|salary|pay/i;
+/** The words of a line that give pay in another currency. */
+const foreignPay = (heading: string, text: string) => PAY_HEADING.test(heading)
+  ? (isOtherCurrency(text, true) ? [text] : []) : sentences(text).filter((part) => ABOUT_PAY.test(part) && isOtherCurrency(part));
+
 /** Returns pay only when the post names one clear amount. Otherwise a person enters it. */
 export function findPay(lines: { heading?: string; text: string }[]): Pay | null {
   const found: (Pay & { labelled: boolean })[] = [];
   let extras = false;
   for (const { heading = "", text } of lines) {
-    const titled = /compensation|salary|pay/i.test(heading);
+    const titled = PAY_HEADING.test(heading);
     // Company descriptions name funding and revenue, which are not pay.
     if (!titled && /series [a-e]\b|revenue/i.test(text)) continue;
     // Its dollars are not US dollars either.
-    if (titled ? isOtherCurrency(text, true) : sentences(text).some((part) => ABOUT_PAY.test(part) && isOtherCurrency(part))) {
+    if (foreignPay(heading, text).length) {
       extras = true;
       continue;
     }
@@ -97,14 +105,18 @@ export function readPost(job: { id: string; location: string; summary: string; r
     ...(job.pay ? [{ heading: "Compensation", text: job.pay }] : []),
   ];
   const several = / or /i.test(job.location);
+  const us = /New York|San Francisco|United States|\bUSA?\b/i.test(job.location);
+  const elsewhere = OTHER_DOLLARS.test(job.location);
+  const own = job.pay && (isOtherCurrency(job.pay, true) || (elsewhere && !/\bUSD\b|US\$/i.test(job.pay))) ? job.pay : "";
+  const pay = own ? null : findPay(lines);
+  const otherPay = own || (pay ? "" : lines.flatMap(({ heading = "", text }: { heading?: string; text: string }) => foreignPay(heading, text))[0]);
   return {
-    pay: findPay(lines),
+    ...(otherPay && { otherPay }),
+    pay,
     equity: findEquity(lines.map(({ text }) => text)),
     location: several ? "" : job.location,
     locationHint: job.location,
-    otherCurrency: lines.some(({ heading = "", text }: { heading?: string; text: string }) => (/compensation|salary|pay/i.test(heading)
-      ? isOtherCurrency(text, true) : sentences(text).some((part) => ABOUT_PAY.test(part) && isOtherCurrency(part)))),
-    region: /New York|San Francisco|United States|\bUSA?\b/i.test(job.location) ? "us" : /Nepal|India/i.test(job.location) ? "other" : "",
+    region: us ? "us" : elsewhere || /Nepal|India/i.test(job.location) ? "other" : "",
   };
 }
 
@@ -126,7 +138,7 @@ export function suggest(post: JobPost) {
   return {
     base_salary: pay && pay.kind !== "target" ? pay.high : undefined,
     pay_period: pay?.kind === "hour" ? "hour" as const : "year" as const,
-    currency: post.region === "other" || post.otherCurrency ? undefined : "USD",
+    currency: post.region === "other" || post.otherPay ? undefined : "USD",
     compensation_structure: pay?.kind === "target"
       ? `Paid twice a month. Your on-target earnings are up to USD ${pay.high.toLocaleString("en-US")} per year. This includes base pay and the commission you earn under Niural's sales commission plan.`
       : "Paid twice a month.",
@@ -138,7 +150,7 @@ export function suggest(post: JobPost) {
 
 export function payNote(post: JobPost): string {
   const { pay } = post;
-  if (!pay && post.otherCurrency) return "The job post gives pay in another currency. Enter the base pay and its currency.";
+  if (post.otherPay) return `From the job post: ${post.otherPay}. Enter the base pay and the currency.`;
   if (!pay) return "We found no single clear base pay in the job post. Enter the base pay.";
   if (pay.kind === "target") return `The job post lists ${pay.quote} in on-target earnings, which include commission. Enter the base pay.`;
   return `From the job post: ${pay.quote}${pay.kind === "hour" ? " per hour" : ""}. The highest amount is filled in.`;

@@ -152,6 +152,13 @@ test("the editable letter has every field once and the same words as the saved l
   // A job from the form keeps its pay in its own field.
   expect(readPost({ ...written, pay: "$80,000 to $95,000 per year" }).pay).toMatchObject({ low: 80_000, high: 95_000, kind: "year" });
   expect(readPost({ ...written, pay: "$25 an hour" }).pay).toMatchObject({ low: 25, kind: "hour" });
+  // Another currency, or a place with its own dollars: a person enters both.
+  for (const other of [{ pay: "CAD $100,000 per year" }, { pay: "€60,000 per year" }, { pay: "$100,000 per year", location: "Toronto (Hybrid)" }]) {
+    const found = readPost({ ...written, location: "Remote", ...other });
+    expect(suggest(found)).toMatchObject({ base_salary: undefined, currency: undefined });
+    expect(payWarning(found, { base_salary: 100_000, pay_period: "year", currency: "CAD" })).toBeNull();
+  }
+  expect(readPost({ ...written, location: "Toronto", pay: "USD $100,000 per year" }).pay).toMatchObject({ high: 100_000 });
   const post = readPost(written);
   const full = { ...terms, base_salary: 1234567.5, bonus: "A bonus.", equity: "Some equity.", custom_terms: "More terms." };
   for (const region of ["us", "other"] as const) {
@@ -265,7 +272,7 @@ test("pay from a pasted job stays what it was, up to the offer", () => {
   expect(offer("$20 - $25 per hour", "$20 - $25")).toMatchObject({ base_salary: 25, pay_period: "hour" });
   expect(offer("$80,000 to $95,000", "$80,000 to $95,000")).toMatchObject({ base_salary: 95000, currency: "USD" });
   for (const line of ["CAD $80,000 to $95,000 per year", "C$80,000 to C$95,000", "$80,000 to $95,000 CAD", "€60,000 - €70,000", "Salary: 90,000 NPR"])
-    expect(offer(line, line, "Toronto"), line).toMatchObject({ base_salary: undefined, currency: undefined, note: expect.stringContaining("another currency"), warning: null });
+    expect(offer(line, line, "Toronto"), line).toMatchObject({ base_salary: undefined, currency: undefined, note: expect.stringContaining("Enter the base pay and the currency"), warning: null });
   // Claude left the currency out.
   for (const line of ["$80,000 to $95,000 CAD", "$80,000 to $95,000 CAD per year", "CAD $80,000 to $95,000", "$80,000 to $95,000 Canadian dollars", "$80,000 to $95,000. All amounts in CAD."])
     for (const answer of ["$80,000 to $95,000", "80,000", "95,000"])
