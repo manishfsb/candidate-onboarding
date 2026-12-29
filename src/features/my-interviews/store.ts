@@ -1,5 +1,6 @@
 import { openFlags, type FeedbackCheck } from "@/features/interview/check";
 import { earlierThan, type Earlier } from "@/features/interview/earlier";
+import { joinLink } from "@/features/interview/join";
 import { canRecord } from "@/features/interview/notes";
 import { personalQuestion } from "@/features/interview/quotes";
 import { givenUp } from "@/features/interview/steps";
@@ -39,6 +40,7 @@ export interface Task extends Meeting { kind: TaskKind; since: Date }
 export interface Upcoming extends Meeting {
   starts_at: Date;
   ends_at: Date;
+  /** Opens with the interviewer's own Google account. */
   meet_link: string | null;
   /** "refused": nobody may record. "on": a notetaker asks to join, and the candidate must hear about it first. */
   recording: "refused" | "on" | "off";
@@ -124,7 +126,7 @@ export async function interviewsFor(db: Db, interviewerId: string, now: Date): P
     if (!round?.slot) return [];
     const { i, slot, guide, steps } = round;
     return [{
-      ...meetingOf(row), starts_at: slot.starts_at, ends_at: slot.ends_at, meet_link: i.meet_link,
+      ...meetingOf(row), starts_at: slot.starts_at, ends_at: slot.ends_at, meet_link: i.meet_link && joinLink(i.meet_link, i.interviewer_email),
       recording: steps.no_recording ? "refused" : canRecord(round) ? "on" : "off",
       questions: guide?.questions.map(({ title, question }) => ({ title, question })) ?? [], is_mock: Boolean(guide?.is_mock), plan: planState(round, now),
       earlier: contextFrom(earlierThan(rounds, i.round)),

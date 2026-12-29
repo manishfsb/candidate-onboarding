@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as letterRoute } from "@/app/api/admin/offers/[id]/letter/route";
@@ -7,6 +8,9 @@ import { GET as resumeRoute } from "@/app/api/admin/resumes/[id]/route";
 import LoginPage from "@/app/login/page";
 import MyInterviewsPage from "@/app/my-interviews/page";
 import { changeStatus } from "@/features/dashboard/actions";
+import { contextOf, InterviewerPage } from "@/features/interview/interviewer-page";
+import { joinLink } from "@/features/interview/join";
+import { roundsOf } from "@/features/interview/store";
 import { contextFrom } from "@/features/my-interviews/store";
 import { recruitingInbox } from "@/features/needs-you/digest";
 import { signIn } from "@/features/signin/actions";
@@ -319,6 +323,21 @@ describe("the page of an interviewer", () => {
     expect(html).toContain("Did not take place");
     expect(html).not.toContain("Join");
     expect(html).toContain(`/interview/feedback/${await tokenOf(5)}`);
+  });
+
+  it("joins with the interviewer's own Google account, on both pages", async () => {
+    await db.query("update applications set status = 'in_interview' where id = $1", [app(5)]);
+    await give(5, RACHEL, -15);
+    await db.query("update interviews set meet_link = 'https://meet.google.com/abc-defg-hij' where id = $1", [uuid(305)]);
+    await db.query("update interviewers set email = 'rachel.demo+stone@gmail.com' where id = $1", [RACHEL]);
+    signedIn(as(RACHEL));
+    const link = "https://meet.google.com/abc-defg-hij?authuser=rachel.demo%40gmail.com";
+    const home = await page();
+    const round = (await roundsOf(db, app(5))).find(({ i }) => i.id === uuid(305))!;
+    const own = renderToStaticMarkup(createElement(InterviewerPage, { round, ...(await contextOf(db, round)) }));
+    expect(home).toContain(`href="${link}"`);
+    expect(own).toContain(`href="${link}"`);
+    expect(joinLink("https://meet.example.com/x", "rachel@example.com")).toBe("https://meet.example.com/x");
   });
 
   it("says to tell the candidate about the notetaker, only when it comes", async () => {
