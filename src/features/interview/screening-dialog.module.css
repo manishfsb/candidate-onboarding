@@ -11,6 +11,8 @@ html:has(.dialog[open]) { overflow: hidden; }
 .frame > header h2 { flex: 1; min-width: 0; font-size: 18px; font-weight: 650; letter-spacing: -.02em; }
 .frame > header a { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 9px; padding: 7px 12px; font-size: 13px; font-weight: 600; }
 .frame > header a:hover { border-color: #abbeee; background: #edf3ff; }
+/* The resume is open next to the screening already. */
+.dialog[data-resume] .frame > header a { display: none; }
 .frame > header button { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--field); }
 .frame > header button:hover { background: #e6edff; }
 .body { display: grid; flex: 1; min-height: 0; overflow: auto; }
@@ -26,6 +28,7 @@ html:has(.dialog[open]) { overflow: hidden; }
   .dialog[data-resume] .body { grid-template-columns: minmax(0, 1fr); overflow: auto; }
   .dialog[data-resume] .facts { overflow: visible; }
   .resume { display: none; }
+  .dialog[data-resume] .frame > header a { display: inline-flex; }
   .frame > header { padding: 10px 10px 10px 16px; }
   .facts { padding: 18px 16px 24px; }
   .open { margin-left: 0; }

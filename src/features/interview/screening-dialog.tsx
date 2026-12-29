@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { Icon } from "@/features/dashboard/icons";
 import s from "./screening-dialog.module.css";
 
-/** Opens the resume next to its AI screening. A Word file is only linked, because browsers cannot show one. */
+/** Opens the resume next to its AI screening. The link is only for when it is not shown: a Word file, which browsers cannot show, or a narrow screen. */
 export function ScreeningDialog({ name, file, isPdf, children }: { name: string; file: string; isPdf: boolean; children: React.ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [opened, setOpened] = useState(false);
