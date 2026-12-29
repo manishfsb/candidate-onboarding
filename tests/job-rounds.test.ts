@@ -117,6 +117,16 @@ describe("changing the interviews of a job", () => {
     expect(await next()).toMatchObject({ round: 2, by: "Marcus" });
   });
 
+  it("leaves an extra interview alone when the job gets fewer", async () => {
+    await change("Dana", "Rachel");
+    await finished(2);
+    const [last] = await db.query<{ id: string }>(
+      `update interviews set decision_summary = '{"action":"another_interview"}' where application_id = $1 and round = 2 returning id`, [app(3)]);
+    const extra = await openInterview(db, app(3), { extraAfter: last.id });
+    await change("Dana");
+    expect(await db.query("select round, status from interviews where id = $1", [extra])).toEqual([{ round: 3, status: "awaiting_candidate" }]);
+  });
+
   it("asks again when it is about other people by now", async () => {
     await finished(1);
     await expect(saveRounds(db, job, ids("Dana", "Marcus"), await leads(), app(5))).rejects.toThrow(/Already finished every interview: Priya Nair/);

@@ -58,9 +58,10 @@ export async function saveRounds(db: Db, jobId: string, leads: string[], before:
     if (leads.some((id) => !now.people.some((p) => p.id === id))) throw new RoundsError("This interviewer no longer exists. Reload the page.");
 
     if (leads.length < now.leads.length) {
+      // An extra interview, after the last planned one, was asked for by a person and stays.
       const busy = await t.query<{ name: string }>(
         `select distinct c.full_name as name from interviews i join applications a on a.id = i.application_id join candidates c on c.id = a.candidate_id
-         where a.job_id = $1 and i.round > $2 and i.status = any($3::text[]) order by 1`, [jobId, leads.length, ACTIVE]);
+         where a.job_id = $1 and i.round > $2 and i.round <= $4 and i.status = any($3::text[]) order by 1`, [jobId, leads.length, ACTIVE, now.leads.length]);
       if (busy.length) throw new RoundsError(`An interview you want to remove is already being arranged for ${list(busy.map((p) => p.name))}. Cancel it on their page first.`);
     }
     if (leads.length !== now.leads.length) {
