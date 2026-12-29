@@ -27,17 +27,22 @@ export const escapeSlack = (text: string) => text.replace(/&/g, "&amp;").replace
 
 const mockId = (kind: string, value: string) => `mock-${kind}-${sha256(value.toLowerCase()).slice(0, 10)}`;
 
-/** The person's Slack id, or null if nobody in the workspace has this address. */
-export async function findSlackUser(email: string): Promise<string | null> {
-  if (!isLive.slack()) return mockId("user", email);
+/** `changedAt` is the last change to the account. Slack does not say when an account was made, only that it was not later than this. */
+export interface SlackAccount { id: string; changedAt: Date }
+
+/** The person's Slack account, or null if nobody active in the workspace has this address. */
+export async function findSlackAccount(email: string): Promise<SlackAccount | null> {
+  if (!isLive.slack()) return { id: mockId("user", email), changedAt: new Date() };
   try {
-    const { user } = await slackApi<{ user: { id: string } }>("users.lookupByEmail", { email: deliverTo(email) });
-    return user.id;
+    const { user } = await slackApi<{ user: { id: string; deleted?: boolean; updated?: number } }>("users.lookupByEmail", { email: deliverTo(email) });
+    return user.deleted ? null : { id: user.id, changedAt: new Date((user.updated ?? 0) * 1000) };
   } catch (error) {
     if (error instanceof SlackError && error.code === "users_not_found") return null;
     throw error;
   }
 }
+
+export const findSlackUser = async (email: string) => (await findSlackAccount(email))?.id ?? null;
 
 interface Channel { id: string; name: string; is_private: boolean }
 
