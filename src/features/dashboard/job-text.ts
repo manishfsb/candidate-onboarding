@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isOtherCurrency, losesMeaning } from "@/features/offer/job-post";
 import { untrusted } from "@/features/screening/prompt";
 import { generateObject } from "@/lib/adapters/ai";
 import type { JobText } from "./job-limits";
@@ -94,6 +95,17 @@ const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]
 const isHeading = (line: string) =>
   /^(about (the|this|your) \p{L}+|(the |your |our )?(job|role|position|opportunity|mission)|(job |role |position )?(overview|summary|description|purpose)|introduction)\s*[:?]?$/iu.test(line);
 
+const WHY = /^why (?:(?:join|work (?:at|for|with)) )?(?:niural|us)\s*[?:]*$/i;
+/** The numbers of the lines below "Why Niural", up to the next heading. A post that has this text keeps it word for word. */
+function whyLines(lines: string[], bullets: boolean[]) {
+  const heading = lines.findIndex((line) => WHY.test(line));
+  if (heading < 0) return [];
+  const rest = lines.slice(heading + 1);
+  // A short line without a full stop is a heading, unless it is a bullet.
+  const next = rest.findIndex((line, i) => !bullets[heading + 1 + i] && line.length < 50 && !/[.!…]["”)]?$/.test(line));
+  return rest.slice(0, next < 0 ? undefined : next).map((_, i) => heading + 2 + i);
+}
+
 /** `parts` is what the answer takes from its lines. */
 interface Found { text: string; lines: number[]; parts: string[]; exact: boolean }
 
@@ -130,12 +142,21 @@ const CURRENCY = "(?:US|CA|C|AU|A|NZ|SG|S|HK)\\$|[$€£¥₹]|\\b(?:USD|EUR|GBP
 const PAY = new RegExp(`(?:${CURRENCY})\\s?\\d|\\d\\s?(?:k\\b|${CURRENCY})|\\d\\s?(?:/|per\\b|an?\\b)\\s?(?:hour|hr|day|week|month|year|annum)`, "i");
 const NOT_PAY = /\d\s?\+?\s?(?:m|mm|mn|b|bn|million|billion)\b/i;
 
-const PERIOD = new RegExp(`^,?\\s*\\(?(?:(?:per|an?|/)\\s?(?:hour|hr|day|week|month|year|annum)|hourly|daily|weekly|monthly|yearly|annually|${CURRENCY})(?![\\p{L}\\p{N}])\\)?`, "iu");
+const PERIOD = "(?:/|per|an?)\\s?(?:hour|hr|day|week|month|year|annum)\\b|(?:hourly|daily|weekly|monthly|yearly|annually)\\b";
+/** What can follow an amount, as in "$95,000 USD per year" or "$95,000 (per year)". */
+const SUFFIX = new RegExp(`^,?\\s*(?:\\((?:${PERIOD}|${CURRENCY})\\)|(?:${PERIOD}|${CURRENCY})(?![\\p{L}\\p{N}]))`, "iu");
+/** Words for the candidate. The offer has its own rules in losesMeaning. */
+const PAY_TERMS = /\bbase\b|equity|up to|\bfrom\b|starting/gi;
+/** Only if the amount does not already say its period, as in "$21 an hour, paid weekly". */
+const PERIOD_WORDS = /hour|\bhr\b|daily|\bday\b|week|month/gi;
 /** The amount is more than base pay. An offer must not promise all of it. */
 const COMMISSION = /\bOTE\b|\bon[- ]target\b|\bcommissions?\b/i;
-const EARNINGS_HEADING = /^(?:(?:compensation|pay|salary)\s*[(:–-]\s*)?(?:OTE|on[- ]target (?:earnings|income|pay|compensation))(?:\s*\(OTE\))?\)?\s*:?$/i;
+const EARNINGS_HEADING = /^(?:(?:compensation|pay|salary)\s*[(:–-]\s*)?(?:OTE|(?:on[- ]target|total) (?:earnings|income|pay|compensation))(?:\s*\(OTE\))?\)?\s*:?$/i;
 
-/** Pay with both ends of its range, its currency, its period and words such as "OTE", also when Claude left them out. */
+/**
+ * Pay with both ends of its range, its currency and its period, also when Claude left one of them out. If the sentence
+ * has other words that change the meaning, such as "OTE", the whole sentence is the pay.
+ */
 function payInSource(value: string | null, lines: string[]): Found | null {
   const found = inSource(value, lines);
   if (!found) return null;
@@ -143,18 +164,22 @@ function payInSource(value: string | null, lines: string[]): Found | null {
   const at = line.indexOf(found.text);
   const before = new RegExp(`(?:(?:${CURRENCY})\\s?)?(?:\\d[\\d.,]*\\s?k?\\s*(?:[-–—]|to)\\s*)?(?:(?:${CURRENCY})\\s?)?$`, "i").exec(line.slice(0, at))?.[0] ?? "";
   const after = new RegExp(`^\\s*(?:[-–—]|to)\\s*(?:(?:${CURRENCY})\\s?)?\\d[\\d.,]*\\d(?:\\s?k\\b)?`, "i").exec(line.slice(at + found.text.length))?.[0] ?? "";
-  let text = before + found.text + after;
-  for (let rest = line.slice(at + found.text.length + after.length), next; (next = PERIOD.exec(rest)?.[0]); rest = rest.slice(next.length)) text += next;
-  text = text.trim();
-  if (!PAY.test(text) || NOT_PAY.test(text)) return null;
-  if (!COMMISSION.test(text)) {
-    const sentence = line.split(SENTENCE).find((part) => part.includes(text));
-    if (sentence && COMMISSION.test(sentence)) return { ...found, text: sentence, parts: [sentence], exact: false };
-    // "On-target earnings" can also be the heading above the amount. "No OTE" is not such a heading.
-    const above = found.lines[0] - 1;
-    if (EARNINGS_HEADING.test(lines[above] ?? "") && !/\bbase\b/i.test(line))
-      return { ...found, text: `${lines[above].replace(/\s*:$/, "")}: ${text}`, lines: [above, found.lines[0]], parts: [text, lines[above]], exact: false };
-  }
+  let amount = before + found.text + after;
+  for (let rest = line.slice(at + found.text.length + after.length), next; (next = SUFFIX.exec(rest)?.[0]); rest = rest.slice(next.length)) amount += next;
+  amount = amount.trim();
+  if (!PAY.test(amount) || NOT_PAY.test(amount)) return null;
+  const sentence = line.split(SENTENCE).find((part) => part.includes(amount)) ?? line;
+  const hasPeriod = new RegExp(PERIOD, "i").test(amount);
+  const terms = (part: string) => new Set([...(part.match(PAY_TERMS) ?? []), ...(hasPeriod ? [] : part.match(PERIOD_WORDS) ?? [])].map((term) => term.toLowerCase()));
+  const complete = [...terms(sentence)].every((term) => terms(amount).has(term));
+  // "All amounts in CAD" can be a sentence of its own.
+  const lostCurrency = isOtherCurrency(line, true) && !isOtherCurrency(amount, true);
+  const text = complete && !lostCurrency && !losesMeaning(sentence, amount) ? amount : (lostCurrency ? line : sentence).replace(/^(?:pay|(?:base )?salary|base pay|compensation|wage)\s*:\s*/i, "").trim();
+  // "On-target earnings" can also be the heading above the amount. "No OTE" is not such a heading.
+  const above = found.lines[0] - 1;
+  const heading = lines[above] ?? "";
+  if (EARNINGS_HEADING.test(heading) && !COMMISSION.test(text) && !/\bbase\b/i.test(line))
+    return { ...found, text: `${heading.replace(/\s*:$/, "")}: ${text}`, lines: [above, found.lines[0]], parts: [text, heading], exact: false };
   return { ...found, text, parts: [text], exact: found.exact && text === found.text };
 }
 
@@ -183,7 +208,8 @@ export function checkReading(reading: Reading, lines: string[], pieces: Pick<Lin
       || ((pieces[i].bullet || whole.join(" ").length <= LONG_ITEM) && taken.filter((other) => pieces[other].source === pieces[i].source).length === whole.length));
     return (together ? " " : "\n") + lines[i];
   }).join("");
-  // First, because a bonus must never become a requirement.
+  const why_niural = join(take(whyLines(lines, pieces.map(({ bullet }) => bullet))), true);
+  // Before the requirements, because a bonus must never become one.
   const nice_to_have = join(take(reading.nice_to_have));
   const requirements = join(take(reading.requirements));
   const responsibilities = join(take(reading.responsibilities));
@@ -201,13 +227,13 @@ export function checkReading(reading: Reading, lines: string[], pieces: Pick<Lin
   return {
     fields: {
       title: text("title"), team: text("team"), location: text("location"), experience_level: text("experience_level"), pay: text("pay"),
-      summary, responsibilities, requirements, nice_to_have,
+      summary, responsibilities, requirements, nice_to_have, why_niural,
     },
     sources: Object.fromEntries(names.flatMap((name) => {
       const found = short[name];
       return found ? [[name, { line: found.lines.map((i) => lines[i]).join(" … "), check: !found.exact }]] : [];
     })),
-    unused: lines.flatMap((line, i) => (used.has(i + 1) || usedUp(line, i) ? [] : [{ text: line, partly: from(i).length > 0 }])),
+    unused: lines.flatMap((line, i) => (used.has(i + 1) || usedUp(line, i) || (why_niural && WHY.test(line)) ? [] : [{ text: line, partly: from(i).length > 0 }])),
   };
 }
 

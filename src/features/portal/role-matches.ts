@@ -8,7 +8,7 @@ import { config } from "@/lib/config";
 import { checkContact, CONTACT_RULES, ContactLines, LINK_RULES, mockContact, mockName, NotAResume, resumePrompt, type Contact } from "./contact";
 import type { Job, Listing } from "./jobs";
 
-type OpenJob = Omit<Job, "status" | "pay">;
+type OpenJob = Omit<Job, "status" | "pay" | "why_niural">;
 
 /** Best first. The words are shown to the candidate, so there is no number that looks like a hiring score. */
 export const FITS = ["strong", "good", "possible"] as const;

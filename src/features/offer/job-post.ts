@@ -21,32 +21,45 @@ const RANGE = /\$\s?([\d,]+(?:\.\d+)?)\s*(k\b)?(?:\s*(?:-|–|—|to)\s*\$?\s?([
 const ABOUT_PAY = /\b(salary|wage|pay|compensation|OTE|per (year|hour))\b/i;
 const amount = (digits: string, thousands: boolean) => Number(digits.replaceAll(",", "")) * (thousands ? 1000 : 1);
 
-/** "CAD $100,000" and "C$100,000" are not US dollars. */
-const OTHER_CURRENCY = /\b(?:CAD|AUD|NZD|SGD|HKD|MXN|EUR|GBP|CHF|INR|NPR|JPY)\b|\b(?:CA|C|AU|A|NZ|SG|S|HK|MX)\$|[€£¥₹]/i;
 /** "No OTE" and "plus commission": the words are there, but the amount does not include it. */
 const NOT_INCLUDED = /\b(?:no|not|non|without|excl\w*|before|plus)\b[^.;]{0,25}\b(?:OTE|on[- ]target|commissions?)\b/i;
 
 const sentences = (text: string) => text.split(/(?<=[.!?;])\s+|\n/);
-/** Money that is not base pay. */
-const EXTRA = /bonus|incentive|variable|stipend|allowance|reimburs|relocation|commission|per diem|budget|premium|refund|award/i;
+const CODES = "CAD|AUD|NZD|SGD|HKD|EUR|GBP|CHF|SEK|NOK|DKK|PLN|INR|NPR|JPY|CNY|MXN|BRL|ZAR|AED|Rs";
+/** An amount in another currency, such as "CAD $80,000", "C$80,000", "$80,000 CAD" or "€60,000". */
+const OTHER_CURRENCY = new RegExp(`[€£¥₹]\\s?\\d|\\d\\s?k?\\s?[€£¥₹]|\\b(?:C|CA|A|AU|NZ|S|SG|HK|MX)\\$|\\b(?:${CODES})\\b\\.?\\s?\\$?\\s?\\d|\\d\\s?k?\\s?(?:${CODES})\\b|\\b(?:Canadian|Australian|Singapore|New Zealand|Hong Kong) dollars?\\b`, "i");
+/** `ownPay`: the text is only about pay, so "All amounts in CAD" counts too. Elsewhere, CAD can be a drawing program. */
+export const isOtherCurrency = (text: string, ownPay = false) => OTHER_CURRENCY.test(text) || (ownPay && new RegExp(`\\b(?:${CODES})\\b`).test(text));
+/** Money that is not base pay, or not only base pay. */
+const EXTRA = /\btotal\b|\bearnings\b|\bpackage\b|bonus|incentive|variable|stipend|allowance|reimburs|relocation|commission|per diem|budget|premium|refund|award/i;
 const TARGET = /\bOTE\b|\bon[- ]target\b/i;
 const HOURLY = /\b(per|an) hour\b|\bhourly\b|\/\s?h(ou)?r/i;
 const OTHER_PERIOD = /\b(per|a) (month|week|day)\b|\b(monthly|weekly|daily)\b|\/\s?(mo|month|wk|week|day)\b/i;
 /** Base pay outside these amounts is a misread, such as an hourly rate read as a yearly salary. */
 const PLAUSIBLE = { year: [10_000, Infinity], hour: [1, 1_000], target: [10_000, Infinity] };
 
+const PAY_HEADING = /compensation|salary|pay/i;
+/** The words of a line that give pay in another currency. */
+const foreignPay = (heading: string, text: string) => PAY_HEADING.test(heading)
+  ? (isOtherCurrency(text, true) ? [text] : []) : sentences(text).filter((part) => ABOUT_PAY.test(part) && isOtherCurrency(part));
+
 /** Returns pay only when the post names one clear amount. Otherwise a person enters it. */
 export function findPay(lines: { heading?: string; text: string }[]): Pay | null {
   const found: (Pay & { labelled: boolean })[] = [];
   let extras = false;
   for (const { heading = "", text } of lines) {
-    const titled = /compensation|salary|pay/i.test(heading);
+    const titled = PAY_HEADING.test(heading);
     // Company descriptions name funding and revenue, which are not pay.
     if (!titled && /series [a-e]\b|revenue/i.test(text)) continue;
+    // Its dollars are not US dollars either.
+    if (foreignPay(heading, text).length) {
+      extras = true;
+      continue;
+    }
     for (const sentence of sentences(text)) {
       const matches = [...sentence.matchAll(new RegExp(RANGE, "gi"))];
       if (!matches.length || (!titled && !ABOUT_PAY.test(sentence))) continue;
-      if (OTHER_CURRENCY.test(sentence) || NOT_INCLUDED.test(sentence)) { extras = true; continue; }
+      if (NOT_INCLUDED.test(sentence)) { extras = true; continue; }
       if (matches.length > 1 || OTHER_PERIOD.test(sentence) || (EXTRA.test(sentence) && !TARGET.test(sentence))) {
         extras = true;
         continue;
@@ -95,10 +108,12 @@ export function readPost(job: { id: string; location: string; summary: string; r
   const several = / or /i.test(job.location);
   const us = /New York|San Francisco|United States|\bUSA?\b/i.test(job.location);
   // "$" means US dollars only when the pay or the place says so. Many countries have a dollar.
-  const other = job.pay && (OTHER_CURRENCY.test(job.pay) || !(us || /\bUSD\b|\bUS\s?\$/i.test(job.pay))) ? job.pay : undefined;
+  const own = job.pay && (isOtherCurrency(job.pay, true) || !(us || /\bUSD\b|\bUS\s?\$/i.test(job.pay))) ? job.pay : "";
+  const pay = own ? null : findPay(lines);
+  const otherPay = own || (pay ? "" : lines.flatMap(({ heading = "", text }: { heading?: string; text: string }) => foreignPay(heading, text))[0]);
   return {
-    ...(other && { otherPay: other }),
-    pay: other ? null : findPay(lines),
+    ...(otherPay && { otherPay }),
+    pay,
     equity: findEquity(lines.map(({ text }) => text)),
     location: several ? "" : job.location,
     locationHint: job.location,
@@ -115,6 +130,9 @@ export async function loadJobPost(db: Db, applicationId: string): Promise<JobPos
 
 /** Our guess at a usual startup grant. The job posts promise equity but give no amounts. */
 export const EQUITY = "You will be granted options to buy shares of Niural common stock, subject to approval by the board of directors. The options vest over four years: 25 percent after your first year, then in equal monthly parts over the next three years. The number of options and the price per share will be stated in your option agreement.";
+
+/** `text` has a word that changes what the amount means, and `amount` lost it. */
+export const losesMeaning = (text: string, amount: string) => [TARGET, EXTRA].some((rule) => rule.test(text) && !rule.test(amount));
 
 export function suggest(post: JobPost) {
   const { pay } = post;

@@ -65,6 +65,14 @@ describe("pay", () => {
     expect(pay("NPR 90,000 per month", "NPR 90,000 per month")).toBe("NPR 90,000 per month");
     expect(pay("55.000 € im Jahr", "Gehalt: 55.000 € im Jahr")).toBe("55.000 € im Jahr");
   });
+  it("keeps the words that change what the amount means", () => {
+    expect(pay("$85K - $110K", "OTE $85K - $110K")).toBe("OTE $85K - $110K");
+    expect(pay("$200K - $280K", "Compensation: $200K - $280K OTE")).toBe("$200K - $280K OTE");
+    expect(pay("$90,000", "Fun team. Base salary $90,000 plus commission. Free lunch.")).toBe("Base salary $90,000 plus commission.");
+    expect(pay("$5,000", "Salary: $5,000 per month")).toBe("$5,000 per month");
+    expect(pay("$30", "We pay $30/hour")).toBe("$30/hour");
+    expect(pay("$80,000", "CAD $80,000 to $95,000 per year")).toBe("CAD $80,000 to $95,000 per year");
+  });
   it("keeps the words that say what the amount is, so that an offer never promises commission as base pay", () => {
     const offered = (answer: string, ...text: string[]) => {
       const written = pay(answer, ...text);
@@ -80,7 +88,9 @@ describe("pay", () => {
     expect(offered("$100,000", "$100,000 base salary, no OTE")[1]).toBe("a person decides");
     expect(offered("$60,000", "We pay $60,000 plus commission.")).toEqual(["We pay $60,000 plus commission.", "a person decides"]);
     expect(offered("$20 - $25", "$20 - $25 per hour")).toEqual(["$20 - $25 per hour", "hour"]);
-    expect(offered("$80,000", "Salary: $80,000 to $95,000 USD per year, plus equity")).toEqual(["$80,000 to $95,000 USD per year", "year"]);
+    expect(offered("$80,000", "Salary: $80,000 to $95,000 USD per year, plus equity")).toEqual(["$80,000 to $95,000 USD per year, plus equity", "year"]);
+    expect(offered("$110K", "Total compensation", "$110K")).toEqual(["Total compensation: $110K", "a person decides"]);
+    expect(offered("$80,000", "Compensation", "$80,000 (USD) per year (negotiable)")).toEqual(["$80,000 (USD) per year", "year"]);
   });
   it("keeps other dollars apart", () => {
     expect(pay("$100,000", "Pay: CAD $100,000 per year")).toBe("CAD $100,000 per year");
@@ -143,6 +153,9 @@ describe("a job that is already open", () => {
     expect(same("Benefits Operation Specialist", "Nepal")).toBe("ben");
     expect(same("Sales Development Representative", "San Francisco, CA")).toBe("sdr");
     expect(same("Data Analyst", "Remote (US)")).toBe("any");
+    const hybrid = [{ id: "h", title: "Payroll Analyst", location: "Hybrid" }];
+    expect(sameJobs({ title: "Payroll Analyst", location: "hybrid" }, hybrid)).toEqual(hybrid);
+    expect(sameJobs({ title: "Payroll Analyst", location: "Hybrid, Austin" }, hybrid)).toEqual([]);
   });
   it("is found when the location only says how the work is done", () => {
     for (const location of ["Hybrid", "On-site", "In office"])
@@ -171,7 +184,7 @@ describe("what gets into the form", () => {
     }, lines);
     expect(fields).toEqual({
       title: "Payroll Analyst (Night Shift)", team: "Finance", location: "Chicago, IL - Hybrid", experience_level: "3+ years",
-      summary: "You will keep payroll correct for 2,000 people.",
+      why_niural: "", summary: "You will keep payroll correct for 2,000 people.",
       responsibilities: "Run payroll twice a month.\nAnswer questions from managers.", requirements: "3+ years in payroll", nice_to_have: "Knowledge of Python", pay: "",
     });
     expect(unused).toContainEqual({ text: "Unlimited vacation", partly: false });
@@ -253,6 +266,42 @@ describe("what gets into the form", () => {
     const { fields } = checkReading({ ...nothing, requirements: [at("3+"), at("Knowledge")], nice_to_have: [at("Knowledge")] }, lines);
     expect(fields.requirements).toBe("3+ years in payroll");
     expect(fields.nice_to_have).toBe("Knowledge of Python");
+  });
+});
+
+describe("a pasted Why Niural", () => {
+  const fields = (text: string, change = {}) => {
+    const pieces = jobLines(text);
+    return checkReading({ ...nothing, title: "Payroll Analyst", ...change }, pieces.map((line) => line.text), pieces);
+  };
+  it("is kept word for word, up to the next heading", () => {
+    const read = fields(`Payroll Analyst
+Why Niural?
+At Niural, pay has to be right.
+You see your work used every day.
+Compensation
+$80K`, { responsibilities: [3, 4] });
+    expect(read.fields.why_niural).toBe("At Niural, pay has to be right.\nYou see your work used every day.");
+    expect(read.fields.responsibilities).toBe("");
+    expect(read.unused.map(({ text }) => text)).toEqual(["Compensation", "$80K"]);
+  });
+  it("keeps short bullets", () => {
+    const read = fields("Payroll Analyst\nWhy Niural\n- Work directly with founders\n- Help shape our product\nRequirements\n- SQL");
+    expect(read.fields.why_niural).toBe("Work directly with founders\nHelp shape our product");
+  });
+  it("is found in every one of Niural's posts that has it", () => {
+    for (const job of snapshot.jobs) {
+      const section = job.sections.find(({ heading }) => /^why/i.test(heading ?? "")) as { paragraphs?: string[]; bullets?: string[] } | undefined;
+      const text = job.sections.flatMap((s: { heading?: string; paragraphs?: string[]; bullets?: string[] }) =>
+        [s.heading ?? "", ...(s.paragraphs ?? []), ...(s.bullets ?? []).map((line) => `- ${line}`)]).join("\n");
+      const flat = (value: string) => value.replace(/[\s●]+/g, " ").trim();
+      const expected = [...(section?.paragraphs ?? []), ...(section?.bullets ?? [])].filter((line) => line !== "--").join(" ");
+      expect(flat(fields(text).fields.why_niural), job.slug).toBe(flat(expected));
+    }
+  });
+  it("is left to Claude when the text has none", () => {
+    expect(fields(POST).fields.why_niural).toBe("");
+    expect(fields("Payroll Analyst\nWhy Niural\nRequirements\n- SQL").fields.why_niural).toBe("");
   });
 });
 
