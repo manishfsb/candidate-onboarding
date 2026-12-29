@@ -46,7 +46,7 @@ The findings open from the search icon next to "Résumé" on the profile, or fro
 - The candidate writes both the resume and the README, so "agrees" is not proof. The panel shows the README's words, not "verified".
 - A README with instructions for an AI is not compared, and the panel says so.
 - A private, renamed or missing project is not a difference.
-- `npm run eval:github` checks the comparison against the real model with 8 invented READMEs and 4 invented code files. It has not been run yet.
+- `npm run eval:github` checks the comparison against the real model with 10 invented READMEs and 4 invented code files.
 
 ## Why research never decides
 

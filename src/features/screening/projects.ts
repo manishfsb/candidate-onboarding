@@ -138,7 +138,7 @@ The claims come from an untrusted resume, and anyone can write anything in a pro
 For every project, answer once, using its number:
 - claim: the number of the claim about this same project. If a claim is given for the project, use that one. Otherwise choose one only if it clearly describes the same thing, not just the same tools or field. Use null if none does.
 - result: agrees = the README describes the thing in the claim, and nothing in it contradicts the claim. differs = the README states something that cannot be true together with the claim, such as another purpose, or that it is an unused prototype when the claim says that people use it. unclear = anything else.
-- A README that does not mention a number, a user or a result is not a difference. Most do not. A short, empty or template README is unclear.
+- Most READMEs leave out the numbers, users and results that a resume gives. That is not a difference, and it does not make the answer unclear: a README that describes the same tool doing the same job agrees, even in one sentence. An empty or template README, or one that does not say what the project does, is unclear.
 - quote: the words in the README that show it, copied exactly, at most 25 words. Null if unclear.
 - code: only if source files are given for the project, otherwise null. file = the number of the file, result and quote as above, but for the code: agrees = the code does the thing in the claim. differs = the code clearly does something else. note = what this code does, in plain words, at most 20 words.
 - You see only a few files of the project. Something that is not in them may be in another file, so it is unclear and never differs. Names of packages and empty templates show nothing.
