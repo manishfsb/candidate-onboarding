@@ -310,9 +310,16 @@ textarea.filled { field-sizing: content; resize: none; }
 .wide header button:hover { background: #e6edff; }
 .wide .chat { max-height: none; overflow: visible; }
 .wide .questions { margin-top: 14px; }
+.originalNote { display: flex; gap: 8px; margin-top: 8px; color: var(--sub); font-size: 12.5px; }
+.originalNote svg { margin-top: 2px; color: var(--blue); }
+.wide .originalNote { margin: 10px 0 16px; border-radius: 11px; padding: 10px 13px; background: #e6edff; color: var(--ink); font-size: 13px; }
+.original ol { border-top: 1px solid var(--line); list-style: none; }
+.original li { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 4px 16px; padding: 7px 0; border-bottom: 1px solid #ecf0f6; font-size: 13px; }
+.original li b { color: var(--sub); font-weight: 600; }
 
 @media (max-width: 1020px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
+  .original li { grid-template-columns: minmax(0, 1fr); }
   .hero { padding-top: 24px; padding-bottom: 88px; }
   .meeting { display: grid; padding: 17px; }
   .join { justify-content: center; }

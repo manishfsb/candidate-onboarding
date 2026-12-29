@@ -553,6 +553,38 @@ describe("transcripts from Fireflies", () => {
     expect(await saveNotes(db, i.id, { ...real(`${real().content} And a lot more.`), externalId: "ff-4" }, "fireflies")).toBe(false);
   });
 
+  it("keeps what Fireflies sent when a corrected copy takes its place, and shows it with the reason", async () => {
+    const { i } = await startsIn(-60);
+    const sent = "Laptop: Do you know SQL?\nLaptop: I write joins most days.";
+    await saveNotes(db, i.id, notetaker.mockNotes("mock:1"), "fireflies");
+    await saveNotes(db, i.id, real(sent), "fireflies");
+    expect((await current()).transcript?.original).toBeNull(); // Nothing was corrected yet.
+    expect(await page()).not.toContain("Original from Fireflies");
+
+    const paste = (content: string) => saveNotes(db, i.id, { ...real(content), externalId: "p" }, "pasted");
+    await paste("Rachel Stone: Do you know SQL?\nSam: I write joins most days.");
+    await db.query("update transcripts set original_note = 'Claude separated the speakers.' where interview_id = $1", [i.id]);
+    for (const html of [await page(), await panel()]) {
+      expect(html).toContain("Original from Fireflies");
+      expect(html).toMatch(/2 lines, .*all under one name: <b>Laptop<\/b>/);
+      expect(html).toContain("<b>Laptop</b><span>I write joins most days.</span>");
+      expect(html).toContain("Claude separated the speakers.");
+    }
+    // Another correction keeps the original. The reason was about the earlier copy.
+    await paste("Rachel Stone: Do you know SQL?\nSam Park: I write joins most days.");
+    expect((await current()).transcript).toMatchObject({ original: sent, original_note: null });
+    // Refusing the recording removes what Fireflies sent, also behind a corrected copy.
+    await setRecording(db, i.id, false);
+    expect((await current()).transcript).toMatchObject({ source: "pasted", original: null });
+  });
+
+  it("does not offer the sample as an original", async () => {
+    const { i } = await startsIn(-60);
+    await saveNotes(db, i.id, notetaker.mockNotes("mock:1"), "fireflies");
+    await saveNotes(db, i.id, { ...real(), externalId: "p" }, "pasted");
+    expect((await current()).transcript?.original).toBeNull();
+  });
+
   it("uses Claude's summary when Fireflies has none, and keeps the analysis when only the summary changes", async () => {
     const { i } = await current();
     claude.analysis = { summary: "Written by Claude.", topics: [], open_questions: [], addressed_to_ai: false };

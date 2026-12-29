@@ -16,6 +16,9 @@ export interface Transcript {
   analysis: Analysis | null;
   is_mock: boolean;
   created_at: Date;
+  /** What Fireflies sent, when a corrected copy took its place. */
+  original: string | null;
+  original_note: string | null;
 }
 
 export type Recommendation = "hire" | "no_hire" | "unsure";
@@ -89,7 +92,7 @@ export async function loadRound(db: Db, interviewId: string): Promise<Round | nu
     db.query<Pick<Round, "guide" | "decision_summary" | "not_held_at" | "not_held_note">>(
       "select guide, decision_summary, not_held_at, not_held_note from interviews where id = $1", [interviewId]),
     db.query<Transcript>(
-      "select external_id, source, content, summary, analysis, is_mock, created_at from transcripts where interview_id = $1", [interviewId]),
+      "select external_id, source, content, summary, analysis, is_mock, created_at, original, original_note from transcripts where interview_id = $1", [interviewId]),
     db.query<Feedback>(
       `select author, recommendation, strong, ratings, notes, bias_check, original_notes, kept_reason, settled_at, created_at
        from feedback where interview_id = $1`, [interviewId]),

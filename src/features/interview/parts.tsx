@@ -4,8 +4,9 @@ import type { Flag, FlagKind } from "./check";
 import type { Guide } from "./guide";
 import { coverageOf, TOPIC_LABELS } from "./labels";
 import { turnsOf } from "./quotes";
-import { ANSWERS, answerKey, splitNotes, type Feedback, type Rating } from "./store";
+import { ANSWERS, answerKey, splitNotes, type Feedback, type Rating, type Transcript as Notes } from "./store";
 import { Star, Glyph, type GlyphName } from "./symbols";
+import { Wide } from "./wide";
 import s from "./interview.module.css";
 
 /** Pieces shown to both the interviewer and the recruiter. */
@@ -153,13 +154,33 @@ export function Chat({ content, title }: { content: string; title: string }) {
   );
 }
 
-export function Transcript({ content }: { content: string }) {
+export function Transcript({ transcript }: { transcript: Notes }) {
   const title = "Full transcript";
   return (
-    <details className={s.fold}>
-      <summary><Icon name="chat" size={16} />{title}<Icon name="down" size={15} /></summary>
-      <Chat content={content} title={title} />
-    </details>
+    <>
+      <details className={s.fold}>
+        <summary><Icon name="chat" size={16} />{title}<Icon name="down" size={15} /></summary>
+        <Chat content={transcript.content} title={title} />
+      </details>
+      <Original transcript={transcript} />
+    </>
+  );
+}
+
+/** What Fireflies sent before the transcript was corrected, line by line, so that anyone can compare the two. */
+export function Original({ transcript: { original, original_note } }: { transcript: Pick<Notes, "original" | "original_note"> }) {
+  if (!original) return null;
+  const lines = original.split("\n").flatMap((line) => turnsOf(line));
+  const names = [...new Set(lines.map((line) => line.speaker))];
+  return (
+    <div className={s.original}>
+      <Wide icon={<Icon name="video" size={16} />} label="Original from Fireflies" title="The transcript as Fireflies sent it">
+        <p className={s.sub}>{lines.length} lines, {names.length === 1 ? <>all under one name: <b>{names[0]}</b></> : `${names.length} names`}</p>
+        {original_note && <p className={s.originalNote}><Icon name="spark" size={15} />{original_note}</p>}
+        <ol>{lines.map((line, n) => <li key={n}><b>{line.speaker}</b><span>{line.text}</span></li>)}</ol>
+      </Wide>
+      {original_note && <p className={s.originalNote}><Icon name="spark" size={15} />{original_note}</p>}
+    </div>
   );
 }
 
