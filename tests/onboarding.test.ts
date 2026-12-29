@@ -53,7 +53,7 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 /** Answers Slack's API. Unknown methods fail, so nothing is called by surprise. */
-function slack(members: Record<string, string> = {}, broken: string[] = [], refuses: (values: Record<string, string>) => boolean = () => false) {
+function slack(members: Record<string, string | { id: string; updated: number; deleted?: boolean }> = {}, broken: string[] = [], refuses: (values: Record<string, string>) => boolean = () => false) {
   vi.stubEnv("SLACK_BOT_TOKEN", "test");
   vi.stubEnv("SLACK_HR_CHANNEL", "CHR");
   vi.stubEnv("SLACK_INVITE_LINK", "https://join.slack.com/t/x/shared_invite/y");
@@ -65,7 +65,11 @@ function slack(members: Record<string, string> = {}, broken: string[] = [], refu
     calls.push({ method, values });
     if (method === "chat.postMessage" && refuses(values)) return Response.json({ ok: false, error: "channel_not_found" });
     if (broken.includes(method)) return Response.json({ ok: false, error: "missing_scope", needed: "groups:write" });
-    if (method === "users.lookupByEmail") return Response.json(members[values.email] ? { ok: true, user: { id: members[values.email] } } : { ok: false, error: "users_not_found" });
+    if (method === "users.lookupByEmail") {
+      const member = members[values.email];
+      // Just joined, unless the test says otherwise.
+      return Response.json(member ? { ok: true, user: typeof member === "string" ? { id: member, updated: Math.ceil(Date.now() / 1000) } : member } : { ok: false, error: "users_not_found" });
+    }
     if (method === "conversations.create") return Response.json({ ok: true, channel: { id: "CTEAM", name: values.name, is_private: true } });
     if (["chat.postMessage", "conversations.invite"].includes(method)) return Response.json({ ok: true });
     throw new Error(`Unexpected call to ${method}`);
@@ -232,6 +236,40 @@ describe("joining Slack", () => {
     expect(calls.sentTo("U1")).toHaveLength(1);
   });
 
+  it("does not call an account from before the signature a join, and lets HR link it", async () => {
+    const day = 86_400;
+    const now = Math.ceil(Date.now() / 1000);
+    const members = { [email]: { id: "U1", updated: now - day } };
+    const calls = slack(members);
+    await advance(id);
+    await runOnboardingJobs();
+    expect(await sent("slack-invite:%")).toHaveLength(1);
+    expect((await findHire(db, id))!.row).toMatchObject({ joined_at: null, slack_user_id: null, hr_notified_at: null, problem: null });
+    expect(calls.sentTo("U1")).toEqual([]);
+    expect(calls.sentTo("CHR")).toHaveLength(1);
+    expect(calls.sentTo("CHR")[0]).toContain("already had a Slack account before they signed");
+
+    // Someone edits the old account's profile. That is no join either.
+    members[email].updated = now + 60;
+    await runOnboardingJobs();
+    expect((await findHire(db, id))!.row!.joined_at).toBeNull();
+    expect(calls.sentTo("CHR")).toHaveLength(1);
+
+    expect(await act({ intent: "link", email })).toBe("");
+    expect((await findHire(db, id))!.row).toMatchObject({ slack_user_id: "U1" });
+    expect(calls.sentTo("U1")).toHaveLength(1);
+  });
+
+  it("ignores a deactivated account, and still sees the real join", async () => {
+    const calls = slack({ [email]: { id: "U1", updated: Math.ceil(Date.now() / 1000) + 60, deleted: true } });
+    await advance(id);
+    expect((await findHire(db, id))!.row!.joined_at).toBeNull();
+    expect(calls.sentTo("CHR")).toEqual([]);
+    await joins({ id: "U2", profile: { email } });
+    expect((await findHire(db, id))!.row).toMatchObject({ slack_user_id: "U2" });
+    expect(calls.sentTo("CHR")[0]).toContain("joined Slack");
+  });
+
   it("tells HR about an unknown address, suggests the same name, and lets HR link it", async () => {
     const calls = slack({ "private@home.test": "U9" });
     await advance(id);
@@ -287,10 +325,13 @@ describe("joining Slack", () => {
   });
 
   it("takes the reminder back when they sign for another job after it", async () => {
-    const calls = slack({ [email]: "U1" });
+    const members: Parameters<typeof slack>[0] = { [email]: "U1" };
+    const calls = slack(members);
     await advance(id);
     await act({ intent: "withdraw", reason: "Changed plans" });
     expect(calls.sentTo("CHR").at(-1)).toContain("Remove them");
+    // The account is older than the new signature, but we know that it is theirs.
+    members[email] = { id: "U1", updated: Math.ceil(Date.now() / 1000) - 86_400 };
     await addSecond("offer_signed");
     await advance(second);
     await runOnboardingJobs();

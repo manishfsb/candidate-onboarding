@@ -44,6 +44,8 @@ export interface Row {
   team_channel_id: string | null;
   team_added_at: Date | null;
   problem: string | null;
+  /** Right after the signature, so before any invite. */
+  created_at: Date;
 }
 
 /** Null when there is no signed offer. Everything comes from the signed terms, not from later edits. */

@@ -89,7 +89,7 @@ export async function onboardingDetails(applicationId: string) {
 
       {joining && <>
         {!isLive.slack() && row.invite_sent_at && <OnboardingForm action={action} intent="simulate" label="Simulate the Slack join" busy="Joining…"/>}
-        {isLive.slack() && <details className={s.details}><summary>Joined with a different email address?</summary>
+        {isLive.slack() && <details className={s.details}><summary>Already in Slack, or joined with a different address?</summary>
           <OnboardingForm action={action} intent="link" label="Link this account" busy="Linking…">
             {/* Chosen by name, because pages never show an email address. */}
             {joins.length > 0 ? <label>Their Slack account<select name="email" required defaultValue=""><option value="" disabled>Choose</option>

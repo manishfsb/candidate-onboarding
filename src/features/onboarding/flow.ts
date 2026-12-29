@@ -1,6 +1,6 @@
 import { compose } from "@/features/scheduling/emails";
 import { sendEmail, sendSlack, type SendResult } from "@/lib/adapters/messages";
-import { addToChannel, findSlackUser, privateChannel, slackApi } from "@/lib/adapters/slack";
+import { addToChannel, findSlackAccount, findSlackUser, privateChannel, slackApi } from "@/lib/adapters/slack";
 import { config, isLive } from "@/lib/config";
 import { newToken } from "@/lib/crypto";
 import { getDb, type Db } from "@/lib/db";
@@ -92,8 +92,19 @@ export async function advance(id: string): Promise<boolean> {
   };
   /** Finds the person even if Slack's own message about the join never reached us. */
   const lookInSlack = (h: NewHire) => attempt("Could not check Slack for the new hire", async () => {
-    const user = await findSlackUser(h.row!.invited_email!);
-    if (user && (await join(db, id, user)) === "taken") throw new Error(TAKEN);
+    const account = await findSlackAccount(h.row!.invited_email!);
+    if (!account) return;
+    const key = `slack-existing:${id}:${account.id}`;
+    const [{ ours, reported }] = await db.query<{ ours: boolean; reported: boolean }>(
+      `select exists (select 1 from onboarding where slack_user_id = $1) as ours, exists (select 1 from messages where dedupe_key = $2) as reported`, [account.id, key]);
+    // An account from before the signature is no answer to our invite. Once reported, a later change to it is no join either.
+    // One that we already know from another application goes to join(), which decides whose it is.
+    if (!ours && (reported || account.changedAt < h.row!.created_at)) {
+      if (h.status !== "rejected") await tellHr(db, key,
+        `${h.name} has not joined through the invite yet, but their address already had a Slack account before they signed. If it is theirs, link it on their profile under "Already in Slack". Until then, they get no welcome message.\n\n${profileLink(id)}`, id);
+      return;
+    }
+    if ((await join(db, id, account.id)) === "taken") throw new Error(TAKEN);
   });
   const load = async () => {
     const h = await findHire(db, id);
@@ -300,7 +311,7 @@ export async function linkAccount(db: Db, id: string, email: string, by: string)
   const result = await join(db, id, user);
   if (result === "taken") throw new OnboardingError("That Slack account already belongs to another active application.");
   if (result === "already") throw new OnboardingError("This changed in the meantime. Refresh the page.");
-  await tellHr(db, `slack-linked:${id}:${user}`, `${by} linked ${h.name} to a Slack account with a different address than the invite.`, id);
+  await tellHr(db, `slack-linked:${id}:${user}`, `${by} linked ${h.name} to a Slack account by hand.`, id);
 }
 
 export async function recordCheck(db: Db, id: string, input: { check: OnboardingCheck; result: Result; note: string; by: string }) {
