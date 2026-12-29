@@ -171,7 +171,7 @@ export function onboardingPage(hire: Hire): Section[] {
     },
     {
       id: "help", title: "Who to ask", stage: "joined", sample: true,
-      text: `Ask HR about checks, paperwork and benefits. Ask ${hire.managerName} (${hire.managerEmail}) about your role and your first week.`,
+      text: `Ask HR about checks, paperwork and benefits. Ask ${hire.managerName} about your role and your first week.`,
     },
     {
       id: "team", title: `Your team: ${hire.team}`, stage: "onboarded", sample: true,
