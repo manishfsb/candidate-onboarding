@@ -72,6 +72,12 @@ test("review, withdrawal, replacement, signing and delivery", async () => {
   const second = await saveDraft(db, id, first, terms);
   await assert.rejects(approve(db, id, first, form(reviewer)), /changed/);
   await assert.rejects(approve(db, id, second, form({ reviewer: "A Reviewer" })), /Confirm/);
+  // One more interview is being arranged, so the offer waits.
+  const [extra] = await db.query<{ id: string }>(
+    `insert into interviews (application_id, interviewer_id, round, candidate_token, interviewer_token)
+     select application_id, interviewer_id, 9, 'extra-c', 'extra-i' from interviews where application_id=$1 limit 1 returning id`, [id]);
+  await assert.rejects(approve(db, id, second, form(reviewer)), /interview is still open/);
+  await db.query("update interviews set status='cancelled' where id=$1", [extra.id]);
   await approve(db, id, second, form(reviewer));
   const old = (await lookup(db, id)).offer;
   const sent = await shown();

@@ -18,6 +18,10 @@ export type Stage = keyof typeof stages;
 /** The profile shows Onboarding between Signed and Onboarded. The board keeps those people under Signed. */
 export const profileStages = { ...stages, onboarding: "Onboarding" } as const;
 export type ProfileStage = keyof typeof profileStages;
+const EXTRA_ROUNDS = ["Fourth", "Fifth", "Sixth"];
+/** The board keeps rounds after the third under Third Interview. On the profile each has its own name. */
+export const visitName = ({ stage, round = 1 }: { stage: ProfileStage; round?: number }) =>
+  round > 3 ? `${EXTRA_ROUNDS[round - 4] ?? `${round}th`} Interview` : profileStages[stage];
 export const stageKeys = Object.keys(stages) as Stage[];
 export const scoreStatuses: readonly Status[] = ["applied", "screened", "shortlisted"];
 

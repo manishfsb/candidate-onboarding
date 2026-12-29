@@ -22,6 +22,13 @@ export function AnswerPill({ feedback }: { feedback: Pick<Feedback, "recommendat
   return <span className={s.pill} data-answer={key}><Glyph name={key as GlyphName} size={16} />{ANSWERS[key].label}</span>;
 }
 
+/** The same answer without its words. */
+export function AnswerMark({ feedback }: { feedback: Pick<Feedback, "recommendation" | "strong" | "author"> }) {
+  const key = answerKey(feedback);
+  const label = `${feedback.author}: ${ANSWERS[key].label}`;
+  return <span className={s.mark} data-answer={key} role="img" aria-label={label} title={label}><Glyph name={key as GlyphName} size={14} /></span>;
+}
+
 export function Stars({ stars }: { stars: number }) {
   return <span className={s.starsRead} role="img" aria-label={`${stars} of 5`}>{[1, 2, 3, 4, 5].map((n) => <span key={n} data-on={n <= stars || undefined}><Star size={22} /></span>)}</span>;
 }
