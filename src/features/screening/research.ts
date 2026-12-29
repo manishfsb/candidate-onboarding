@@ -448,10 +448,16 @@ async function readAgain(subject: Subject, before: StoredResearch, github: Githu
     profiles = at < 0 ? [...others, profile] : [...others.slice(0, at), profile, ...others.slice(at)];
   }
   const read = await readProjects(github, profiles, new Map([[name, lookup]]), subject);
-  const report: GithubReport = read?.report ?? { username: name, projects: [], contributions: null, dead_links: [] };
+  // The account named the candidate before and names nobody now. What was found stays, for a person to judge.
+  if (!read && old && (old.projects.length || old.contributions?.total))
+    return { ...before, github: { ...old, problem: undefined, not_compared: "The account no longer names the candidate or an employer from the resume, so it was not read again." } };
+  let report: GithubReport = read?.report ?? { username: name, projects: [], contributions: null, dead_links: [] };
   // A try that fails never takes away what an earlier one found.
-  if (old?.projects.length && (report.problem || report.not_compared))
-    return { ...before, github: { ...old, contributions: old.contributions ?? report.contributions, problem: report.problem, not_compared: report.not_compared } };
+  if (old && (report.problem || report.not_compared)) {
+    const { problem, not_compared } = report;
+    if (old.projects.length) return { ...before, github: { ...old, contributions: old.contributions ?? report.contributions, problem, not_compared } };
+    report = { ...report, contributions: report.contributions ?? old.contributions, dead_links: [...new Set([...old.dead_links, ...report.dead_links])] };
+  }
 
   const same = (a: Discrepancy, b: Discrepancy) => a.source_url === b.source_url && a.online_says === b.online_says && a.resume_says === b.resume_says;
   const kept = before.discrepancies.filter((d) => !old?.differences?.some((earlier) => same(earlier, d)));

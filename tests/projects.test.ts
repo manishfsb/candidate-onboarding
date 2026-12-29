@@ -419,6 +419,24 @@ describe("GitHub inside research", () => {
     expect(await stored()).toMatchObject({ discrepancies: first.discrepancies, github: { projects: first.github!.projects, problem: { kind: "failed" } } });
   });
 
+  it("keeps contributions without projects when the next try fails", async () => {
+    const contributions = { total: 12, repos: [{ name: "example-org/toolkit", url: null, count: 12 }] };
+    await save({ github: report({ contributions, dead_links: ["https://github.com/sam-example/gone"], problem: limited }) });
+    await refreshGithub(id(203), { ...mockGithub({}), account: async () => { throw new GithubError("failed", "down"); } });
+    expect((await stored()).github).toMatchObject({ contributions, dead_links: ["https://github.com/sam-example/gone"], problem: { kind: "failed" } });
+  });
+
+  it("keeps the projects of an account that no longer names the candidate, and says so", async () => {
+    await save({});
+    answer({ projects: [] });
+    await refreshGithub(id(203), { ...mockGithub({ "sam-example": priya() }), contributions: async () => { throw new GithubError("limit", "limit"); } });
+    const first = await stored();
+    expect(first.discrepancies).toHaveLength(1);
+    await refreshGithub(id(203), mockGithub({ "sam-example": priya({ name: null }) }));
+    expect(await stored()).toMatchObject({ discrepancies: first.discrepancies, github: { projects: first.github!.projects, not_compared: expect.stringContaining("no longer names") } });
+    expect(await panel()).toMatch(/no longer names the candidate[\s\S]*Read GitHub again/);
+  });
+
   it("lets only one of two clicks read GitHub, and a reading that broke off can be started again", async () => {
     await save({});
     const github = mockGithub({ "sam-example": priya() });

@@ -22,8 +22,8 @@ async function main() {
     const now = !research ? "no research" : research.invented ? "mocked profiles" : research.state ? `research ${research.state}`
       : `${is_mock ? "plain mock" : "real research"} from ${at!.toISOString().slice(0, 10)}${is_mock ? "" : ", which would be hidden and not deleted"}`;
     const label = `${id}  ${name} <${email}>, ${job}: ${kind}. Now: ${now}`;
-    if (!mode) console.log(label);
-    else console.log(`${label}. ${mode === "--write" ? await addInvented(db, id, kind) : `${await removeInvented(db, id)} removed`}`);
+    console.log(label);
+    if (mode) console.log(`  ${mode === "--write" ? await addInvented(db, id, kind) : `${await removeInvented(db, id)} removed`}`);
   }
   if (!mode) console.log("Nothing was changed.");
 }
