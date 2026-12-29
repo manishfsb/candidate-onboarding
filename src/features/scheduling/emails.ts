@@ -1,3 +1,4 @@
+import { joinLink } from "@/features/interview/join";
 import { config, isLive } from "@/lib/config";
 import { clocksDiffer, formatTime, outsideHours } from "./availability";
 import { adjustmentsOf, interviewType, offerOf, type Interview, type TimeRequest } from "./store";
@@ -105,6 +106,34 @@ export function nudgeEmail(i: Interview) {
       : `You have not chosen times for your ${roundName(i)} with ${i.interviewer_name} yet. It takes less than a minute.`],
     button: { label: offered ? "Choose one" : "Choose times", url: candidateLink(i) },
     after: ["If none of the times work, you can tell us on the same page."],
+  });
+}
+
+/** Before a booked interview. `dayBefore` = there is still time to answer the invite. `refused` = no recording. */
+export function soonEmail(i: Interview, at: Date, who: "candidate" | "interviewer", { dayBefore = false, refused = false, toRecruiter = false } = {}) {
+  if (who === "interviewer") return compose({
+    subject: `Reminder: interview with ${i.candidate_name}, ${formatTime(at, i.interviewer_timezone)}`,
+    name: i.interviewer_name,
+    before: [`Your ${roundName(i)} with ${strong(i.candidate_name)} for the ${i.job_title} role is on ${strong(formatTime(at, i.interviewer_timezone))}.`],
+    button: { label: "Join on Google Meet", url: joinLink(i.meet_link!, i.interviewer_email) },
+    after: [
+      ...adjustmentLines(i, toRecruiter),
+      ...(refused ? [`${strong(`${i.candidate_name} does not want to be recorded.`)} No notetaker joins. Please do not record the call.`]
+        : isLive.notetaker() ? [`The notetaker, ${strong("Fireflies")}, asks to join. Tell ${i.candidate_name.split(" ")[0]} before you let it in.`] : []),
+      `Your plan and the review form: ${config.appUrl()}/interview/feedback/${i.interviewer_token}`,
+    ],
+  });
+  const time = formatTime(at, i.candidate_timezone ?? i.interviewer_timezone);
+  return compose({
+    subject: `Reminder: your ${i.job_title} interview, ${time}`,
+    name: i.candidate_name,
+    before: [`Your ${strong(`${minutes}-minute`)} video ${roundName(i)} with ${strong(i.interviewer_name)} for the ${i.job_title} role is on ${strong(time)}.`],
+    button: dayBefore ? { label: "See your interview", url: candidateLink(i) } : { label: "Join on Google Meet", url: i.meet_link! },
+    after: [
+      ...(dayBefore && i.candidate_rsvp === "needs_action" ? ["You have not answered the calendar invite yet. Please answer Yes there, so we know that you are coming."] : []),
+      ...(dayBefore ? notetakerNotice("You can turn it off on your interview page.", refused) : []),
+      dayBefore ? "If something came up, write to us on the same page." : `If something came up, write to us on your interview page: ${candidateLink(i)}`,
+    ],
   });
 }
 

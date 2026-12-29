@@ -26,6 +26,7 @@
   margin-bottom: 2px; font-weight: 500; line-height: 1.36;
 }
 .rail a > svg { color: var(--sub); }
+.away { display: grid; margin-left: auto; color: var(--sub); }
 .rail nav [aria-current="page"] { color: var(--blue); background: var(--tint); font-weight: 600; }
 .rail [aria-current="page"] > svg { color: inherit; }
 .jobHeading {
@@ -53,10 +54,14 @@
 .jobList small { display: block; color: var(--sub); font-size: 11px; font-weight: 400; margin-top: 3px; }
 .jobList b { margin-left: auto; font-size: 12px; color: var(--sub); font-weight: 550; }
 .jobList p { padding: 9px; color: var(--sub); }
+/* Always at the bottom. A long list of jobs scrolls above it. */
+.logOut { flex: none; margin: auto -12px 0; padding: 10px 12px; border-top: 1px solid var(--line); }
+.logOut button { display: flex; align-items: center; gap: 11px; width: 100%; padding: 10px; border-radius: 9px; font-weight: 500; line-height: 1.36; }
+.logOut svg { color: var(--sub); }
 @media(min-width: 901px) {
   .rail[data-folded=true] { width: 70px; }
-  .rail[data-folded=true] :is(.jobHeading h2,.account strong,.account span,.find,.jobList b,nav a>span:last-of-type) { display: none; }
-  .rail[data-folded=true] :is(a,.account,.jobHeading) { justify-content: center; padding-inline: 0; }
+  .rail[data-folded=true] :is(.jobHeading h2,.account strong,.account span,.find,.away,.jobList b,nav a>span:last-of-type,.logOut span) { display: none; }
+  .rail[data-folded=true] :is(a,.account,.jobHeading,.logOut button) { justify-content: center; padding-inline: 0; }
   .rail[data-folded=true] .account button { margin: auto; }
   .rail[data-folded=true] .jobToggle { justify-content: center; width: 32px; }
   .rail[data-folded=true] .jobToggle span { display: none; }
@@ -64,6 +69,8 @@
 @media(max-height: 690px) {
   .account { padding-block: 10px; }
   .rail nav a { padding-block: 6px; }
+  .logOut { padding-block: 5px; }
+  .logOut button { padding-block: 6px; }
   .jobHeading { margin-top: 8px; padding-block: 6px; }
 }
 @media(max-height: 490px) {

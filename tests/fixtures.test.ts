@@ -25,10 +25,8 @@ describe("seeding", () => {
     expect(await count("interviewers")).toBe(interviewers.length);
     expect(await db.query("select status, count(*)::int as n from jobs group by status")).toEqual([{ status: "open", n: ids.length }]);
     for (const table of ["candidates", "applications", "interviews", "offers", "onboarding"]) expect(await count(table), table).toBe(0);
-    const teams = await db.query<{ team: string; name: string }>(
-      "select distinct j.team, i.name from jobs j join interviewers i on i.id = j.interviewer_id",
-    );
-    for (const { team, name } of teams) expect(name, team).toBe(team === "Engineering" ? "Marcus Lee" : "Rachel Stone");
+    // The first interview is always the recruiter screen.
+    expect(await db.query("select distinct i.name from jobs j join interviewers i on i.id = j.interviewer_id")).toEqual([{ name: "Dana Ellis" }]);
   });
 
   it("marks only the items under a nice-to-have heading as optional", async () => {
@@ -84,7 +82,7 @@ describe("seeding", () => {
     await seedDemo(db);
     // As on a database set up before rounds existed.
     await db.query("delete from job_interviewers");
-    await db.query("update jobs set interview_rounds = 1");
+    await db.query("update jobs set interview_rounds = 1, interviewer_id = $1 where interviewer_id = $2", [uuid(1), uuid(3)]);
     await db.query("delete from interviewers where id = $1", [uuid(3)]);
     await db.query("update interviewers set email = 'real.address@example.org' where id = $1", [uuid(2)]);
     const interviews = await db.query("select * from interviews order by id");

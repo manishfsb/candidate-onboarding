@@ -130,9 +130,9 @@ describe("sign-in", () => {
     expect(dashboardPath(next)).toBe("/admin");
   });
 
-  it("offers the open roles, and skips the form for a signed-in recruiter", async () => {
+  it("shows the form, and skips the form for a signed-in recruiter", async () => {
     const html = await loginPage();
-    for (const text of ['href="/careers"', "Admin", "Remember me", "Continue with Google"]) expect(html).toContain(text);
+    for (const text of ["Admin", "Remember me", "Continue with Google"]) expect(html).toContain(text);
     expect(html).toMatch(/<input[^>]*name="profile"[^>]*checked[^>]*value="admin"/);
     sent.headers = new Headers(recruiter());
     await expect(loginPage("/admin/outbox")).rejects.toThrow("redirect /admin/outbox");
@@ -158,10 +158,14 @@ describe("navigation", () => {
 
   it("keeps the recruiter navigation inside the dashboard", () => {
     const html = renderToStaticMarkup(createElement(AdminNavigation, { roles: [] }));
+    expect(html).toMatch(/<button[^>]*aria-label="Log out"/);
     expect(html).toContain('href="/admin"');
     expect(html).toContain('href="/admin/candidates"');
     expect(html).not.toMatch(/notifications/i);
-    expect(html).not.toContain('href="/careers"');
+    // The only way out is the careers page, in its own tab.
+    const outside = [...html.matchAll(/<a [^>]*href="(?!\/admin)[^>]*>/g)].map(([tag]) => tag);
+    expect(outside).toHaveLength(1);
+    expect(outside[0]).toMatch(/href="\/careers" target="_blank"/);
   });
 });
 

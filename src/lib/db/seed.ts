@@ -58,7 +58,8 @@ const postings = parsed.map((job) => {
     location: `${job.locations.join(" or ")} (${job.workplace})`,
     experience_level: job.experience_level, summary: job.summary,
     responsibilities: bullets("responsibilities"), requirements: bullets("requirements"),
-    interviewer_id: uuid(job.team === "Engineering" ? engineering.id : general.id),
+    // The first interview is always the recruiter screen.
+    interviewer_id: uuid(recruiter.id),
   };
 });
 

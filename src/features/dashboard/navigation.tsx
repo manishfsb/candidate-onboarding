@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
+import { signOut } from "@/features/signin/actions";
 import type { Role } from "./candidates";
 import { Icon, JobIcon } from "./icons";
 import styles from "./navigation.module.css";
@@ -53,6 +54,11 @@ export function AdminNavigation({ roles }: { roles: Role[] }) {
             aria-label={label} aria-current={path === href ? "page" : undefined}>
             <Icon name={name}/><span>{label}</span>
           </Link>)}
+          {/* The public site has no way back to here, so it opens in its own tab. */}
+          <a href="/careers" target="_blank" rel="noreferrer" onClick={close} title="Careers page (opens in a new tab)"
+            aria-label="Careers page (opens in a new tab)">
+            <Icon name="globe"/><span>Careers page</span><i className={styles.away}><Icon name="external" size={14}/></i>
+          </a>
         </nav>
         <div className={styles.jobHeading}>
           <h2>Your jobs</h2>
@@ -78,6 +84,9 @@ export function AdminNavigation({ roles }: { roles: Role[] }) {
           aria-expanded={showAll} aria-label={toggleLabel} onClick={() => setShowAll(!showAll)}>
           <span>{toggleLabel}</span><Icon name="down" size={14}/>
         </button>}
+        <form action={signOut} className={styles.logOut}>
+          <button title="Log out" aria-label="Log out"><Icon name="logout"/><span>Log out</span></button>
+        </form>
       </aside>
     </div>
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { startTransition, useActionState, useEffect, useRef, useState } from "react";
+import { MockLabel } from "@/components/panel";
 import { Icon } from "@/features/dashboard/icons";
 import type { FormState } from "./actions";
 import type { Planned } from "./analysis";
@@ -60,9 +61,11 @@ export function PlanForm({ action, questions, suggestions, max, source, children
                 <div className={s.ask}>
                   <input aria-label={`Topic ${n + 1}`} aria-invalid={wrong} value={row.title} maxLength={80} placeholder="Topic, such as: Working with customers" onChange={(e) => change(row.key, { title: e.target.value })} />
                   <textarea aria-label={`Question for topic ${n + 1}`} value={row.question} maxLength={500} rows={1} placeholder="What will you ask?" onChange={(e) => change(row.key, { question: e.target.value })} />
-                  <span className={s.chip} data-topic={row.topic} title={row.about || undefined}>{TOPIC_LABELS[row.topic]}</span>
-                  {row.about && row.topic !== "role" && <small>{row.about}</small>}
                 </div>
+                <p className={s.why} title={row.about || undefined}>
+                  <span className={s.chip} data-topic={row.topic}>{TOPIC_LABELS[row.topic]}</span>
+                  {row.about && row.topic !== "role" && <small>{row.about}</small>}
+                </p>
                 <textarea className={s.filled} aria-label={`A strong answer for topic ${n + 1}`} value={row.listen_for} maxLength={500} rows={2} placeholder="Add what you hope to hear" onChange={(e) => change(row.key, { listen_for: e.target.value })} />
                 <div className={s.rowTools}>
                   <button type="button" aria-label={`Move topic ${n + 1} up`} disabled={n === 0} onClick={() => move(n, n - 1)}><Icon name="down" size={15} /></button>
@@ -89,7 +92,7 @@ export function PlanForm({ action, questions, suggestions, max, source, children
             <ul className={s.suggestions}>
               {open.slice(0, all ? undefined : 5).map((fact) => (
                 <li key={fact.id}>
-                  <div>{fact.topic !== "requirement" && <span className={s.chip} data-topic={fact.topic}>{TOPIC_LABELS[fact.topic]}</span>}<p>{fact.text}</p></div>
+                  <div>{fact.topic !== "requirement" && <span className={s.chip} data-topic={fact.topic}>{TOPIC_LABELS[fact.topic]}</span>}{fact.is_mock && <> <MockLabel /></>}<p>{fact.text}</p></div>
                   <button type="button" aria-label={`Add: ${fact.text}`} disabled={rows.length >= max}
                     onClick={() => add({ title: fact.topic === "requirement" ? shorten(fact.text) : "", question: "", topic: fact.topic, about: fact.text, listen_for: "" })}><Icon name="plus" size={16} /></button>
                 </li>
