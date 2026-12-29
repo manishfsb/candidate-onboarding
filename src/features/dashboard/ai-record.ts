@@ -4,11 +4,11 @@ import type { ReadJob } from "./job-text";
 import type { Why } from "./why-niural";
 
 /** What became of each field that Claude filled in. Saved with the job when it is published. */
-const LONGEST = JOB_LIMITS.why_niural;
+const LONGEST = Math.max(...Object.values(JOB_LIMITS));
 const FIELDS = Object.keys(JOB_LIMITS) as [JobTextField, ...JobTextField[]];
 export const AiRecord = z.partialRecord(z.enum(FIELDS), z.object({
   result: z.enum(["kept", "changed", "removed"]),
-  /** Claude's version, if a person replaced it. Left out when it is very long. */
+  /** Claude's version, if a person replaced it. Left out only when it is longer than any field. */
   suggested: z.string().max(LONGEST).optional(),
 }));
 export type AiRecord = z.infer<typeof AiRecord>;
@@ -19,12 +19,13 @@ export function aiRecord(text: JobText, read: ReadJob | null, why: Why | null): 
   // A pasted "Why Niural" is found by a rule.
   delete suggested.why_niural;
   if (why?.source === "claude") suggested.why_niural = why.text;
-  const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
+  // Line by line, because each line of a list is an item of its own.
+  const flat = (value: string) => value.split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
   const record: AiRecord = {};
   for (const name of FIELDS) {
     const before = suggested[name];
     if (!before) continue;
-    record[name] = same(before, text[name]) ? { result: "kept" }
+    record[name] = flat(before) === flat(text[name]) ? { result: "kept" }
       : { result: text[name].trim() ? "changed" : "removed", ...(before.length <= LONGEST && { suggested: before }) };
   }
   return record;

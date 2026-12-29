@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isOtherCurrency, losesMeaning } from "@/features/offer/job-post";
 import { untrusted } from "@/features/screening/prompt";
 import { generateObject } from "@/lib/adapters/ai";
 import type { JobText } from "./job-limits";
@@ -137,8 +138,8 @@ const PAY = new RegExp(`(?:${CURRENCY})\\s?\\d|\\d\\s?(?:k\\b|${CURRENCY})|\\d\\
 const NOT_PAY = /\d\s?\+?\s?(?:m|mm|mn|b|bn|million|billion)\b/i;
 
 const PERIOD = "(?:/|per|an?)\\s?(?:hour|hr|day|week|month|year|annum)\\b|(?:hourly|daily|weekly|monthly|yearly|annually)\\b";
-/** Words that change what an amount means. An offer must never take earnings with commission for base pay. */
-const PAY_TERMS = /\bOTE\b|on[- ]target|total|commission|bonus|incentive|variable|\bbase\b|equity|up to|\bfrom\b|starting/gi;
+/** Words for the candidate. The offer has its own rules in losesMeaning. */
+const PAY_TERMS = /\bbase\b|equity|up to|\bfrom\b|starting/gi;
 /** Only if the amount does not already say its period, as in "$21 an hour, paid weekly". */
 const PERIOD_WORDS = /hour|\bhr\b|daily|\bday\b|week|month/gi;
 
@@ -161,7 +162,9 @@ function payInSource(value: string | null, lines: string[]): Found | null {
   const hasPeriod = new RegExp(PERIOD, "i").test(amount);
   const terms = (part: string) => new Set([...(part.match(PAY_TERMS) ?? []), ...(hasPeriod ? [] : part.match(PERIOD_WORDS) ?? [])].map((term) => term.toLowerCase()));
   const complete = [...terms(sentence)].every((term) => terms(amount).has(term));
-  const text = complete ? amount : sentence.replace(/^(?:pay|salary|compensation|wage)\s*:\s*/i, "").trim();
+  // "All amounts in CAD" can be a sentence of its own.
+  const lostCurrency = isOtherCurrency(line, true) && !isOtherCurrency(amount, true);
+  const text = complete && !lostCurrency && !losesMeaning(sentence, amount) ? amount : (lostCurrency ? line : sentence).replace(/^(?:pay|salary|compensation|wage)\s*:\s*/i, "").trim();
   return { ...found, text, parts: [text], exact: found.exact && text === found.text };
 }
 

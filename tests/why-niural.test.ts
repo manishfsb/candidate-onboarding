@@ -45,7 +45,7 @@ describe("the shared text", () => {
 
   it("has a standard Why Niural that passes the same check as Claude's", () => {
     expect(standardWhy({ title: "Analyst", team: "Payroll team" })).toContain("As Analyst on the Payroll team, you");
-    for (const { title, team } of snapshot.jobs) expect(whyProblems([standardWhy({ title, team })], ABOUT_NIURAL, `${title}\n${team}`), title).toEqual([]);
+    for (const { title, team } of snapshot.jobs) expect(whyProblems([standardWhy({ title, team })], ABOUT_NIURAL, { title, team, responsibilities: "" }), title).toEqual([]);
   });
 });
 
@@ -60,23 +60,26 @@ describe("Claude's Why Niural", () => {
 
   it("must not promise or claim anything that is not in the job", () => {
     const source = `${ABOUT_NIURAL}\n${Object.values(JOB).join("\n")}`;
-    const problem = (text: string, work = JOB.responsibilities) => whyProblems([`${GOOD} ${text}`], source, work).join(" ");
+    const problem = (text: string, responsibilities = JOB.responsibilities) => whyProblems([`${GOOD} ${text}`], source, { ...JOB, responsibilities }).join(" ");
     expect(problem("")).toBe("");
     expect(problem("You get equity and great benefits.")).toContain("equity, benefits");
     // Also not when the job names it, because the job can say the opposite.
-    expect(whyProblems([`${GOOD} You will receive equity.`], `${source}\nThis role does not include equity.`, "").join()).toContain("equity");
-    for (const promise of ["You will receive equity.", "We offer equity.", "This role comes with equity.", "You are eligible for equity.", "Your equity grows."])
+    expect(whyProblems([`${GOOD} You will receive equity.`], `${source}\nThis role does not include equity.`, JOB).join()).toContain("equity");
+    for (const promise of ["You will receive equity.", "We offer equity.", "This role comes with equity.", "You are eligible for equity.", "Your equity grows.",
+      "Equity is included in your compensation package.", "Equity is included.", "Employees get equity.", "As an employee you are given equity.", "Everyone here has equity."])
       expect(problem(promise, "Explain equity to customers"), promise).toContain("equity");
     expect(problem("You will explain equity to customers.", "Explain equity to customers")).toBe("");
     expect(problem("Customers get their dental plans on time.", "Enroll people in dental plans")).toBe("");
+    const specialist = { title: "Benefits Specialist", team: "Benefits", responsibilities: "Fix wrong enrollments" };
+    expect(whyProblems(["As a Benefits Specialist on the Benefits team, you will find out why an enrollment is wrong and fix it before the next payday."], source, specialist)).toEqual([]);
     expect(problem("It is worth $2,000.")).toContain("an amount of money");
     expect(problem("Join 500 colleagues.")).toContain("500");
     expect(problem("We want young people.")).toContain("young");
     expect(problem("See https://example.com.")).toContain("plain text");
     expect(problem("Ask [name].")).toContain("plain text");
     expect(problem("You will write C# and C++.")).toBe("");
-    expect(whyProblems(["Too short."], source, "").join()).toContain("characters");
-    expect(whyProblems([GOOD, GOOD, GOOD], source, "").join()).toContain("two paragraphs");
+    expect(whyProblems(["Too short."], source, JOB).join()).toContain("characters");
+    expect(whyProblems([GOOD, GOOD, GOOD], source, JOB).join()).toContain("two paragraphs");
   });
 
   it("gets one more try, and is then replaced by the standard text", async () => {

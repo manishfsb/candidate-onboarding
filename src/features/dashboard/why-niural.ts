@@ -47,21 +47,28 @@ const PROMISES = /\b(salar(?:y|ies)|competitive|equity|stock|shares|bonus(?:es)?
 /** Words about a kind of person. They do not belong in a job post, whatever the job says. */
 const PERSON = /\b(young|youthful|energetic|digital natives?|recent graduates?|native speakers?|rock ?stars?|ninjas?|gurus?|he|she|his|her|guys)\b/gi;
 
-/** "You will receive equity" is a promise, also in a job about equity. */
+/** In a job about equity, "You will explain equity to customers" is the work. Every other sentence with such a word counts as a promise. */
+const WORK = /\b(?:you|customers?|clients?|companies)\b/i;
+const OFFERED = /\b(?:your|yours|package|perks?|covered|given|granted|paid|included|includes|available|free|offered|provided)\b/i;
 const GETS = /\b(?:you|we|niural|role|job|position|team)\b(?:['’]\w+)?(?: \w+){0,2} (?:get|gets|receive|earn|enjoy|have|has|offers?|provides?|gives?|includes?|eligible|entitled|comes? with)\b|\byour (?:own )?(?:salary|equity|benefits|bonus)\b/i;
 const AMOUNT = /[$€£¥₹]\s?\d|\d\s?(?:k|usd|dollars)\b/i;
 
 const lower = (matches: RegExpMatchArray | null) => [...new Set((matches ?? []).map((match) => match.toLowerCase()))];
 const numbers = (text: string) => lower(text.match(/\d+(?:[.,]\d+)*/g));
 
-/** What is wrong with a draft. Empty means that it can be shown to the recruiter. `work` is the title, the team and the tasks. */
-export function whyProblems(paragraphs: string[], source: string, work: string): string[] {
+/** What is wrong with a draft. Empty means that it can be shown to the recruiter. */
+export function whyProblems(paragraphs: string[], source: string, job: Pick<WhyJob, "title" | "team" | "responsibilities">): string[] {
   const text = paragraphs.join("\n");
-  const tasks = new Set(lower(work.match(PROMISES)));
+  // "Benefits Specialist" is a name and promises nothing.
+  const unnamed = [job.title, job.team].filter((name) => name.trim()).reduce((left, name) => left.replaceAll(new RegExp(name.trim().replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"), "gi"), ""), text);
+  const tasks = new Set(lower(`${job.title}\n${job.team}\n${job.responsibilities}`.match(PROMISES)));
   const known = new Set(numbers(source));
   const madeUp = numbers(text).filter((word) => !known.has(word));
-  const promised = lower(text.match(PROMISES)).filter((word) => !tasks.has(word));
-  for (const sentence of text.split(/(?<=[.!?;])\s+|\n/)) if (GETS.test(sentence)) promised.push(...lower(sentence.match(PROMISES)));
+  const promised = lower(unnamed.match(PROMISES)).filter((word) => !tasks.has(word));
+  for (const sentence of unnamed.split(/(?<=[.!?;])\s+|\n/)) {
+    const first = sentence.search(PROMISES);
+    if (first >= 0 && (GETS.test(sentence) || OFFERED.test(sentence) || !WORK.test(sentence.slice(0, first)))) promised.push(...lower(sentence.match(PROMISES)));
+  }
   if (AMOUNT.test(text)) promised.push("an amount of money");
   const person = lower(text.match(PERSON));
   return [
@@ -80,7 +87,6 @@ async function ask(job: WhyJob): Promise<Why> {
   const facts = [`Title: ${job.title}`, `Team: ${job.team}`, `Location: ${job.location}`];
   const lines = [...facts, ...split(job.summary), ...split(job.responsibilities), ...split(job.requirements)];
   const source = [ABOUT_NIURAL, ...lines].join("\n");
-  const work = [job.title, job.team, job.responsibilities].join("\n");
   const prompt = `${untrusted("job", lines.map((line, i) => `${i + 1}. ${line}`).join("\n"))}\n\nWrite "Why Niural" for this job.`;
   let problems: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -94,7 +100,7 @@ async function ask(job: WhyJob): Promise<Why> {
     const paragraphs = data.paragraphs.flatMap(split);
     if (isMock) return { text: paragraphs.join("\n"), source: "mock", basedOn: [], check: true };
     const basedOn = [...new Set(data.based_on)].filter((n) => n > facts.length && n <= lines.length).map((n) => lines[n - 1]);
-    problems = [...whyProblems(paragraphs, source, work), ...(basedOn.length ? [] : ["based_on must name a line about the work."])];
+    problems = [...whyProblems(paragraphs, source, job), ...(basedOn.length ? [] : ["based_on must name a line about the work."])];
     if (!problems.length) return { text: paragraphs.join("\n"), source: "claude", basedOn, check: attempt > 0 || basedOn.length < 2 };
   }
   throw new Error("Two drafts failed the check");

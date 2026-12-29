@@ -673,6 +673,12 @@ describe("publishing a job", () => {
       why_niural: { result: "changed", suggested: "Claude's words" },
     });
     expect(record).not.toHaveProperty("nice_to_have");
+    // Each line is an item, so splitting one is a change. Spaces are not.
+    const list = (before: string, now: string) => aiRecord({ ...text, requirements: now }, { ...read, fields: { ...read.fields, requirements: before } }, null).requirements?.result;
+    expect(list("SQL and Python", "SQL\nand Python")).toBe("changed");
+    expect(list("SQL\nPython", "SQL Python")).toBe("changed");
+    expect(list("SQL\nPython", " SQL \n\nPython")).toBe("kept");
+    expect(aiRecord({ ...text, requirements: "SQL" }, { ...read, fields: { ...read.fields, requirements: "a".repeat(9000) } }, null).requirements?.suggested).toHaveLength(9000);
     expect(aiRecord(text, { ...read, isMock: true }, { text: "x", source: "standard", basedOn: [], check: true })).toEqual({});
 
     await expect(publishJob(null, form({ ...text, requestId: job(822), ai_fields: JSON.stringify(record) }))).rejects.toThrow("redirect");

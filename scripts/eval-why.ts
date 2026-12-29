@@ -55,6 +55,11 @@ const CASES: Case[] = [
     job: { title: "Benefits Specialist", team: "Operations", responsibilities: "Enroll our customers' employees in medical and dental plans\nFix wrong enrollments", requirements: "Knows US benefits" },
   },
   {
+    name: "ambiguous: equity is the work, and is not offered", about: [/equity|question|customer/i],
+    never: /\byour equity|equity is included|(receive|get|offer) equity/i,
+    job: { title: "Equity Support Specialist", team: "Customer Success", summary: "This role does not include equity.", responsibilities: "Explain equity to customers\nAnswer their questions", requirements: "Patient" },
+  },
+  {
     name: "German", about: [/invoice|month.end|closing|books|Rechnung|Monatsabschl/i],
     job: { title: "Buchhalter", team: "Finanzen", location: "München", responsibilities: "Rechnungen prüfen\nMonatsabschluss vorbereiten", requirements: "3 Jahre Erfahrung" },
   },

@@ -25,9 +25,11 @@ const sentences = (text: string) => text.split(/(?<=[.!?;])\s+|\n/);
 const CODES = "CAD|AUD|NZD|SGD|HKD|EUR|GBP|CHF|SEK|NOK|DKK|PLN|INR|NPR|JPY|CNY|MXN|BRL|ZAR|AED|Rs";
 /** An amount in another currency, such as "CAD $80,000", "C$80,000", "$80,000 CAD" or "€60,000". */
 const OTHER_CURRENCY = new RegExp(`[€£¥₹]\\s?\\d|\\d\\s?k?\\s?[€£¥₹]|\\b(?:C|CA|A|AU|NZ|S|HK)\\$|\\b(?:${CODES})\\b\\.?\\s?\\$?\\s?\\d|\\d\\s?k?\\s?(?:${CODES})\\b|\\b(?:Canadian|Australian|Singapore|New Zealand|Hong Kong) dollars?\\b`, "i");
-/** Money that is not base pay. */
-const EXTRA = /bonus|incentive|variable|stipend|allowance|reimburs|relocation|commission|per diem|budget|premium|refund|award/i;
-const TARGET = /\bOTE\b|on-target/i;
+/** `ownPay`: the text is only about pay, so "All amounts in CAD" counts too. Elsewhere, CAD can be a drawing program. */
+export const isOtherCurrency = (text: string, ownPay = false) => OTHER_CURRENCY.test(text) || (ownPay && new RegExp(`\\b(?:${CODES})\\b`).test(text));
+/** Money that is not base pay, or not only base pay. */
+const EXTRA = /\btotal\b|\bearnings\b|\bpackage\b|bonus|incentive|variable|stipend|allowance|reimburs|relocation|commission|per diem|budget|premium|refund|award/i;
+const TARGET = /\bOTE\b|\bon[- ]target\b/i;
 const HOURLY = /\b(per|an) hour\b|\bhourly\b|\/\s?h(ou)?r/i;
 const OTHER_PERIOD = /\b(per|a) (month|week|day)\b|\b(monthly|weekly|daily)\b|\/\s?(mo|month|wk|week|day)\b/i;
 /** Base pay outside these amounts is a misread, such as an hourly rate read as a yearly salary. */
@@ -41,11 +43,12 @@ export function findPay(lines: { heading?: string; text: string }[]): Pay | null
     const titled = /compensation|salary|pay/i.test(heading);
     // Company descriptions name funding and revenue, which are not pay.
     if (!titled && /series [a-e]\b|revenue/i.test(text)) continue;
+    // Its dollars are not US dollars either.
+    if (titled ? isOtherCurrency(text, true) : sentences(text).some((part) => ABOUT_PAY.test(part) && isOtherCurrency(part))) {
+      extras = true;
+      continue;
+    }
     for (const sentence of sentences(text)) {
-      if (OTHER_CURRENCY.test(sentence)) {
-        extras = true;
-        continue;
-      }
       const matches = [...sentence.matchAll(new RegExp(RANGE, "gi"))];
       if (!matches.length || (!titled && !ABOUT_PAY.test(sentence))) continue;
       if (matches.length > 1 || OTHER_PERIOD.test(sentence) || (EXTRA.test(sentence) && !TARGET.test(sentence))) {
@@ -99,8 +102,8 @@ export function readPost(job: { id: string; location: string; summary: string; r
     equity: findEquity(lines.map(({ text }) => text)),
     location: several ? "" : job.location,
     locationHint: job.location,
-    otherCurrency: lines.some(({ heading = "", text }: { heading?: string; text: string }) =>
-      OTHER_CURRENCY.test(text) && (/compensation|salary|pay/i.test(heading) || sentences(text).some((part) => ABOUT_PAY.test(part) && OTHER_CURRENCY.test(part)))),
+    otherCurrency: lines.some(({ heading = "", text }: { heading?: string; text: string }) => (/compensation|salary|pay/i.test(heading)
+      ? isOtherCurrency(text, true) : sentences(text).some((part) => ABOUT_PAY.test(part) && isOtherCurrency(part)))),
     region: /New York|San Francisco|United States|\bUSA?\b/i.test(job.location) ? "us" : /Nepal|India/i.test(job.location) ? "other" : "",
   };
 }
@@ -114,6 +117,9 @@ export async function loadJobPost(db: Db, applicationId: string): Promise<JobPos
 
 /** Our guess at a usual startup grant. The job posts promise equity but give no amounts. */
 export const EQUITY = "You will be granted options to buy shares of Niural common stock, subject to approval by the board of directors. The options vest over four years: 25 percent after your first year, then in equal monthly parts over the next three years. The number of options and the price per share will be stated in your option agreement.";
+
+/** `text` has a word that changes what the amount means, and `amount` lost it. */
+export const losesMeaning = (text: string, amount: string) => [TARGET, EXTRA].some((rule) => rule.test(text) && !rule.test(amount));
 
 export function suggest(post: JobPost) {
   const { pay } = post;
