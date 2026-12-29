@@ -9,6 +9,7 @@ import { OUT, type Status } from "@/lib/status";
 import { explainAiError, ScreeningError } from "./errors";
 import { experienceWarning } from "./experience";
 import { isMissingOnX, lookUpGithub, type GithubAccount, type Lookup } from "./github";
+import { inventedKind, inventResearch } from "./invented";
 import { dbJson } from "./json";
 import { compareProjects, type GithubReport } from "./projects";
 import { untrusted, untrustedJson } from "./prompt";
@@ -20,6 +21,11 @@ export type StoredResearch = ResearchResult & {
   error?: string;
   /** The candidate's projects. Missing on older research, and when no account was confirmed. */
   github?: GithubReport;
+  /**
+   * Set when the profiles are invented for a demo. The differences are kept here and not in `discrepancies`, so that
+   * the interview questions and the decision summary never take them for facts.
+   */
+  invented?: { differences: Discrepancy[] };
 };
 
 /** After this long, a run that never finished can be started again. */
@@ -31,7 +37,7 @@ type Profile = ResearchResult["profiles"][number];
 type Platform = Profile["platform"];
 type Discrepancy = ResearchResult["discrepancies"][number];
 
-interface Subject {
+export interface Subject {
   status: Status;
   full_name: string;
   job_title: string;
@@ -135,7 +141,7 @@ async function claim(db: Db, applicationId: string, onlyIfShortlisted: boolean):
   });
 }
 
-async function loadSubject(db: Db, applicationId: string): Promise<Subject> {
+export async function loadSubject(db: Db, applicationId: string): Promise<Subject> {
   const [subject] = await db.query<Subject>(
     `select a.status, c.full_name, j.title as job_title, j.requirements, a.linkedin_url, a.portfolio_url,
             (select result from screenings s where s.application_id = a.id order by id desc limit 1) as screening
@@ -230,6 +236,11 @@ const Brief = z.object({
 export async function research(subject: Subject, search: typeof generateText = generateText) {
   const { screening } = subject;
   if (!screening) throw new ScreeningError("The resume must be screened before online research can start.");
+  const kind = isLive.ai() ? null : inventedKind(subject.full_name);
+  if (kind) {
+    const invented = await inventResearch(subject, screening, kind);
+    return { result: { ...invented, brief: joinBrief(mockBrief(subject, screening).brief_sentences, { profiles: [], discrepancies: [] }) }, model: "mock", isMock: true };
+  }
 
   const links = unique([subject.linkedin_url, subject.portfolio_url, ...(screening.links ?? [])]);
   const [lookups, noX] = await Promise.all([githubAccounts(links), missingX(links)]);

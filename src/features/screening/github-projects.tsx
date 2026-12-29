@@ -39,8 +39,8 @@ function ProjectCard({ project: p }: { project: Project }) {
     <>
       <p className={s.project}>
         <strong><Name name={p.name} url={p.url} /></strong>
-        <span title={`${p.stars} stars`}><Icon name="star" size={13} />{p.stars}<span className="sr-only"> stars</span></span>
-        <span title={`${p.forks} forks`}><Icon name="fork" size={13} />{p.forks}<span className="sr-only"> forks</span></span>
+        <span title="Stars"><Icon name="star" size={13} />{p.stars}<span className="sr-only"> stars</span></span>
+        <span title="Forks: copies made by other people"><Icon name="fork" size={13} />{p.forks}<span className="sr-only"> forks</span></span>
         {p.languages.length > 0 && <span><Icon name="code" size={13} />{p.languages.slice(0, 3).join(", ")}</span>}
         {p.pushed_at && <span title="Last change"><Icon name="clock" size={13} /><span className="sr-only">Last change </span><LocalTime at={new Date(p.pushed_at)} dateOnly /></span>}
       </p>

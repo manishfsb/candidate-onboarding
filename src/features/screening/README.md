@@ -93,6 +93,8 @@ Every request uses `claudeModel` in `src/lib/config.ts`, now Claude Haiku 5.5 be
 
 With no `ANTHROPIC_API_KEY`, scores come from simple word matching and research reports "no match" everywhere. Both are labelled "Mocked". Adding the key switches to the real versions with no code change.
 
+A few sample and demo people get invented LinkedIn, X and GitHub profiles instead (`invented.ts`): a match, a difference or nothing found. They are built from the person's own resume, have no links, and say "Mocked" and "None of it is real". Their differences never reach the interview questions or the decision summary. `npm run demo:profiles` lists who they are for, and changes nothing without `--write` and names. Real research is covered and not deleted, and `--undo` shows it again.
+
 ## Future improvements
 
 - Use a licensed provider for LinkedIn data.

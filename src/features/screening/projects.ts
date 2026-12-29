@@ -105,7 +105,7 @@ const FOR_THE_READER = /\b(?:recruiters?|hiring (?:team|manager)|job candidate|t
 export function checkQuote({ result, quote }: Check, source: string): Check {
   const plain = quote ? words(quote) : "";
   const shown = plain.trim().split(" ").length >= 3 && words(source).includes(plain) && !FOR_AN_AI.test(source) && !FOR_THE_READER.test(quote!);
-  return shown && result !== "unclear" ? { result, quote: quote!.trim().slice(0, MAX_QUOTE) } : { result: "unclear", quote: null };
+  return shown && result !== "unclear" ? { result, quote: quote!.trim().slice(0, MAX_QUOTE).replace(/[.,;:]$/, "") } : { result: "unclear", quote: null };
 }
 
 export const README_SYSTEM = `You compare what a resume says with the README files of the candidate's own GitHub projects, for a recruiter who does not read code.
@@ -130,11 +130,12 @@ const Answer = z.object({
 
 interface Read { repo: GithubRepo; linked: boolean; claim: string | null; languages: string[]; text: string | null }
 
-/** Reads the projects of an account that belongs to the candidate, and compares them with the resume. Never throws. */
+/** Reads the projects of an account that belongs to the candidate, and compares them with the resume. Never throws. Invented accounts bring their own `ai`. */
 export async function compareProjects(
   github: Github,
   { username, repos }: { username: string; repos: GithubRepo[] },
   resume: Resume,
+  ai: typeof generateObject = generateObject,
 ): Promise<{ report: GithubReport; discrepancies: Discrepancy[] }> {
   const report: GithubReport = { username, projects: [], contributions: null, dead_links: [] };
   /** Returns the fallback when GitHub does not answer, and remembers why. After a limit it asks nothing more. */
@@ -185,7 +186,7 @@ export async function compareProjects(
 
   let checks = new Map<Read, { claim: string; check: Check }>();
   try {
-    checks = await compareReadmes(read, claims);
+    checks = await compareReadmes(read, claims, ai);
   } catch (error) {
     const { message } = explainAiError(error, "research");
     console.error(`READMEs of ${username} were not compared: ${message}`);
@@ -226,10 +227,10 @@ const linkedRepos = (links: string[], username: string) => [
   })),
 ];
 
-async function compareReadmes(read: Read[], claims: string[]) {
+async function compareReadmes(read: Read[], claims: string[], ai: typeof generateObject) {
   const projects = read.filter((p) => p.text?.trim() && !FOR_AN_AI.test(p.text));
   if (!projects.length || !claims.length) return new Map<Read, { claim: string; check: Check }>();
-  const { data } = await generateObject({
+  const { data } = await ai({
     schema: Answer,
     system: README_SYSTEM,
     prompt: [

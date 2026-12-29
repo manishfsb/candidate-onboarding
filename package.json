@@ -17,6 +17,7 @@
     "eval:research": "tsx --env-file-if-exists=.env.local scripts/eval-research.ts",
     "eval:github": "tsx --env-file-if-exists=.env.local scripts/eval-github.ts",
     "scores:recalculate": "tsx --env-file-if-exists=.env.local scripts/recalculate-scores.ts",
+    "demo:profiles": "tsx --env-file-if-exists=.env.local scripts/load-mocked-profiles.ts",
     "db:setup": "tsx --env-file-if-exists=.env.local scripts/db-setup.ts",
     "db:reset-local": "rm -rf .data"
   },

@@ -259,6 +259,10 @@ function Rows({ items, lost, reasons }: RowsProps) {
   );
 }
 
+const differencesOf = ({ result }: ResearchRow) => result.invented?.differences ?? result.discrepancies;
+/** A plain mock looked at nothing. Invented profiles play a search that found something or nothing. */
+const notSearched = ({ is_mock, result }: ResearchRow) => is_mock && !result.invented;
+
 type State = "none" | "running" | "stopped" | "failed" | "done";
 
 /** What the icon shows in its corner, and says when someone points at it. */
@@ -266,12 +270,12 @@ function summary(state: State, row: ResearchRow | undefined): { text: string; ba
   if (state === "none") return { text: "Not researched yet" };
   if (state === "running") return { text: "Running", badge: <Icon name="hourglass" size={9} /> };
   if (state !== "done") return { text: state === "failed" ? "Failed. Open to try again" : "Stopped. Open to try again", badge: "!", tone: "bad" };
-  const { profiles, discrepancies } = row!.result;
-  const differences = discrepancies.length;
+  const { profiles } = row!.result;
+  const differences = differencesOf(row!).length;
   if (differences) return { text: `${differences} ${differences === 1 ? "difference" : "differences"} from the resume`, badge: differences, tone: "ask" };
   const found = profiles.filter(isConfirmed).map((profile) => PLATFORMS[profile.platform]);
   if (found.length) return { text: `Found on ${new Intl.ListFormat("en").format(found)}`, badge: <Icon name="check" size={9} />, tone: "good" };
-  return { text: row!.is_mock ? "No search was run" : "Nothing confirmed online", badge: "–" };
+  return { text: notSearched(row!) ? "No search was run" : "Nothing confirmed online", badge: "–" };
 }
 
 /** One icon next to the résumé. It opens only what was found online. The brief about the resume is in the screening section. */
@@ -300,7 +304,7 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
       label="Online research"
       describedBy="research-status"
       title={<>Online research {row?.is_mock && <MockLabel />}</>}
-      line="Only what was confirmed online. It never changes the score."
+      line={row?.result.invented ? "Invented for the demo. None of it is real." : "Only what was confirmed online. It never changes the score."}
       button={
         <>
           <span className={page.mark}>
@@ -347,13 +351,14 @@ function PlatformMark({ platform }: { platform: keyof typeof PLATFORMS }) {
 }
 
 function Findings({ row }: { row: ResearchRow }) {
-  const { profiles, discrepancies, github } = row.result;
+  const { profiles, github } = row.result;
+  const discrepancies = differencesOf(row);
   const confirmed = profiles.filter(isConfirmed);
   const others = profiles.filter((profile) => !isConfirmed(profile));
   return (
     <>
       {!confirmed.length && (
-        <p>{row.is_mock ? "No search was run." : "Nothing confirmed online. The score is not affected."}</p>
+        <p>{notSearched(row) ? "No search was run." : "Nothing confirmed online. The score is not affected."}</p>
       )}
       {discrepancies.length > 0 && (
         <>
