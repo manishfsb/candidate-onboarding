@@ -13,7 +13,7 @@ import { factsFor, type Fact } from "./guide";
 import { joinLink } from "./join";
 import { canRecord } from "./notes";
 import { AnswerPill, CameUp, countEvidence, Evidence, Face, Flags, GuideList, Overview, ReviewView, Transcript } from "./parts";
-import { ANSWERS, backgroundOf, hasEnded, isSampleReview, jobOf, realAnalysis, realTranscript, roundsOf, topicsOf, type Job, type Round } from "./store";
+import { ANSWERS, backgroundOf, hasEnded, isOpen, isSampleReview, jobOf, realAnalysis, realTranscript, roundsOf, topicsOf, type Job, type Round } from "./store";
 import { givenUp } from "./steps";
 import { Glyph } from "./symbols";
 import s from "./interview.module.css";
@@ -31,16 +31,20 @@ const firstName = (name: string) => name.trim().split(/\s+/)[0];
  * One page for the interviewer: their plan before the interview, their review after it. Until the
  * review is saved, it shows what was talked about, but not what Claude thinks it proves.
  */
-export function InterviewerPage({ round, job, facts, followsUp }: { round: Round; job: Job; facts: Fact[]; followsUp: boolean }) {
+export function InterviewerPage({ round, job, facts, followsUp, screening }: {
+  round: Round; job: Job; facts: Fact[]; followsUp: boolean;
+  /** The button that opens the resume and its screening. */
+  screening?: React.ReactNode;
+}) {
   const { i, slot, guide, feedback } = round;
   const now = new Date();
-  const open = ["confirmed", "completed"].includes(i.status) && i.application_status === "in_interview";
+  const open = isOpen(i);
   const started = i.status === "completed" || !slot || slot.starts_at <= now;
   const status = feedback ? (feedback.settled_at || !feedback.bias_check?.flags.length ? "Review sent" : "Needs another look")
     : !open ? "Closed" : !started ? "Planned" : !hasEnded(round, now) ? "Happening now" : "Waiting for your review";
   return (
     <div className={s.page}>
-      <Meeting round={round} status={status} join={open && !feedback && Boolean(slot) && !hasEnded(round, now)} />
+      <Meeting round={round} status={status} join={open && !feedback && Boolean(slot) && !hasEnded(round, now)} screening={screening} />
       {feedback ? <Reviewed round={round} job={job} />
         : !open ? <div className={s.grid}><section className={s.card}><p>Nothing is needed from you for this interview.</p></section></div>
         : started ? <Review round={round} job={job} />
@@ -73,13 +77,13 @@ function Outdated({ round: { guide, slot, steps } }: { round: Round }) {
   );
 }
 
-function Meeting({ round, status, join }: { round: Round; status: string; join: boolean }) {
+function Meeting({ round, status, join, screening }: { round: Round; status: string; join: boolean; screening?: React.ReactNode }) {
   const { i, slot, steps, not_held_at } = round;
   const booked = ["confirmed", "completed"].includes(i.status) && !not_held_at;
   return (
     <header className={s.hero}>
       <div>
-        <div className={s.heroTitle}><h1>{interviewType(i.round)}</h1><span className={s.heroTag} data-status={status}>{status}</span></div>
+        <div className={s.heroTitle}><h1>{interviewType(i.round)}</h1><span className={s.heroTag} data-status={status}>{status}</span>{screening}</div>
         <div className={s.meeting}>
           <ul>
             <li><Icon name="job" size={16} /><span>{i.candidate_name}, {i.job_title}</span></li>

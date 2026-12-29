@@ -42,7 +42,7 @@ const LEVEL_LABELS: Record<Level, string> = {
 /** Above this many missing items, a low score is not close. */
 const CLOSE_ITEMS = 2;
 /** Shown with the Screened and Shortlisted stages. The facts taken from the resume are in Background, under Applied. */
-export async function ScreeningPanel({ applicationId }: { applicationId: string }) {
+export async function ScreeningPanel({ applicationId, readOnly }: { applicationId: string; /** For an interviewer, who cannot start a screening. */ readOnly?: boolean }) {
   const db = await getDb();
   const [application] = await db.query<Application>(
     `select screening_state, screening_error,
@@ -64,13 +64,13 @@ export async function ScreeningPanel({ applicationId }: { applicationId: string 
       {screening ? (
         <Screening row={screening} brief={resumeBrief(research?.result)} />
       ) : (
-        <NotScreened application={application} action={screenNow.bind(null, applicationId)} />
+        <NotScreened application={application} action={readOnly ? undefined : screenNow.bind(null, applicationId)} />
       )}
     </section>
   );
 }
 
-function NotScreened({ application, action }: { application: Application; action: () => Promise<void> }) {
+function NotScreened({ application, action }: { application: Application; action?: () => Promise<void> }) {
   const { screening_state: state, screening_error: error, stuck } = application;
   const running = state === "running" && !stuck;
   return (
@@ -85,7 +85,7 @@ function NotScreened({ application, action }: { application: Application; action
           {running && <AutoRefresh />}
         </p>
       )}
-      {!running && state !== "done" && (
+      {action && !running && state !== "done" && (
         <form action={action}>
           <RunButton label={state === "pending" ? "Screen now" : "Try again"} busy="Screening..." />
         </form>

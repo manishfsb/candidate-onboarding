@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { CandidateScreening } from "@/features/interview/candidate-screening";
 import { contextOf, InterviewerPage } from "@/features/interview/interviewer-page";
-import { loadRound } from "@/features/interview/store";
+import { isOpen, loadRound } from "@/features/interview/store";
 import { findInterview } from "@/features/scheduling/store";
 import { getDb } from "@/lib/db";
 
@@ -15,5 +16,5 @@ export default async function FeedbackPage({ params }: PageProps<"/interview/fee
   const interview = await findInterview(db, "interviewer_token", token);
   const round = interview && (await loadRound(db, interview.id));
   if (!round) notFound();
-  return <InterviewerPage round={round} {...await contextOf(db, round)} />;
+  return <InterviewerPage round={round} {...await contextOf(db, round)} screening={isOpen(round.i) && <CandidateScreening interview={round.i} />} />;
 }
