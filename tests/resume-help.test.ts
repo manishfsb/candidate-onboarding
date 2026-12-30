@@ -239,6 +239,17 @@ describe("matching roles", () => {
     expect(lines("Run payroll", "constructor")).toBeUndefined();
   });
 
+  it("shows the same work once, and does not repeat the words before a gap", async () => {
+    const [job] = (await openJobDetails()).map((row) => ({ ...row, experience_level: "Any" }));
+    const work = { "R1.1": "Brightwater: Led an app", "R1.2": "Brightwater: Built a tool", A1: "Led an app", A2: "Built a tool for 4 teams", A3: "Cut costs" };
+    const evidence = (...ids: string[]) => checkMatches({ matches: [match(1, ids)] }, [job], work, 2)[0].reasons[0].evidence;
+    expect(evidence("R1.1", "A1")).toEqual([work["R1.1"]]);
+    expect(evidence("R1.2", "A2", "A3")).toEqual([work.A2, work.A3]);
+    const gap = (text: string) => checkMatches({ matches: [{ ...match(1, ["A3"]), gap: text }] }, [job], work, 2)[0].gap;
+    expect(gap("Not shown on your resume: Python")).toBe("Python");
+    expect(gap("Python")).toBe("Python");
+  });
+
   it("does not tick a line about years when the job dates are too short for it", async () => {
     const [job] = (await openJobDetails()).map((row) => ({ ...row, experience_level: "6+ years", responsibilities: ["Run payroll"], requirements: ["6+ years of payroll experience"] }));
     const reasons = ["Q1", "D1"].map((asks) => ({ asks, evidence: ["R1"] }));

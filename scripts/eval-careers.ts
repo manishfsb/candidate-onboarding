@@ -127,7 +127,7 @@ async function matching({ name, resume, first, asks, notGood }: MatchCase, jobs:
     result = await matchRoles(facts, jobs);
     compareTimes.push((Date.now() - start) / 1000 - readTimes.at(-1)!);
   } catch (error) {
-    return { text: `match: ${name}, ${error}`, ok: false };
+    return { text: `match: ${name}, ${error instanceof NotAResume ? "refused as not a resume" : error}`, ok: false };
   }
   const rows = result.matches;
   const rightFirst = !first || (first.test(rows[0]?.job.slug ?? "") && rows[0].fit !== "possible");

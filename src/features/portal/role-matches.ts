@@ -154,6 +154,12 @@ const linesOf = (job: OpenJob) => {
   return { responsibilities: ids("D", job.responsibilities), requirements: ids("Q", job.requirements) };
 };
 
+/** Claude often cites one piece of work twice, as part of a job ("Acme: Built X") and as a result ("Built X for 4 teams"). The fuller one stays. */
+function withoutRepeats(ids: string[], facts: Record<string, string>) {
+  const work = ids.map((id) => (/^R\d+\./.test(id) ? facts[id].replace(/^.*?: /, "") : facts[id]).toLowerCase());
+  return ids.filter((_, i) => !work.some((other, j) => j !== i && other.includes(work[i]) && (other !== work[i] || j < i)));
+}
+
 /**
  * Drops anything that points at a role, a line of it or a fact that does not exist. Too few years, counted from the
  * job dates, always lower a match to "possible", because Claude can miss a level written in the text.
@@ -178,7 +184,7 @@ export function checkMatches(
       const ids = [...new Set(evidence)].filter((id) => /^[RAE]/.test(id) && Object.hasOwn(facts, id));
       if (!ids.length) return [];
       used.add(asks);
-      return [{ asks: lines[asks], evidence: ids.map((id) => facts[id]) }];
+      return [{ asks: lines[asks], evidence: withoutRepeats(ids, facts).map((id) => facts[id]) }];
     });
     if (!supported.length) return [];
     const { id, slug, title, team, location, experience_level } = job;
@@ -186,7 +192,7 @@ export function checkMatches(
       job: { id, slug, title, team, location, experience_level },
       fit: tooShort ? "possible" as const : fit,
       reasons: supported.slice(0, 2),
-      gap: tooShort ? `the experience asked for, ${experience_level} (your job dates add up to ${years} years)` : gap || null,
+      gap: tooShort ? `the experience asked for, ${experience_level} (your job dates add up to ${years} years)` : gap?.replace(/^not shown on your r[eé]sum[eé]:\s*/i, "") || null, // The page already says this.
     }];
   });
   return matches.sort((a, b) => FITS.indexOf(a.fit) - FITS.indexOf(b.fit)).slice(0, config.roleMatching.showRoles);
