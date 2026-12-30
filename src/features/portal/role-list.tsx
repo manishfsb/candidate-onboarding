@@ -2,21 +2,11 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Icon, JobInfo } from "./job-ui";
+import { Icon, JobInfo, TeamIcon } from "./job-ui";
 import type { Listing } from "./jobs";
+import { portalDisplay } from "./display-config";
 
-function TeamIcon({ team }: { team: string }) {
-  const [background, icon] = team === "Engineering" ? ["bg-emerald-50 text-teal-700", "code"] as const
-    : team === "Sales" ? ["bg-sky-50 text-sky-700", "sales"] as const
-    : team === "Product" ? ["bg-violet-50 text-violet-700", "layers"] as const
-    : team === "Customer Success" ? ["bg-orange-50 text-orange-700", "chat"] as const
-    : ["bg-indigo-50 text-indigo-700", "layers"] as const;
-  return (
-    <span className={`hidden size-13 shrink-0 items-center justify-center rounded-2xl sm:flex ${background}`}>
-      <Icon name={icon} className="size-6" />
-    </span>
-  );
-}
+const INITIAL_ROLES = portalDisplay.initialOpenRoles;
 
 function Filter({ label, value, options, onChange }: {
   label: string; value: string; options: string[]; onChange: (value: string) => void;
@@ -49,7 +39,7 @@ export function RoleList({ jobs }: { jobs: (Listing & { locations: string[] })[]
     <section className="mt-8 sm:mt-10">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
         <h2 className="flex items-center gap-2 text-2xl font-bold tracking-tight sm:text-3xl">
-          Open roles
+          All open roles
           <span aria-live="polite" className="rounded-full bg-blue-50 px-2.5 py-1 text-sm font-semibold text-blue-800">
             {roles.length}
           </span>
@@ -68,29 +58,50 @@ export function RoleList({ jobs }: { jobs: (Listing & { locations: string[] })[]
         )}
       </div>
       {jobs.length > 0 && !roles.length && (
-        <form action="/careers" method="get" className="py-6 text-slate-700">
+        <p className="py-6 text-slate-700">
           No roles match your search.{" "}
-          <button type="submit" className="cursor-pointer text-blue-800 underline">Clear filters</button>
-        </form>
+          <button type="button" className="cursor-pointer text-blue-800 underline"
+            onClick={() => { setTeam(""); setLocation(""); setSearch(""); }}>Clear filters</button>
+        </p>
       )}
       {!jobs.length && <p>There are no open roles right now. Please check back soon.</p>}
-      <ul className="divide-y divide-slate-200 border-y border-slate-200">
-        {roles.map((job) => (
-          <li key={job.id}>
-            <Link prefetch={false} href={`/jobs/${job.slug}`} className="group flex items-center gap-4 py-5 sm:gap-5 sm:py-6">
-              <TeamIcon team={job.team} />
-              <div>
-                <h3 className="mb-2 text-lg font-semibold tracking-tight group-hover:text-blue-700 sm:text-xl">{job.title}</h3>
-                <JobInfo job={job} />
-              </div>
-              <span className="ml-auto flex shrink-0 items-center gap-2 text-sm font-semibold text-blue-700">
-                <span className="hidden sm:inline">View role</span>
-                <Icon name="arrow" className="size-5 motion-safe:transition-transform group-hover:translate-x-1" />
-              </span>
-            </Link>
-          </li>
-        ))}
-      </ul>
+      <Listings roles={roles.slice(0, INITIAL_ROLES)} />
+      {roles.length > INITIAL_ROLES && (
+        <details key={JSON.stringify([team, location, search])} className="group/more">
+          <summary className="flex min-h-12 cursor-pointer items-center justify-between gap-2 text-sm">
+            <span className="text-slate-600 group-open/more:hidden">Showing {INITIAL_ROLES} of {roles.length} roles</span>
+            <span className="ml-auto flex items-center gap-2 font-semibold text-blue-800 hover:underline">
+              <span className="group-open/more:hidden">Show more roles</span>
+              <span className="hidden group-open/more:inline">Show fewer roles</span>
+              <Icon name="down" className="size-4 group-open/more:rotate-180" />
+            </span>
+          </summary>
+          <Listings roles={roles.slice(INITIAL_ROLES)} />
+        </details>
+      )}
     </section>
+  );
+}
+
+function Listings({ roles }: { roles: Listing[] }) {
+  if (!roles.length) return null;
+  return (
+    <ul className="divide-y divide-slate-200 border-y border-slate-200">
+      {roles.map((job) => (
+        <li key={job.id}>
+          <Link prefetch={false} href={`/jobs/${job.slug}`} className="group flex items-center gap-4 py-5 sm:gap-5 sm:py-6">
+            <TeamIcon team={job.team} />
+            <div>
+              <h3 className="mb-2 text-lg font-semibold tracking-tight group-hover:text-blue-700 sm:text-xl">{job.title}</h3>
+              <JobInfo job={job} />
+            </div>
+            <span className="ml-auto flex shrink-0 items-center gap-2 text-sm font-semibold text-blue-700">
+              <span className="hidden sm:inline">View role</span>
+              <Icon name="arrow" className="size-5 motion-safe:transition-transform group-hover:translate-x-1" />
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }
