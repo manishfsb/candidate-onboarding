@@ -42,3 +42,8 @@ export function simpleDocx(
   end.writeUInt32LE(offset, 12);
   return Buffer.concat([...local, directory, Buffer.from("PK\x05\x06"), end]);
 }
+
+/** A paragraph with formatting, for `body`. `run` and `paragraph` are raw XML properties. */
+export const styled = (text: string, run = "", paragraph = "") =>
+  `<w:p><w:pPr>${paragraph}</w:pPr><w:r><w:rPr>${run}</w:rPr><w:t>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</w:t></w:r></w:p>`;
+export const WHITE_TEXT = `<w:color w:val="FFFFFF"/>`;

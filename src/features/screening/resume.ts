@@ -1,15 +1,20 @@
 import { inflateRawSync, inflateSync } from "node:zlib";
+import JSZip from "jszip";
 import mammoth from "mammoth";
 import { readStoredFile } from "@/lib/adapters/storage";
 import { config } from "@/lib/config";
 import { ScreeningError } from "./errors";
+import type { HiddenText } from "./hidden";
+import { findHiddenInDocx, unescapeXml } from "./hidden-docx";
+import { findHiddenInPdf } from "./hidden-pdf";
 
 /**
  * Claude sees each PDF page as a picture and as text, so columns, sidebars and scans work.
  * DOCX files are turned into text first. `links` are the targets of clickable links, which often
- * hide behind words such as "My code" and are lost in the text.
+ * hide behind words such as "My code" and are lost in the text. `hidden` is text that a reader cannot
+ * see. It is already taken out of the rest, unless it says otherwise.
  */
-export type Resume = ({ kind: "pdf"; pdf: Buffer } | { kind: "text"; text: string }) & { links?: string[] };
+export type Resume = ({ kind: "pdf"; pdf: Buffer } | { kind: "text"; text: string }) & { links?: string[]; hidden?: HiddenText };
 
 const MAX_CHARACTERS = 60_000;
 const MAX_LINKS = 30;
@@ -51,9 +56,35 @@ export async function parseResume(content: Buffer, mime: string): Promise<Resume
   throw new ScreeningError("The resume must be a PDF or DOCX file.");
 }
 
+/** Looks for hidden text. A file that cannot be checked is still screened, like one without any. */
+async function check<T>(find: () => T | null | Promise<T | null>): Promise<T | null> {
+  try {
+    return await find();
+  } catch (error) {
+    console.error(`The check for hidden text failed: ${error instanceof Error ? error.message : error}`);
+    return null;
+  }
+}
+
+/** The Word file without its hidden text. */
+async function withoutHidden(content: Buffer, entries: ZipEntry[]) {
+  const read = (pattern: RegExp) => entries.filter((entry) => pattern.test(entry.name)).slice(0, 14).map((entry) => [entry.name, entry.read()]);
+  const parts = Object.fromEntries(read(/^word\/(document|header\d*|footer\d*)\.xml$/)) as Record<string, string>;
+  const found = findHiddenInDocx(parts, read(/^word\/styles\.xml$/)[0]?.[1] ?? "");
+  if (!found) return null;
+  const zip = await JSZip.loadAsync(content);
+  for (const [name, xml] of Object.entries(found.cleaned)) zip.file(name, xml);
+  return { content: await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }), hidden: { quotes: found.quotes, removed: true } };
+}
+
 async function readDocx(content: Buffer): Promise<Resume> {
-  const entries = zipEntries(content);
+  let entries = zipEntries(content);
   if (entries.reduce((sum, entry) => sum + entry.size, 0) > MAX_UNPACKED_BYTES) throw new ScreeningError("The resume file is too large to open.");
+  const clean = await check(() => withoutHidden(content, entries));
+  if (clean) {
+    content = clean.content;
+    entries = zipEntries(content);
+  }
   let text: string;
   let html: string;
   try {
@@ -75,7 +106,7 @@ async function readDocx(content: Buffer): Promise<Resume> {
   if (extra.text) text = `${extra.text}\n\n${text}`;
   if (text.length > MAX_CHARACTERS) throw new ScreeningError("The resume is too long to be screened.");
   const links = [...html.matchAll(/href="(https?:[^"]+)"/g)].map((m) => m[1].replaceAll("&amp;", "&"));
-  return { kind: "text", text, links: unique([...extra.links, ...links]) };
+  return { kind: "text", text, links: unique([...extra.links, ...links]), hidden: clean?.hidden };
 }
 
 const unique = (links: string[]) => [...new Set(links)].slice(0, MAX_LINKS);
@@ -100,14 +131,15 @@ function pdfParts(pdf: Buffer): string[] {
   return parts;
 }
 
-function readPdf(pdf: Buffer): Resume {
+async function readPdf(pdf: Buffer): Promise<Resume> {
   const parts = pdfParts(pdf);
   const pages = parts.reduce((sum, part) => sum + (part.match(/\/Type\s*\/Page\b/g)?.length ?? 0), 0);
   if (pages > MAX_PAGES) throw new ScreeningError(`The resume is too long to be screened (${pages} pages).`);
   const links = parts.flatMap((part) =>
     [...part.matchAll(/\/URI\s*\(((?:\\.|[^\\)]){1,500})\)/g)].map((m) => m[1].replace(/\\(.)/g, "$1")),
   );
-  return { kind: "pdf", pdf, links: unique(links.filter((link) => /^https?:\/\//i.test(link))) };
+  const clean = await check(() => findHiddenInPdf(pdf));
+  return { kind: "pdf", pdf: clean?.pdf ?? pdf, links: unique(links.filter((link) => /^https?:\/\//i.test(link))), hidden: clean?.hidden };
 }
 
 interface ZipEntry {
@@ -129,15 +161,12 @@ function zipEntries(zip: Buffer): ZipEntry[] {
       read: () => {
         const from = start + 30 + zip.readUInt16LE(start + 26) + zip.readUInt16LE(start + 28);
         const data = zip.subarray(from, from + packed);
-        return (method === 0 ? data : inflateRawSync(data, { maxOutputLength: 2_000_000 })).toString("utf8");
+        return (method === 0 ? data : inflateRawSync(data, { maxOutputLength: 10_000_000 })).toString("utf8");
       },
     });
   }
   return entries;
 }
-
-const XML = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'", "&amp;": "&" };
-const unescapeXml = (text: string) => text.replace(/&(?:lt|gt|quot|apos|amp);/g, (code) => XML[code as keyof typeof XML]);
 
 /** Page headers and footers. mammoth skips them, but many templates put contact links there. */
 function headersAndFooters(entries: ZipEntry[]): { text: string; links: string[] } {

@@ -26,7 +26,7 @@ const interview = (over: Partial<InterviewFacts> = {}): InterviewFacts => ({
 const noFeedback = { status: "confirmed", recommendation: null, strong: null, feedback_at: null, checked: false, settled_at: null } as const;
 const person = (over: Partial<Facts> = {}): Facts => ({
   id: "a1", name: "Ethan Parker", phone: null, job: "AI Product Operator", status: "in_interview", stage_since: ago(200), cleared: false, rounds_needed: 3,
-  screening_state: "done", screening_error: null, screening_started_at: ago(300), score: 87, threshold: 60, interviews: [], offer: null, onboarding: null, checks: {}, unsent: [], ...over,
+  screening_state: "done", screening_error: null, screening_started_at: ago(300), score: 87, threshold: 60, held: null, interviews: [], offer: null, onboarding: null, checks: {}, unsent: [], ...over,
 });
 const kinds = (p: Partial<Facts>) => findNeeds(person(p), now).map((n) => `${n.group}:${n.kind}${n.urgent ? "!" : ""}`);
 const request = { token: "t", name: "Marcus Lee", email: "marcus.lee@example.com" };
@@ -150,6 +150,16 @@ describe("who is on the list", () => {
     expect(kinds({ status: "applied", screening_state: "running", screening_started_at: ago(2) })).toEqual(["you:screening_failed"]);
     expect(kinds({ status: "screened", stage_since: ago(5), unsent: [{ kind: "application-confirmation", channel: "email", status: "failed", subject: "Thank you", attempted_at: ago(5) }] })).toEqual(["you:message_failed"]);
     expect(kinds({ interviews: [interview({ broken: ["summary", "ask"] })] })).toEqual(["you:round_on_hold", "you:step_failed"]);
+  });
+
+  it("asks at once for a person when a resume was held, whatever the score", () => {
+    const held = "the resume contains text that a reader cannot see";
+    const [need, ...rest] = findNeeds(person({ status: "screened", stage_since: ago(0.1), held }), now);
+    expect(rest).toEqual([]);
+    expect(need).toMatchObject({ kind: "resume_held", group: "you", text: `Scored 87, enough for the 60 needed. Not decided by the app, because ${held}.`, suggestion: "Read the resume yourself, then shortlist or reject." });
+    expect(findNeeds(person({ status: "screened", stage_since: ago(30), held, score: 20 }), now)).toMatchObject([{ kind: "resume_held", text: expect.stringContaining("below the 60 needed") }]);
+    // Once a person has moved them on, the usual rules apply.
+    expect(kinds({ status: "shortlisted", stage_since: ago(0.5), held: null })).toEqual([]);
   });
 
   it("never loses anyone: a day without news and without a booking is always on the list", () => {

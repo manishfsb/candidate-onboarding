@@ -2,6 +2,7 @@ import { MockLabel } from "@/components/panel";
 import { Icon } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
 import { getDb } from "@/lib/db";
+import { emailHider } from "@/lib/hide-emails";
 import { OUT, type Status } from "@/lib/status";
 import { researchNow, screenNow } from "./actions";
 import { AutoRefresh } from "./auto-refresh";
@@ -39,6 +40,7 @@ const LEVEL_LABELS: Record<Level, string> = {
   weak: "Only listed or implied",
   none: "Not on the resume",
 };
+const withoutEmails = emailHider([]);
 /** Above this many missing items, a low score is not close. */
 const CLOSE_ITEMS = 2;
 /** Shown with the Screened and Shortlisted stages. The facts taken from the resume are in Background, under Applied. */
@@ -121,6 +123,17 @@ function Screening({ row, brief }: { row: ScreeningRow; brief: string | null }) 
         <Warning>
           The resume shows the name “{result.other_name}”. This may be a changed name or the wrong file.
         </Warning>
+      )}
+      {result.hidden_text && (
+        <div className={s.warning}>
+          This resume contains text that a reader cannot see. It {result.hidden_text.removed ? "was left out of the score" : "may have counted toward the score"}. Read the resume yourself.
+          {result.hidden_text.quotes.length > 0 && (
+            <details>
+              <summary>Show the hidden text</summary>
+              {result.hidden_text.quotes.map((quote) => <p key={quote}>“{withoutEmails(quote)}”</p>)}
+            </details>
+          )}
+        </div>
       )}
       {result.addressed_to_ai && (
         <Warning>This resume contains text aimed at an AI screener. It was ignored. Read the resume yourself.</Warning>

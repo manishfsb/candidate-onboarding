@@ -4,21 +4,35 @@
 
 `startScreening(applicationId)` in `src/lib` claims the work and calls `screenApplication`.
 
-1. **Read.** Claude sees each PDF page, so columns and scans work. `mammoth` turns DOCX files into text. Clickable links are collected from both. Pictures (JPEG, PNG) are refused with a message asking for a PDF.
+1. **Read.** Claude sees each PDF page, so columns and scans work. `mammoth` turns DOCX files into text. Clickable links are collected from both. Pictures (JPEG, PNG) are refused with a message asking for a PDF. Rules in code then take out text that a reader cannot see (see "Hidden text" below).
 2. **Extract.** Claude lists facts only: skills, education, jobs with dates and what was done in each, achievements, and any total years the candidate claims. Code adds up the years from the job dates (`experience.ts`), counting overlaps once.
 3. **Remove.** Code removes the name, contact details, graduation years and job dates. Each job keeps its length, such as "2.3 years".
 4. **Score.** Claude rates each job requirement three separate times and must name the facts behind each rating. Code takes the middle rating of each and calculates the score, so the same ratings always give the same score. A requirement about years cannot be rated higher than the job dates allow, and a claim without dates counts as weak. The points are in `rubric.ts`. An identical resume for an identical job reuses its earlier score.
 5. **Explain.** A last request writes the strengths, gaps, a rationale of at most 30 words, and a short name and note for each requirement, from the checked ratings. The rating step has no word limit, because a limit there made the same resume score 86 to 96 where it had scored 92 to 96. Code drops a strength or gap that its rating does not support. If this request fails, the score is kept and the reasons for each rating are shown instead.
 6. **Choose skills.** One more request picks the skills that matter for this job, for display only. It can only point at skills on the candidate's list. The profile shows those and keeps the others one click away. If it fails, or for older screenings, the profile shows the skills that the ratings used as evidence.
-7. **Save.** The score and the status change are saved in one transaction. A score at or above the job's `shortlist_threshold` moves the candidate to Shortlisted. A lower score stays in Screened. AI never rejects anyone. The default threshold is 60.
+7. **Save.** The score and the status change are saved in one transaction. A score at or above the job's `shortlist_threshold` moves the candidate to Shortlisted. A lower score stays in Screened. So does any resume with hidden text or text aimed at an AI, whatever its score: it appears in Needs you, and a person shortlists or rejects. AI never rejects anyone. The default threshold is 60.
 
-After the points or a job's threshold change, run `npm run scores:recalculate`. It uses the saved ratings, so it makes no AI calls. It can shortlist someone who now passes, but never moves anyone back or changes a person's decision. It starts no research. Add `-- --research` to research everyone who is shortlisted and has none.
+After the points or a job's threshold change, run `npm run scores:recalculate`. It uses the saved ratings, so it makes no AI calls. It can shortlist someone who now passes, but never moves anyone back or changes a person's decision. It also leaves held resumes to a person. It starts no research. Add `-- --research` to research everyone who is shortlisted and has none.
 
 `npm run eval:screening` checks the scoring against the real model. It needs `ANTHROPIC_API_KEY` and costs money.
 
 The panel shows each requirement once, with the points it took off a low score. Opening a row shows the full requirement and the evidence. Below the threshold, code works out how many of the items missing from the resume would have to be confirmed to pass (`waysToPass` in `rubric.ts`). If that is one or two, they appear under "Worth asking". Otherwise the panel says "Not close".
 
 The panel warns the recruiter when the claimed years are at least one year above the job dates, or when dates are missing.
+
+## Hidden text
+
+`hidden-docx.ts` and `hidden-pdf.ts` look for text that a reader cannot see, before Claude gets the file. They use no AI and no PDF library. What they find is taken out of the scored text, shown to the recruiter on the profile, and holds the application for a person. It never lowers a score.
+
+| | Found | Not found |
+|---|---|---|
+| Both | Text in the colour of its background (contrast below 1.2), text below 3 points | Fewer than 10 hidden letters, text covered by a picture or a shape, text inside a picture, letters pressed into a thin line |
+| Word | "Hidden" text, also when a style sets it. Page headers and footers | White text when a shape lies behind the page, in a text box without a fill, or in a table whose style has a dark colour. The background is not known there |
+| PDF | Invisible drawing mode, see-through text, scaled-down text, text inside reused drawings | Encrypted files, text outside the page, hidden layers, text over a photo, a gradient or a shape that is not a plain rectangle, a scan whose searchable text differs from the picture |
+
+When the background is not certain, the text counts as visible. This avoids false alarms on white names in dark headers. Text that gets through still reaches Claude, which looks for instructions but cannot tell that a job or a skill was invisible.
+
+In a PDF the text is taken out in place, so the file keeps its size. If the file uses a compression that the code can open but not write, the profile says that the text may have counted.
 
 ## Research
 

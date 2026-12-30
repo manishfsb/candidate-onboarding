@@ -83,6 +83,8 @@ export const StoredScreening = ScreeningResult.extend({
     .object({ calculated: z.number().nullable(), stated: z.number().nullable(), undated: z.array(z.string()) })
     .optional(),
   addressed_to_ai: z.boolean().optional(),
+  /** Text that a reader cannot see, found by rules in code. */
+  hidden_text: z.object({ quotes: z.array(z.string()), removed: z.boolean() }).optional(),
   /** Set only when the resume shows a completely different name from the application. */
   other_name: z.string().nullable().optional(),
   name_on_resume: z.string().nullable().optional(),
@@ -291,6 +293,8 @@ export function fingerprint(input: { resume: Resume; job: Job; candidateName: st
         resume.links ?? [], candidateName.trim().toLowerCase(), job.title, job.experience_level, job.summary, job.responsibilities,
         job.requirements, EXTRACT_SYSTEM, SCORE_SYSTEM, SUMMARY_SYSTEM, SKILLS_SYSTEM, computeScore.toString(), POINTS, isLive.ai() ? config.claudeModel : "mock",
         new Date().toISOString().slice(0, 7), // years in a current job grow, so a new month counts as new
+        // The same resume without the hidden text must not share its result.
+        ...(resume.hidden ? [resume.hidden] : []),
       ]),
     )
     .digest("hex");
@@ -429,6 +433,7 @@ export async function scoreResume(input: { resume: Resume; job: Job; candidateNa
       rationale: text.rationale,
       roles: facts.roles,
       addressed_to_ai: facts.addressed_to_ai,
+      hidden_text: input.resume.hidden,
       name_on_resume: facts.name_on_resume,
       other_name: differentName(input.candidateName, facts.name_on_resume),
       links: resumeLinks(facts, input.resume.links ?? []),

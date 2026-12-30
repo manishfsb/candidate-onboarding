@@ -1,17 +1,18 @@
 import type { Db } from "@/lib/db";
 import { transition, type Status } from "@/lib/status";
+import { reasonToHold } from "./hidden";
 import { dbJson } from "./json";
 import { computeScore, criteriaFor, MAIN_WORK, mainWork } from "./rubric";
 import { StoredScreening } from "./score";
 
-type Outcome = "unchanged" | "recalculated" | "shortlisted" | "needs new ratings";
+type Outcome = "unchanged" | "recalculated" | "shortlisted" | "held for a person" | "needs new ratings";
 
 const sameItem = (text: string) => text.replace(/^nice to have:\s*/i, "").trim();
 
 /**
  * Applies the current scoring rules, job list and threshold to ratings that are already saved, so no
  * Claude call is needed. It can shortlist a candidate, but never moves anyone back and never touches
- * a status that a person chose. If a requirement was never rated, the old score stays.
+ * a status that a person chose. A resume with hidden or AI-directed text still waits for a person. If a requirement was never rated, the old score stays.
  */
 export async function recalculate(db: Db, applicationId: string): Promise<Outcome> {
   return db.tx(async (t) => {
@@ -51,6 +52,7 @@ export async function recalculate(db: Db, applicationId: string): Promise<Outcom
       );
     }
     if (row.status === "screened" && row.decided_by === "ai" && score >= row.threshold) {
+      if (reasonToHold(saved)) return "held for a person";
       await transition(t, {
         applicationId,
         to: "shortlisted",

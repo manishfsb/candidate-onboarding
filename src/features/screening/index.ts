@@ -1,5 +1,6 @@
 import type { Db } from "@/lib/db";
 import { transition, type Status } from "@/lib/status";
+import { reasonToHold } from "./hidden";
 import { dbJson } from "./json";
 import { runResearch } from "./research";
 import { readResume } from "./resume";
@@ -77,13 +78,15 @@ async function saveScreening(
 
     const scoreText = `${isMock ? "Mocked score" : "Score"} ${score}`;
     const passed = score >= threshold;
+    // A score from a resume with hidden or AI-directed text is not trusted enough to act on.
+    const hold = reasonToHold(result);
     await transition(t, {
       applicationId,
       to: "screened",
       actor: CLAUDE,
-      reason: `${scoreText}, threshold ${threshold}`,
+      reason: `${scoreText}, threshold ${threshold}${hold ? `. Held for a person, because ${hold}` : ""}`,
     });
-    if (passed)
+    if (passed && !hold)
       await transition(t, {
         applicationId,
         to: "shortlisted",
