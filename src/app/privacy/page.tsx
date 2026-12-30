@@ -18,6 +18,7 @@ const SECTIONS: { heading: string; text?: string; items?: string[] }[] = [
       "Your name, email address, LinkedIn link and résumé, plus a phone number and portfolio link if you give them.",
       "Whether you need work visa sponsorship now or may need it in the future.",
       "Messages you send us, the interview times you choose and your time zone.",
+      "Links and a note about your work, if you choose to add them on your interview page. The hiring team sees them. They do not affect your score.",
       "Your answers to calendar invites, and notes made by the people reviewing your application.",
     ],
   },

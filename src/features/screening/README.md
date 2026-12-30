@@ -47,6 +47,27 @@ Research starts by itself when a candidate is shortlisted, by AI or by a person.
 
 The findings open from the search icon next to "Résumé" on the profile, or from the profile's address ending in `#research`. The icon shows if research is running, failed, found something, found differences or confirmed nothing.
 
+### What each source can show
+
+| The profile says | Meaning |
+|---|---|
+| High or medium confidence | The page is theirs, with the reason next to it |
+| Nothing public found | Normal. Most people have no public X account, and much good code is private |
+| Not confirmed as theirs | A page exists, but nothing proves whose it is. What it says is not shown |
+| Their jobs are not public there | LinkedIn hides them from people who are not signed in, so they were not compared |
+| Worth asking about | A confirmed page and the resume say different things. A question for the interview, never a verdict |
+
+`tests/fair-research.test.ts` runs eight people through these rules, with the expected result written first: nothing online, a quiet LinkedIn with private repositories, a LinkedIn page that cannot be opened, a namesake, a link to somebody else's account, a nickname on GitHub, other dates, and a stranger from the same school. It also checks that the score and stage stay the same.
+
+### Work the candidate shares
+
+The page where a candidate chooses an interview time has an optional box, "Anything you'd like us to see?". It lists the links from the application and takes up to three more, and a short note. This is for people whose best work is private, or is not code.
+
+- Skipping it is never shown to the recruiter.
+- The recruiter sees it under "From the candidate". Nobody has checked it, and it never changes the score. Claude does not read the note.
+- If no GitHub account is confirmed yet and one is added, the app reads it with the same ownership rules and without a new web search. Other links are only shown.
+- The secret interview link is the permission. Each candidate can save five times, so the link cannot be used to start readings without end.
+
 "No match" is a normal result. A matching name alone is never enough, and a handle that looks nothing like the name is never held against a candidate.
 
 ### GitHub
@@ -74,7 +95,7 @@ Research helps a recruiter prepare questions. It must never be the reason to mov
 | The page is hidden or cannot be opened | LinkedIn hides work history from people who are not signed in | The panel says "hidden", which is different from "differs" |
 | The page is out of date or wrong | Few people keep a profile current, and anyone can write anything on it. An online match does not prove a resume either | A difference is something to ask about |
 | A false or copied link | Someone can link a well-known developer's account | The account's public commits have to carry the email on the application, or the account has to name an employer from the resume |
-| It favours some people | Those with public profiles look more "verified". Parents, career changers, and people who avoid social media for privacy or safety do not | Being online earns no points, and findings list only what a page shows, never what is missing |
+| It favours some people | Those with public profiles look more "verified". Parents, career changers, people whose employers own their code, and people who avoid social media for privacy or safety do not | Anyone can share work in the optional box. Being online earns no points, and findings list only what a page shows, never what is missing |
 | Private details leak in | Profiles reveal age, origin, religion or family | Claude is told to leave them out. This is an instruction and not a guarantee |
 | A page tries to instruct Claude | Anyone can write a web page | Pages are treated as data, and code checks every link |
 
@@ -114,8 +135,11 @@ A few sample and demo people get invented LinkedIn, X and GitHub profiles instea
 
 ## Future improvements
 
-- Use a licensed provider for LinkedIn data.
-- Ask the candidate to confirm their profiles.
+- **LinkedIn data.** There is no open API for this. LinkedIn's sign-in gives only a name, photo and email. Proxycurl, a popular scraping service, closed in July 2025 after LinkedIn sued it. Bright Data and People Data Labs still sell profile data. Before using either for hiring, a lawyer should check their terms, privacy law, and whether the data counts as a background report (FCRA in the US). They also match the wrong person sometimes, so the ownership rules above would still be needed.
+- **X data.** The official API is paid per request. It would confirm accounts that a candidate gives us. It would not help the many people who do not post about work.
+- **LinkedIn PDF.** Let the candidate upload the PDF that LinkedIn makes of their own profile. It shows the hidden jobs with their consent, and needs no scraping.
+- **Sign in with GitHub.** This proves who owns an account even when the commit email is hidden.
+- **Measure fairness.** Compare how often each source is confirmed across roles, countries and career stages.
 - Accept JPEG and PNG resumes, and let a candidate replace an unreadable file.
 - Compare scores with later interview results, and test for bias across many resumes.
 - Run research in a job queue, so it does not depend on one long request.

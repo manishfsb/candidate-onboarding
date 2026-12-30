@@ -319,7 +319,7 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
       label="Online research"
       describedBy="research-status"
       title={<>Online research {row?.is_mock && <MockLabel />}</>}
-      line={row?.result.invented ? "Invented for the demo. None of it is real." : "Only what was confirmed online. It never changes the score."}
+      line={row?.result.invented ? "Invented for the demo. None of it is real." : `${shared ? "Confirmed online, or shared by the candidate" : "Only what was confirmed online"}. It never changes the score.`}
       button={
         <>
           <span className={page.mark}>
