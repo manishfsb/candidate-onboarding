@@ -19,7 +19,6 @@ export default async function CareersPage() {
       <div className={styles.banner}>
         <Sky />
         <div className="relative min-[671px]:w-[54%]">
-          <p className="mb-2 text-sm font-semibold tracking-wide text-blue-800">Demo portal · December 24, 2026</p>
           <h1 className="text-[clamp(2rem,5.4vw,3.625rem)] leading-tight font-bold tracking-[-0.055em]">
             Careers at <span className="text-blue-700">Niural</span>
           </h1>

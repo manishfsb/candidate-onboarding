@@ -27,7 +27,6 @@ export function JobPost({ job, apply, before, edit = (_, shown) => shown }: {
         {edit("summary", <p className="text-lg whitespace-pre-line">{job.summary}</p>)}
         {job.posting && (
           <p className="mt-3 text-sm text-slate-600">
-            Demo listing · December 24, 2026 ·{" "}
             <a className="text-blue-800 underline" href={job.posting.sourceUrl}>Original posting on Niural</a>
           </p>
         )}
