@@ -25,4 +25,5 @@ export const fields = z.object({
   portfolio: z.string().transform((value) => completeLink("github", value))
     .pipe(z.union([z.string().length(0), link])).optional(),
   jobId: z.uuid(),
+  requiresSponsorship: z.enum(["yes", "no"]).transform((answer) => answer === "yes"),
 });

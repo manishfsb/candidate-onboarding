@@ -82,6 +82,73 @@
   border-color: #b91c1c;
 }
 
+.application {
+  display: grid;
+  max-width: 56rem;
+  margin: 0 auto;
+  background: white;
+  border: 1px solid #dfe6f0;
+  border-radius: 1.125rem;
+  overflow: clip;
+}
+
+.application .field {
+  min-height: 2.625rem;
+  padding: .5rem .75rem;
+  border-color: #cdd6e4;
+}
+
+.application .field[aria-invalid="true"] {
+  border-color: #b91c1c;
+}
+
+.contactField:not(:has(input[data-autofilled])) .autofilled {
+  display: none;
+}
+
+.rolePanel {
+  position: relative;
+  overflow: hidden;
+  background: #eaf1ff;
+  padding: 1.125rem;
+}
+
+.scene {
+  position: absolute;
+  bottom: 0;
+  right: -6%;
+  width: 46%;
+  aspect-ratio: 490 / 264;
+  mask-image: linear-gradient(to right, transparent, black 30%);
+  pointer-events: none;
+}
+
+@media (min-width: 40rem) {
+  .application {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  .rolePanel {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 2rem clamp(1.5rem, 3.5vw, 2rem) 0;
+  }
+
+  .scene {
+    position: relative;
+    width: 164%;
+    right: auto;
+    align-self: center;
+    margin-left: -14%;
+    mask-image: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .application .field { min-height: 2.75rem; }
+}
+
 .field[type="file"] {
   padding: .4rem;
   cursor: pointer;
