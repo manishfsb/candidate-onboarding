@@ -5,7 +5,18 @@ import type { Section } from "./job-sections";
 /** A post from Niural's own careers page. */
 export interface OriginalPost { sourceUrl: string; sections: Section[] }
 
-const postings = new Map(snapshot.jobs.map((job) => [job.id, job]));
+// JSON imports widen the two field names to string. Check them before grouping the post.
+function originalSection(section: (typeof snapshot.jobs)[number]["sections"][number]): Section {
+  const { field } = section;
+  if (field !== undefined && field !== "responsibilities" && field !== "requirements") {
+    throw new Error("Unknown job section field in the Niural postings");
+  }
+  return { ...section, field };
+}
+
+const postings = new Map(snapshot.jobs.map(job => [
+  job.id, { ...job, sections: job.sections.map(originalSection) },
+]));
 
 export interface Job {
   id: string;

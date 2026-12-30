@@ -3,6 +3,10 @@ import type { Job, Listing } from "./jobs";
 import styles from "./portal.module.css";
 
 const paths = {
+  app: "M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM3 9h18M10 9v12",
+  flow: "M9 3h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 9v3m-7 4v-4h14v4",
+  plug: "M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0ZM12 18v4",
+  external: "M6 18 18 6M7 6h11v11",
   search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5",
   sales: "M3 18l7-7 4 4 7-9m-7 0h7v7",
   arrow: "M4 12h16m-7-7 7 7-7 7",
@@ -47,11 +51,13 @@ export function TeamIcon({ team }: { team: string }) {
 }
 
 /** `columns` = in a list with room for it, each detail lines up with the ones above and below. */
-export function JobInfo({ job, columns = false }: { job: Listing; columns?: boolean }) {
+export function JobInfo({ job, columns = false, locationFirst = false }: { job: Listing; columns?: boolean; locationFirst?: boolean }) {
+  const location = <span className="flex items-center gap-1.5"><Icon name="pin" />{job.location}</span>;
   return (
     <div className={`flex flex-wrap gap-y-1.5 text-sm text-slate-600 ${columns ? "gap-x-8 md:grid md:grid-cols-[11rem_20rem_1fr]" : "gap-x-5"}`}>
+      {locationFirst && location}
       <span className="flex items-center gap-1.5"><Icon name="team" />{job.team}</span>
-      <span className="flex items-center gap-1.5"><Icon name="pin" />{job.location}</span>
+      {!locationFirst && location}
       <span className="flex items-center gap-1.5"><Icon name="level" />{job.experience_level}</span>
     </div>
   );
