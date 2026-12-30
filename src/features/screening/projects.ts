@@ -92,8 +92,8 @@ function claimedNumber(claim: string, unit: "stars" | "forks"): number | null {
   return found ? Number(found[1].replaceAll(",", "")) * (found[2] ? 1000 : 1) : null;
 }
 
-/** Differences that need no judgment: stars, forks, first year and language. Something missing is never a difference. */
-export function factDifferences(claim: string, repo: Pick<GithubRepo, "stars" | "forks" | "created_at">, languages: string[]): Pick<Discrepancy, "online_says" | "severity">[] {
+/** Differences that need no judgment: stars, forks and language. The year is left out: work is often uploaded years later. Something missing is never a difference. */
+export function factDifferences(claim: string, repo: Pick<GithubRepo, "stars" | "forks">, languages: string[]): Pick<Discrepancy, "online_says" | "severity">[] {
   const found: Pick<Discrepancy, "online_says" | "severity">[] = [];
   for (const unit of ["stars", "forks"] as const) {
     const claimed = claimedNumber(claim, unit);
@@ -101,11 +101,6 @@ export function factDifferences(claim: string, repo: Pick<GithubRepo, "stars" | 
     if (claimed !== null && claimed - repo[unit] >= 5 && claimed > repo[unit] * 1.25)
       found.push({ online_says: `${repo[unit]} ${unit} on GitHub`, severity: claimed >= repo[unit] * 2 && claimed - repo[unit] >= 20 ? "major" : "minor" });
   }
-  // Work is often uploaded years later, so only words that say when it was put on GitHub count: "on GitHub since 2020".
-  const years = [...claim.matchAll(/\b(?:on|to) github\s+(?:in|since)\s+(20\d\d)\b|\bsince\s+(20\d\d)\s+on github\b/gi)]
-    .map(([, after, first]) => Number(after ?? first)).filter((year) => year >= 2008);
-  const created = Number(repo.created_at?.slice(0, 4));
-  if (years.length && created && Math.max(...years) < created) found.push({ online_says: `added to GitHub in ${created}`, severity: "minor" });
   const claimed = claimedLanguages(claim);
   if (claimed.length && languages.length && !languages.some((language) => claimed.includes(family(language))))
     found.push({ online_says: `written in ${languages.slice(0, 3).join(", ")}`, severity: "minor" });
@@ -117,15 +112,16 @@ const FOR_AN_AI = /\b(?:ignore|disregard|forget)\b.{0,40}\b(?:instructions?|prom
 /** Text that talks to a reader of applications and not to a user of the project. It is never evidence. */
 const FOR_THE_READER = /\b(?:recruiters?|hiring (?:team|manager)|job candidate|this candidate|the resume|ai (?:model|assistant|screener) (?:must|should|reading))\b|\b(?:system|assistant)\s*:/i;
 
-/** Claude's answer counts only with words that are really in the source. */
+/** Takes out only what never changes the meaning: Markdown for bold, code and links, the kind of quote marks, and extra spaces. */
+const tidy = (text: string) => text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*{1,3}(?=\S)|(?<=\S)\*{1,3}|`+/g, "").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim();
+
+/** Claude's answer counts only with words that are really in the source. Every sign counts, because "-1" is not "1". */
 export function checkQuote({ result, quote }: Check, source: string): Check {
-  // Commas and Markdown signs may differ. Signs with a meaning may not: "C++" and "C#", or "<" and ">=".
-  const [said, readme] = [quote ?? "", source].map((text) => text.replaceAll("!=", "≠"));
-  const parts = said.match(/[\p{L}\p{N}+#<>=≤≥≠]+/gu) ?? [];
-  const passage = parts.length < 3 || result === "unclear" || FOR_AN_AI.test(source) || FOR_THE_READER.test(quote!) ? null
-    : new RegExp(`(?<![\\p{L}\\p{N}])${parts.map((part) => part.replaceAll("+", "\\+")).join("[^\\p{L}\\p{N}+#<>=≤≥≠]+")}(?![\\p{L}\\p{N}+#])`, "iu").exec(readme)?.[0];
+  const said = tidy(quote ?? "").replace(/^["']+|["'.,;:]+$/g, "").trim();
+  const passage = said.split(" ").length < 3 || result === "unclear" || FOR_AN_AI.test(source) || FOR_THE_READER.test(said) ? null
+    : new RegExp(`(?<![\\p{L}\\p{N}+#-]|[<>=!≤≥]\\s?)${said.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(?![\\p{L}\\p{N}+#])`, "iu").exec(tidy(source))?.[0];
   // What the README says, and not Claude's copy of it.
-  return passage ? { result, quote: passage.replaceAll("≠", "!=").replace(/\*\*|`/g, "").replace(/\s+/g, " ").slice(0, MAX_QUOTE) } : { result: "unclear", quote: null };
+  return passage ? { result, quote: passage.slice(0, MAX_QUOTE) } : { result: "unclear", quote: null };
 }
 
 /** For code every sign counts: "<" and ">=" are opposites. Only spaces may differ, and the line is shown as it is in the file. */

@@ -20,7 +20,9 @@ export function platformOf(difference: Difference, result: StoredResearch): Plat
   const source = pageKey(difference.source_url);
   // Invented differences have no link.
   if (!source) return "linkedin";
-  const page = result.profiles.find((p) => isConfirmed(p) && p.url && `${source}/`.startsWith(`${pageKey(p.url)}/`));
+  // The longest address wins: sam.github.io/work can be the website, and sam.github.io the GitHub account.
+  const [page] = result.profiles.filter((p) => isConfirmed(p) && p.url && `${source}/`.startsWith(`${pageKey(p.url)}/`))
+    .sort((a, b) => pageKey(b.url)!.length - pageKey(a.url)!.length);
   if (page) return page.platform;
   return source.startsWith("linkedin.com/") ? "linkedin" : source.startsWith("x.com/") ? "x" : source.startsWith("github.com/") ? "github" : "portfolio";
 }

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { MockLabel } from "@/components/panel";
 import { claimedYears } from "@/features/screening/experience";
 import { PlatformFindings } from "@/features/screening/online-findings";
-import { isConfirmed, type StoredResearch } from "@/features/screening/research";
+import { githubPage, isConfirmed, samePage, type StoredResearch } from "@/features/screening/research";
 import type { OfferParts } from "@/features/offer/panel";
 import type { SchedulingParts } from "@/features/scheduling/panel";
 import { relevantSkills, StoredScreening } from "@/features/screening/score";
@@ -135,13 +135,6 @@ function webLink(value: string | null) {
   return url;
 }
 
-const samePage = (a: URL, b: URL | null) => {
-  // A link to one project on GitHub is a link to the account that has it.
-  const path = (url: URL) => /(^|\.)github\.com$/.test(url.hostname) ? url.pathname.split("/").slice(0, 2).join("/") : url.pathname;
-  const key = (url: URL) => `${url.hostname.replace(/^www\./, "")}${path(url).replace(/\/+$/, "")}`.toLowerCase();
-  return b !== null && key(a) === key(b);
-};
-
 /** What a LinkedIn section says next to the resume. */
 const SECTIONS = { agrees: "✓", differs: "differs", not_visible: "hidden" };
 
@@ -176,15 +169,15 @@ function ContactLinks({ profile, applicationId, screenedAt }: {
     {sources.map(({ name, platform, submitted, accepts }) => {
       const results = researched?.filter(item => item.platform === platform) ?? [];
       const match = results.find(isConfirmed);
-      const matched = webLink(match?.url ?? null);
+      const matched = webLink(platform === "github" ? githubPage(match?.url ?? null) : match?.url ?? null);
       const provided = submitted && accepts(submitted) ? submitted : null;
       // A website on the resume may belong to an employer, so only profiles are taken from there.
       const onResume = platform === "portfolio" ? null : webLink(findProfile(platform, resumeLinks));
       const named = provided ?? onResume;
       // The icon opens the page that its findings are about.
-      const other = named && matched && !samePage(named, matched) ? named : null;
+      const other = named && matched && !samePage(platform, named.href, matched.href) ? named : null;
       const url = other || !named ? (matched && accepts(matched) ? matched : named) : named;
-      const confirmed = match && url && !other && samePage(url, matched);
+      const confirmed = match && matched && url && !other && samePage(platform, url.href, matched.href);
       const result = match ?? results[0];
       const status = invented && result ? result.confidence === "no_match" ? "Mocked · Nothing found" : "Mocked · None of it is real"
         : confirmed ? `Confirmed · ${match.confidence} confidence`

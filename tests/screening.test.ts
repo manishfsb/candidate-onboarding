@@ -1249,6 +1249,18 @@ describe("identity checks", () => {
     expect(result.profiles.map((p) => p.platform)).toEqual(["linkedin", "x", "github"]);
   });
 
+  it("keeps a website that the confirmed GitHub account names, also when another account names it", () => {
+    const [mine, other, site] = ["https://github.com/sam", "https://github.com/other", "https://sam.example.dev"];
+    const linked = [{ from: mine, to: site }, { from: other, to: site }];
+    const owned = { url: mine, reason: "Same email.", facts: [], confidence: "high" };
+    const links = { linked, owned, github: [{ url: mine, shows: "nothing" }] } as never;
+    expect(check([profile("portfolio", site)], links).profiles.find((p) => p.platform === "portfolio")).toMatchObject({ confidence: "high" });
+  });
+
+  it("never opens an address with a name or password in it", () => {
+    for (const url of ["https://linkedin.com@evil.example.com/in/sam", "https://a:b@sam.example.dev"]) expect(webUrl(url)).toBeNull();
+  });
+
   it.each([
     ["an invented link", "linkedin", LINKEDIN, []],
     ["a search page", "linkedin", "https://www.linkedin.com/pub/dir/Sam/Rivera", ["https://www.linkedin.com/pub/dir/Sam/Rivera"]],
@@ -1368,18 +1380,19 @@ describe("identity checks", () => {
     describe("the email on the application", () => {
       const account = (login: string, name: string | null = null) => ({ html_url: `https://github.com/${login}`, name, company: null, bio: null, blog: "", public_repos: 2 });
       const commit = (email: string, login: string | null) => ({ commit: { author: { email } }, author: login && { login } });
-      type Answers = { commits?: object[] | number; found?: object[] | number; link?: string | null; profiles?: object[]; name?: string; broken?: string };
+      type Answers = { commits?: object[] | number; found?: object[] | number; link?: string | null; profiles?: object[]; name?: string; broken?: string; gone?: string };
       /** Runs research with an invented GitHub. `mine` is the applicant's email. */
       const run = async (make: (mine: string) => Answers) => {
         const id = await shortlisted();
         const mine = `${id}@example.com`;
-        const { commits = [], found = [], link = github, profiles = [], name, broken } = make(mine);
+        const { commits = [], found = [], link = github, profiles = [], name, broken, gone } = make(mine);
         const reply = (answer: object | number) => (typeof answer === "number" ? new Response("no", { status: answer }) : Response.json(answer));
         const urls: string[] = [];
         vi.stubEnv("ANTHROPIC_API_KEY", "test");
         vi.stubGlobal("fetch", async (url: string) => {
           urls.push(url);
           if (broken && url.endsWith(`/users/${broken}`)) return reply(503);
+          if (gone && url.endsWith(`/users/${gone}`)) return reply(404);
           if (url.includes("/search/commits")) return reply(typeof found === "number" ? found : { items: found });
           if (url.includes("/commits")) return reply(commits);
           if (url.includes("/search/issues")) return Response.json({ total_count: 0, items: [] });
@@ -1400,7 +1413,7 @@ describe("identity checks", () => {
         const sent = JSON.stringify([generateText.mock.calls, generateObject.mock.calls.map(([input]) => input.prompt)]);
         // Claude and the saved result never contain the email.
         expect(sent + JSON.stringify(result)).not.toContain(mine);
-        return { github: result.profiles.find((p) => p.platform === "github")!, problem: (result as StoredResearch).github?.problem, searched: urls.some((url) => url.includes("/search/")), urls, mine };
+        return { github: result.profiles.find((p) => p.platform === "github")!, problem: (result as StoredResearch).github?.problem, report: (result as StoredResearch).github, searched: urls.some((url) => url.includes("/search/")), urls, mine };
       };
 
       it("confirms an account without a name, and does not send the email to GitHub", async () => {
@@ -1461,6 +1474,11 @@ describe("identity checks", () => {
         const { github: found, problem } = await run((mine) => ({ link: null, found: [commit(mine, "quietcoder")], broken: "quietcoder" }));
         expect(found.confidence).toBe("no_match");
         expect(problem).toMatchObject({ kind: "failed" });
+      });
+
+      it("asks next time about the account that went unanswered, and not about a dead link", async () => {
+        const { report: saved } = await run(() => ({ gone: "nightowl42", broken: "second", profiles: [profile("github", "https://github.com/second")] }));
+        expect(saved).toMatchObject({ username: "second", problem: { kind: "failed" }, dead_links: [github] });
       });
 
       it("keeps the doubt about another name when Claude is sure about another account", async () => {

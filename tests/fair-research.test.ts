@@ -213,6 +213,26 @@ describe("the evidence behind the summary", () => {
     for (const text of ["2 details on LinkedIn and GitHub", "2021 - 2024", "written in Ruby"]) expect(page).toContain(text);
   });
 
+  it("links to the page of a single short difference, and to the address that the candidate gave", async () => {
+    const page = await info({ profiles: [claim("linkedin", "https://www.linkedin.com/in/found-example")], discrepancies: [conflict("https://www.linkedin.com/in/found-example/details/experience")] });
+    expect(page).toContain('href="https://www.linkedin.com/in/found-example/details/experience"');
+    expect(page).toMatch(/<a href="https:\/\/[^"]*linkedin\.com\/in\/[^"]*"[^>]*>LinkedIn link from the candidate</);
+  });
+
+  it("shows without a mouse what each confirmed page says, with a link to each project", async () => {
+    const project = { name: "tool", url: `${GITHUB}/tool`, description: null, stars: 0, forks: 0, fork: false, created_at: null, pushed_at: null, languages: ["Go"], on_resume: null, readme: null };
+    const page = await info({ github: { username: "sam-example", projects: [project], contributions: null, dead_links: [] } });
+    expect(page).toMatch(/What each page shows<\/summary>[\s\S]*A finding[\s\S]*href="https:\/\/github\.com\/sam-example\/tool"[^>]*>tool</);
+  });
+
+  it("opens the GitHub account behind a github.io page, and gives each difference to the closest page", async () => {
+    const pages = "https://sam-example.github.io";
+    const over = { profiles: [claim("github", pages), claim("portfolio", `${pages}/work`)], discrepancies: [conflict(`${pages}/work`), { ...conflict(`${pages}/about`), online_says: "2018" }] };
+    const page = await info(over);
+    expect(page).toMatch(/>website<\/a> says “2021 - 2024”[\s\S]*>GitHub<\/a> says “2018”/);
+    expect(await html()).toMatch(/href="https:\/\/github\.com\/sam-example"[^>]*aria-label="GitHub"/);
+  });
+
   it("says when GitHub answers again", async () => {
     const page = await info({ github: { username: "", projects: [], contributions: null, dead_links: [], problem: { kind: "limit", until: "2026-12-30T20:00:00.000Z" } } });
     expect(page).toMatch(/GitHub answers again at <time dateTime="2026-12-30T20:00:00\.000Z"/);

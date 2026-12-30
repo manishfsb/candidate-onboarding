@@ -67,7 +67,11 @@
 .summaryTitle time { margin-left: auto; color: var(--sub); font-size: 12px; }
 .differences { margin-top: 10px; display: grid; gap: 6px; }
 .differences li { border-left: 3px solid #e0922f; padding-left: 10px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
-.sources { font-size: 13px; }
+.sources { margin-top: 8px; font-size: 13px; }
+.details { margin-top: 10px; font-size: 13px; }
+.details summary { color: var(--blue); font-weight: 600; cursor: pointer; }
+.card { margin-top: 8px; border-radius: 10px; padding: 10px 13px 12px; color: white; background: #1a2740; }
+.card a { color: #b9cdff; }
 .shared { margin-top: 14px; border-radius: 10px; padding: 11px 13px; background: #f3f6fc; }
 .shared blockquote { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .shared a { overflow-wrap: anywhere; }

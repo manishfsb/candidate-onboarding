@@ -381,8 +381,11 @@ export async function research(subject: Subject, search: typeof generateText = g
   });
   let projects = isLive.ai() ? await readProjects(liveGithub, checked.profiles, lookups, subject, owned !== null) : null;
   // Without a confirmed account, a question that GitHub did not answer can be the reason.
-  if (unanswered && !checked.profiles.some((p) => p.platform === "github" && isConfirmed(p)))
-    projects = { report: { ...(projects?.report ?? unanswered), problem: projects?.report.problem ?? unanswered.problem }, discrepancies: projects?.discrepancies ?? [] };
+  if (unanswered && !owned)
+    projects = checked.profiles.some((p) => p.platform === "github" && isConfirmed(p)) && projects
+      ? { ...projects, report: { ...projects.report, problem: projects.report.problem ?? unanswered.problem } }
+      // The next try starts with the account that was not answered.
+      : { report: { ...unanswered, dead_links: projects?.report.dead_links ?? [] }, discrepancies: [] };
   if (projects) checked.discrepancies.push(...projects.discrepancies);
   const brief = await generateObject({
     schema: Brief,
@@ -501,7 +504,7 @@ async function readProjects(
   github: Github, profiles: Profile[], lookups: Map<string, Lookup>, subject: Subject, byEmail: boolean,
 ): Promise<Awaited<ReturnType<typeof compareProjects>> | null> {
   const profile = profiles.find((p) => p.platform === "github");
-  const confirmed = profile && isConfirmed(profile) ? githubName(profile.url) : null;
+  const confirmed = profile && isConfirmed(profile) ? accountName(profile.url) : null;
   if (confirmed) {
     const lookup = lookups.get(confirmed) ?? (await lookUpGithub(confirmed, github));
     if (lookup.state === "found") {
@@ -522,7 +525,7 @@ async function readProjects(
 export function canReadGithub(result: StoredResearch): boolean {
   if (result.state) return false;
   if (result.github?.username || result.github?.problem) return Boolean(result.github.problem || result.github.not_compared);
-  return result.profiles.some((p) => p.platform === "github" && isConfirmed(p) && githubName(p.url));
+  return result.profiles.some((p) => p.platform === "github" && isConfirmed(p) && accountName(p.url));
 }
 
 /** A GitHub account that the candidate added later, if no account is confirmed yet and this one was not read. */
@@ -584,54 +587,61 @@ const saveGithub = (db: Db, rowId: number, reading: string, result: StoredResear
 async function readAgain(subject: Subject, before: StoredResearch, github: Github): Promise<StoredResearch> {
   const old = before.github;
   const confirmed = before.profiles.find((p) => p.platform === "github" && isConfirmed(p));
-  let name = githubName(confirmed?.url ?? null) ?? addedAccount(before, subject.shared_links) ?? old!.username;
+  const earlier = accountName(confirmed?.url ?? null);
+  let name = earlier ?? addedAccount(before, subject.shared_links) ?? old!.username;
   let lookup = name ? await lookUpGithub(name, github) : null;
-  let owned: Owned | null = null;
-  // Without an answer nothing new is known about the owner, so nothing changes.
+  /** GitHub did not answer, so nothing that was known changes. */
   const unanswered = ({ kind, until }: ReturnType<typeof problemOf>): StoredResearch =>
     ({ ...before, github: { ...(old ?? emptyReport(name)), problem: { kind: kind === "limit" ? "limit" : "failed", until } } });
+  if (lookup?.state === "limit" || lookup?.state === "failed") return unanswered({ kind: lookup.state, until: lookup.until });
+
+  // 1. Whose email it is. An answer that is missing does not stop the other evidence from counting.
+  let owned: Owned | null = null;
+  let problem: ReturnType<typeof problemOf> | null = null;
   try {
     if (lookup?.state === "found") owned = await ownedBy(name, lookup, subject, github);
-    // The same steps as in the first search: GitHub is asked for the email if this account does not have it.
-    if (!owned && subject.email && (!lookup || lookup.state === "found" || lookup.state === "missing")) {
-      const username = await findByEmail(subject.email, github);
-      const other = !username ? null : username === name && lookup?.state === "found" ? lookup : await lookUpGithub(username, github);
-      if (other?.state === "limit" || other?.state === "failed") return unanswered({ kind: other.state, until: other.until });
-      if (username && other?.state === "found") {
-        owned = owns(other.account, subject, username === name ? "" : name ? " The candidate linked a different one." : " The candidate did not link it.");
-        [name, lookup] = [username, other];
-      }
+    const username = !owned && subject.email ? await findByEmail(subject.email, github) : null;
+    const other = !username ? null : username === name && lookup?.state === "found" ? lookup : await lookUpGithub(username, github);
+    if (other?.state === "limit" || other?.state === "failed") problem = { kind: other.state, until: other.until };
+    if (username && other?.state === "found") {
+      owned = owns(other.account, subject, username === name ? "" : name ? " The candidate linked a different one." : " The candidate did not link it.");
+      [name, lookup] = [username, other];
     }
   } catch (error) {
-    const problem = problemOf(error);
-    if (problem.kind !== "missing") return unanswered(problem);
+    const found = problemOf(error);
+    if (found.kind !== "missing") problem = found;
   }
-  if (!lookup) return { ...before, github: undefined };
-  let profiles = before.profiles;
-  if (lookup.state === "found") {
-    // Today's rules decide, also for an account that older research confirmed by its name alone.
-    const judged: Profile = owned
-      ? { platform: "github", url: owned.url, confidence: owned.confidence!, match_reason: owned.reason, findings: owned.facts }
-      : ownerOf(lookup.account, subject, profiles);
-    const known = confirmed && isConfirmed(judged) && pageKey(confirmed.url) === pageKey(judged.url) ? confirmed.findings : [];
-    const profile = known.length ? { ...judged, findings: known } : judged;
-    const others = profiles.filter((p) => p.platform !== "github");
-    const at = others.findIndex((p) => p.platform === "portfolio");
-    profiles = at < 0 ? [...others, profile] : [...others.slice(0, at), profile, ...others.slice(at)];
-  }
+  if (!lookup) return problem ? unanswered(problem) : { ...before, github: undefined };
+
+  // 2. Today's rules decide, also for an account that older research confirmed by its name alone.
+  const judged: Profile = owned
+    ? { platform: "github", url: owned.url, confidence: owned.confidence!, match_reason: owned.reason, findings: owned.facts }
+    : lookup.state === "found" ? ownerOf(lookup.account, subject, before.profiles) : noMatch("github", "The account does not exist any more, or has a new name.");
+  if (problem && !isConfirmed(judged)) return unanswered(problem);
+  /** Nothing about another account is ever reused. */
+  const same = isConfirmed(judged) && name === (earlier ?? old?.username);
+  const profile = same && confirmed?.findings.length ? { ...judged, findings: confirmed.findings } : judged;
+  const others = before.profiles.filter((p) => p.platform !== "github");
+  const at = others.findIndex((p) => p.platform === "portfolio");
+  const profiles = at < 0 ? [...others, profile] : [...others.slice(0, at), profile, ...others.slice(at)];
+
+  // 3. The projects. A try that fails never takes away what an earlier one found in the same account.
   const read = await readProjects(github, profiles, new Map([[name, lookup]]), subject, owned !== null);
   let report: GithubReport = read?.report ?? emptyReport(name);
-  // A try that fails never takes away what an earlier one found.
-  if (old && (report.problem || report.not_compared)) {
+  let found = read?.discrepancies ?? [];
+  if (same && old && (report.problem || report.not_compared)) {
     const { problem, not_compared } = report;
-    if (old.projects.length) return { ...before, github: { ...old, contributions: old.contributions ?? report.contributions, problem, not_compared } };
-    report = { ...report, contributions: report.contributions ?? old.contributions, dead_links: [...new Set([...old.dead_links, ...report.dead_links])] };
+    if (old.projects.length) {
+      report = { ...old, contributions: old.contributions ?? report.contributions, problem, not_compared };
+      found = old.differences ?? [];
+    } else report = { ...report, contributions: report.contributions ?? old.contributions };
   }
+  const gone = (old?.dead_links ?? []).filter((link) => link !== `https://github.com/${name}`);
+  report = { ...report, problem: report.problem ?? (problem ? problemReport(name, problem).problem : undefined), dead_links: [...new Set([...gone, ...report.dead_links])] };
 
-  const same = (a: Discrepancy, b: Discrepancy) => a.source_url === b.source_url && a.online_says === b.online_says && a.resume_says === b.resume_says;
-  const confirmedNow = profiles.some((p) => p.platform === "github" && isConfirmed(p));
-  const kept = before.discrepancies.filter((d) => (confirmedNow || !githubName(d.source_url)) && !old?.differences?.some((earlier) => same(earlier, d)));
-  const differences = (read?.discrepancies ?? []).filter((d) => !kept.some((known) => same(known, d)));
+  const equal = (a: Discrepancy, b: Discrepancy) => a.source_url === b.source_url && a.online_says === b.online_says && a.resume_says === b.resume_says;
+  const kept = before.discrepancies.filter((d) => (same || accountName(d.source_url) === null) && !old?.differences?.some((earlier) => equal(earlier, d)));
+  const differences = found.filter((d) => !kept.some((known) => equal(known, d)));
   const discrepancies = [...kept, ...differences];
   return {
     ...before, profiles, discrepancies, brief: before.brief.replace(ONLINE, onlineSentence({ profiles, discrepancies })), github: { ...report, differences },
@@ -675,13 +685,16 @@ function nameOn({ name }: GithubAccount, subject: Subject): "theirs" | "other" |
  * does not count, because someone could copy both from a stranger's account.
  */
 function detailShown(account: GithubAccount, subject: Subject): Shown {
-  // Whole words, so that "Meta" is not found in "Metabase".
   const wordsOf = (text: string | null) => ` ${plain(text).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
-  const employers = (subject.screening?.employers ?? []).map((employer) => wordsOf(employer).replace(/ (?:inc|llc|ltd|corp|co|gmbh) $/, " ")).filter((employer) => employer.trim().length > 3);
-  const names = (text: string | null) => employers.some((employer) => wordsOf(text).includes(employer));
+  const firm = (text: string) => wordsOf(text).replace(/ (?:inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh) $/, " ").trim();
+  const employers = (subject.screening?.employers ?? []).map(firm).filter((employer) => employer.length > 3);
+  // The whole field, or one of several companies in it: "Apple" is not "Big Apple Media".
+  const worksAt = (account.company ?? "").split(/[,;|/&@]|\band\b/i).some((part) => employers.includes(firm(part))) || employers.includes(firm(account.company ?? ""));
+  // In the bio only "at Meta" or "@Meta" is a job. "I use Meta tools" is not.
+  const bio = plain(account.bio).replace(/@/g, " at ").replace(/[^\p{L}\p{N}]+/gu, " ");
+  const saysJob = employers.some((employer) => ` ${bio} `.includes(` at ${employer} `));
   const name = nameOn(account, subject);
-  // A company in the bio can be a tool they use, so there the name has to match too.
-  if (name !== "other" && names(account.company) || name === "theirs" && names(account.bio)) return "employer";
+  if (name !== "other" && worksAt || name === "theirs" && saysJob) return "employer";
   return name === "theirs" ? "name" : "nothing";
 }
 
@@ -691,10 +704,20 @@ export function webUrl(value: string | null): string | null {
   const text = value.trim();
   try {
     const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+    // A name or password inside an address can make it look like another site.
+    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.href : null;
   } catch {
     return null;
   }
+}
+
+/** The address of the account that a page such as sam.github.io belongs to. Other addresses stay as they are. */
+export const githubPage = (url: string | null) => (githubName(url) === null && accountName(url) ? `https://github.com/${accountName(url)}` : url);
+
+/** True if two addresses lead to the same profile. A link to one project on GitHub is a link to the account that has it. */
+export function samePage(platform: Platform, a: string, b: string): boolean {
+  const key = (url: string) => { const page = pageKey(platform === "github" ? githubPage(url) : url); return ownerKey(page) ?? page; };
+  return key(a) !== null && key(a) === key(b);
 }
 
 /** Same page, ignoring http/https, "www.", a country prefix on LinkedIn, the query and a final slash. */
@@ -744,7 +767,7 @@ export function checkResearch(
   const found = keys(links.found);
   const given = keys(links.given);
   // Pages that a GitHub account names as its owner's. They are only as certain as that account.
-  const linkedFrom = new Map((links.linked ?? []).map(({ from, to }) => [pageKey(to), pageKey(from)]));
+  const linkedFrom = Map.groupBy(links.linked ?? [], ({ to }) => pageKey(to));
   const known = (key: string | null): key is string =>
     key !== null && (found.has(key) || given.has(key) || linkedFrom.has(key));
 
@@ -833,10 +856,10 @@ export function checkResearch(
     // Many people share a name, so it confirms nothing by itself.
     if (shows === "name") return unconfirmed("Only the name on the account matches, and many people share a name.");
     if (found.has(key) || found.has(owner)) return checked;
-    const source = linkedFrom.get(key);
-    if (source) {
+    const sources = linkedFrom.get(key)?.map(({ from }) => pageKey(from));
+    if (sources) {
       const account = best.get("github");
-      if (!account || pageKey(account.url) !== source || !isConfirmed(account))
+      if (!account || !sources.includes(pageKey(account.url)) || !isConfirmed(account))
         return unconfirmed("Linked from a GitHub account that was not confirmed.");
       return RANK[profile.confidence] > RANK[account.confidence] ? { ...checked, confidence: account.confidence } : checked;
     }

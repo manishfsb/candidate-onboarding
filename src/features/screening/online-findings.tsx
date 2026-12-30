@@ -1,9 +1,10 @@
 import { Icon } from "@/features/dashboard/icons";
 import type { ResearchResult } from "@/lib/contracts";
 import { emailHider } from "@/lib/hide-emails";
+import { findProfile } from "@/lib/profile-links";
 import { differencesOf, isQuoted, NAMES, platformOf } from "./online-summary";
 import type { Check, GithubReport } from "./projects";
-import { isConfirmed, webUrl, type StoredResearch } from "./research";
+import { isConfirmed, samePage, webUrl, type StoredResearch } from "./research";
 import s from "./screening.module.css";
 
 const RESULT = {
@@ -15,10 +16,10 @@ const hide = emailHider([]);
 const SHOW_PROJECTS = 3;
 
 /**
- * What research found on one platform, for the icon that a recruiter points at. It is inside a link, so it has no links of
- * its own. A page that nobody could confirm never shows what it says, because it may be about somebody else.
+ * What research found on one platform. On an icon it is inside a link, so it has links of its own only where `links` is set.
+ * A page that nobody could confirm never shows what it says, because it may be about somebody else.
  */
-export function PlatformFindings({ platform, result }: { platform: ResearchResult["profiles"][number]["platform"]; result: StoredResearch }) {
+export function PlatformFindings({ platform, result, links = false }: { platform: ResearchResult["profiles"][number]["platform"]; result: StoredResearch; links?: boolean }) {
   const profile = result.profiles.find((p) => p.platform === platform && isConfirmed(p));
   const report = platform === "github" ? result.github : undefined;
   const differences = profile ? differencesOf(result).filter((d) => platformOf(d, result) === platform) : [];
@@ -28,13 +29,13 @@ export function PlatformFindings({ platform, result }: { platform: ResearchResul
         <span key={i} className={s.ask}><b>Worth asking about</b> The resume says “{hide(d.resume_says)}”, this page says “{hide(d.online_says)}”.</span>
       ))}
       {profile && !report?.projects.length && profile.findings.map((text, i) => <span key={i} className={s.fact}>{hide(text)}</span>)}
-      {profile && report && <Projects report={report} />}
+      {profile && report && <Projects report={report} links={links} />}
       {report && <Problems report={report} />}
     </>
   );
 }
 
-function Projects({ report: { projects, contributions } }: { report: GithubReport }) {
+function Projects({ report: { projects, contributions }, links }: { report: GithubReport; links: boolean }) {
   // The projects that the resume names are the ones that were compared.
   const first = [...projects].sort((a, b) => Number(Boolean(b.on_resume)) - Number(Boolean(a.on_resume)));
   return (
@@ -42,7 +43,7 @@ function Projects({ report: { projects, contributions } }: { report: GithubRepor
       {first.slice(0, SHOW_PROJECTS).map((p) => (
         <span key={p.name} className={s.repo}>
           <span className={s.about}>
-            <b>{p.name}</b>
+            <b>{links ? <Page url={p.url}>{p.name}</Page> : p.name}</b>
             {p.stars > 0 && <span><Icon name="star" size={11} />{p.stars}<span className="sr-only"> stars</span></span>}
             {p.languages.length > 0 && <span><Icon name="code" size={11} />{p.languages.slice(0, 2).join(", ")}</span>}
             {p.fork && <span>Copy of another project</span>}
@@ -83,21 +84,42 @@ function Problems({ report: { dead_links, problem, not_compared, projects } }: {
   );
 }
 
-/** The evidence behind the summary: every difference with its page, and the pages that were confirmed. Works without a mouse. */
-export function Evidence({ result }: { result: StoredResearch }) {
+/**
+ * The evidence behind the summary: every difference with its page, the pages that were confirmed, and what each of them
+ * shows. Works without a mouse. `given` are the addresses from the candidate and the resume.
+ */
+export function Evidence({ result, given }: { result: StoredResearch; given: string[] }) {
   const differences = differencesOf(result);
   const pages = result.profiles.filter((p) => isConfirmed(p) && webUrl(p.url));
+  const quoted = isQuoted(differences);
+  const links = pages.flatMap(({ platform, url }) => {
+    const other = platform === "portfolio" ? null : findProfile(platform, given);
+    return [{ url, name: NAMES[platform] }, ...(other && !samePage(platform, other, url!) ? [{ url: other, name: `${NAMES[platform]} link from the candidate` }] : [])];
+  });
+  if (quoted && webUrl(differences[0].source_url) && !pages.some((p) => p.url === differences[0].source_url)) links.push({ url: differences[0].source_url, name: "source of the difference" });
   return (
     <>
-      {differences.length > 0 && !isQuoted(differences) && (
+      {differences.length > 0 && !quoted && (
         <ul className={s.differences}>
           {differences.map((d, i) => (
             <li key={i}>The resume says “{hide(d.resume_says)}”, <Page url={d.source_url}>{NAMES[platformOf(d, result)]}</Page> says “{hide(d.online_says)}”.</li>
           ))}
         </ul>
       )}
+      {links.length > 0 && (
+        <p className={s.sources}>Open {links.map(({ url, name }, i) => <span key={i}>{i > 0 && " · "}<Page url={url}>{name}</Page></span>)}</p>
+      )}
       {pages.length > 0 && (
-        <p className={s.sources}>Open {pages.map((p, i) => <span key={p.platform}>{i > 0 && " · "}<Page url={p.url}>{NAMES[p.platform]}</Page></span>)}</p>
+        <details className={s.details}>
+          <summary>What each page shows</summary>
+          {pages.map(({ platform, match_reason }) => (
+            <div key={platform} className={s.card}>
+              <strong>{platform === "portfolio" ? "Website" : NAMES[platform]}</strong>
+              <span className={s.fact}>{hide(match_reason)}</span>
+              <PlatformFindings platform={platform} result={result} links />
+            </div>
+          ))}
+        </details>
       )}
     </>
   );

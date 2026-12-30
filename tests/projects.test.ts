@@ -112,16 +112,15 @@ describe("facts that code compares", () => {
   const facts = { stars: 100, forks: 10, created_at: "2023-02-01T00:00:00Z" };
   const says = (claim: string, languages = ["Python"], over = {}) => factDifferences(claim, { ...facts, ...over }, languages).map((d) => `${d.severity}: ${d.online_says}`);
 
-  it("compares stars, forks, year and language, with room for normal changes", () => {
+  it("compares stars, forks and language, with room for normal changes", () => {
     expect(says("A Python tool with 100 stars and 10 forks, started in 2023")).toEqual([]);
     expect(says("A tool with 120 stars")).toEqual([]);
     expect(says("A tool with 90 stars")).toEqual([]);
     expect(says("A tool with 1.2k GitHub stars")).toEqual(["major: 100 stars on GitHub"]);
     expect(says("A tool with 5,000+ stars")).toEqual(["major: 100 stars on GitHub"]);
     expect(says("A tool with 130 stars")).toEqual(["minor: 100 stars on GitHub"]);
-    expect(says("On GitHub since 2020")).toEqual(["minor: added to GitHub in 2023"]);
-    // Work is often uploaded years after it was done.
-    for (const claim of ["Started in 2020", "Built it in 2020. Published it on GitHub three years later", "Built in 2020, now on GitHub", "Built Support Triage in 2020 before publishing it on GitHub"]) expect(says(claim)).toEqual([]);
+    // Work is often uploaded years after it was done, so no year is a difference.
+    for (const claim of ["On GitHub since 2020", "Built Support Triage using a library published on GitHub in 2020", "Started in 2020", "Built it in 2020. Published it on GitHub three years later", "Built in 2020, now on GitHub", "Built Support Triage in 2020 before publishing it on GitHub"]) expect(says(claim)).toEqual([]);
     expect(says("Started in 2020, rewritten in 2024")).toEqual([]);
     expect(says("Used by 2000 people and 2015 shops")).toEqual([]);
     expect(says("Written in Rust")).toEqual(["minor: written in Python"]);
@@ -153,7 +152,9 @@ describe("quotes from a README", () => {
     expect(says("Requires version >= 3", "Requires version < 3").result).toBe("unclear");
     expect(says("Requires version >= 3", "Requires version >= 3.").quote).toBe("Requires version >= 3");
     expect(says("stops when x != 3", "It stops when x = 3").result).toBe("unclear");
-    expect(says("supports c# clients only", "It **Supports** C#   clients, only.")).toEqual({ result: "differs", quote: "Supports C# clients, only" });
+    expect(says("supports c# clients, only", "It **Supports** C#   clients, only.")).toEqual({ result: "differs", quote: "Supports C# clients, only" });
+    expect(says("Returns 1 on failure", "Returns -1 on failure").result).toBe("unclear");
+    expect(says("1 is returned on failure", "-1 is returned on failure").result).toBe("unclear");
   });
 
   it("counts only words that are really there, whatever the formatting", () => {
@@ -483,7 +484,8 @@ describe("GitHub inside research", () => {
     expect(await refreshGithub(id(203), github)).toBe("skipped");
     await save({});
     expect(await refreshGithub(id(203))).toBe("skipped");
-    expect(canReadGithub({ profiles: [profile("high", { url: "https://sam.github.io" })], discrepancies: [], brief: "" })).toBe(false);
+    // A page on github.io belongs to the account with that name.
+    expect(canReadGithub({ profiles: [profile("high", { url: "https://sam.github.io" })], discrepancies: [], brief: "" })).toBe(true);
   });
 
   const subject = {
@@ -545,6 +547,8 @@ describe("GitHub inside research", () => {
 
   it.each([
     ["part of a company's name", { company: "Cobalt Paymentsworks" }],
+    ["an employer inside the name of another company", { company: "Big Cobalt Payments Media" }],
+    ["the company only as a tool in the bio, also with the right name", { name: "Priya Nair", company: null, bio: "I use Cobalt Payments tools" }],
     ["the company only as a tool in the bio", { name: "nightowl", company: null, bio: "I use Cobalt Payments every day" }],
     ["the right company with only the same first name", { name: "Priya Jones", company: "Cobalt Payments" }],
     ["the right company with somebody else's full name", { name: "Pat Morgan", company: "Cobalt Payments" }],
@@ -597,6 +601,47 @@ describe("GitHub inside research", () => {
     const github = mockGithub({ "sam-example": { ...priya({ name: null, company: null }), email } });
     await refreshGithub(id(203), { ...github, commits: async () => [{ email: "1+sam@users.noreply.github.com", login: "sam-example" }] });
     expect((await stored()).profiles[0]).toMatchObject({ confidence: "high", match_reason: expect.stringContaining("did not link it") });
+  });
+
+  const emailOf = async () => (await db.query<{ email: string }>("select c.email from candidates c join applications a on a.candidate_id = c.id where a.id = $1", [id(203)]))[0].email;
+  const limit = async () => { throw new GithubError("limit", "limit"); };
+
+  it("saves the doubt about the name also when the projects cannot be read again", async () => {
+    await save({});
+    answer({ projects: [] });
+    const email = await emailOf();
+    await refreshGithub(id(203), { ...mockGithub({ "sam-example": { ...priya(), email } }), contributions: limit });
+    expect((await stored()).profiles[0].confidence).toBe("high");
+    await refreshGithub(id(203), { ...mockGithub({ "sam-example": { ...priya({ name: "Pat Morgan" }), email } }), contributions: limit });
+    expect(await stored()).toMatchObject({ profiles: [{ confidence: "medium", match_reason: expect.stringContaining("shows another name") }], github: { projects: [{ name: "invoice-review" }] } });
+  });
+
+  it("keeps nothing of the earlier account when the email belongs to another one", async () => {
+    const contributions = { total: 12, repos: [{ name: "example-org/toolkit", url: null, count: 12 }] };
+    const old = { resume_says: "2020", online_says: "2019", source_url: `${GITHUB}/about`, severity: "minor" };
+    const linkedin = { ...old, source_url: "https://www.linkedin.com/in/sam-example" };
+    await save({ profiles: [profile("high", { findings: ["Old finding"] })], discrepancies: [old, linkedin], github: report({ contributions, problem: limited }) });
+    answer({ projects: [] });
+    const real = account([], { url: "https://github.com/quietcoder", name: null });
+    await refreshGithub(id(203), { ...mockGithub({ "sam-example": priya({ name: null, company: null }), quietcoder: { ...real, email: await emailOf() } }), contributions: limit });
+    const now = await stored();
+    expect(now).toMatchObject({ profiles: [{ url: "https://github.com/quietcoder", confidence: "high" }], discrepancies: [linkedin] });
+    expect(JSON.stringify(now)).not.toMatch(/Old finding|toolkit/);
+  });
+
+  it("takes back a confirmed account that does not exist any more", async () => {
+    await save({ discrepancies: [{ resume_says: "2020", online_says: "2019", source_url: `${GITHUB}/about`, severity: "minor" }], github: report({ problem: limited }) });
+    await refreshGithub(id(203), mockGithub({}));
+    expect(await stored()).toMatchObject({ profiles: [{ confidence: "no_match", url: null }], discrepancies: [], github: { dead_links: [GITHUB] } });
+  });
+
+  it("still counts the employer when only the search by email goes unanswered, and can ask again", async () => {
+    await save({ profiles: [profile("low")], github: report({ problem: limited }) });
+    answer({ projects: [] });
+    await refreshGithub(id(203), { ...mockGithub({ "sam-example": priya() }), commitsBy: limit });
+    const now = await stored();
+    expect(now).toMatchObject({ profiles: [{ confidence: "medium", match_reason: expect.stringContaining("employer") }], github: { projects: [{ name: "invoice-review" }], problem: { kind: "limit" } } });
+    expect(canReadGithub(now)).toBe(true);
   });
 
   it("never shows an email address from a project", async () => {

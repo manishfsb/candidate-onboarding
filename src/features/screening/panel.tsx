@@ -276,8 +276,9 @@ type State = "none" | "running" | "stopped" | "failed" | "done";
 /** The info icon next to the name: a short, honest summary of the search. What was found on each site is on its own icon. */
 export async function ResearchPanel({ applicationId }: { applicationId: string }) {
   const db = await getDb();
-  const [application] = await db.query<{ screened: boolean; status: string; shared_work: unknown }>(
-    `select status, shared_work,
+  const [application] = await db.query<{ screened: boolean; status: string; shared_work: unknown; linkedin_url: string | null; portfolio_url: string | null; screening: StoredScreening | null }>(
+    `select status, shared_work, linkedin_url, portfolio_url,
+            (select result from screenings where application_id = a.id order by id desc limit 1) as screening,
             exists (select 1 from screenings where application_id = a.id) as screened
      from applications a where id = $1`,
     [applicationId],
@@ -296,6 +297,8 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
   const searched = state === "done" && (!row!.is_mock || Boolean(row!.result.invented));
   const asks = searched ? differencesOf(row!.result).length : 0;
   const id = `research-${applicationId}`;
+  // The same order as the icons: what the candidate typed comes before the resume.
+  const given = [application?.linkedin_url, application?.portfolio_url, ...(application?.screening?.links ?? [])].filter((url): url is string => Boolean(url));
   return (
     <>
       <button type="button" className={s.info} popoverTarget={id} aria-label="Online research" title="Online research"
@@ -311,11 +314,11 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
           <p role="status">Checking LinkedIn, X, GitHub and portfolio pages. This can take a few minutes. <AutoRefresh /></p>
         )}
         {state === "stopped" && <p>Research stopped before it finished, so there are no findings to show. The score is not affected.</p>}
-        {state === "failed" && <p>Research did not finish, so there are no findings to show. The score is not affected. {row?.result.error}</p>}
+        {state === "failed" && <p>Research did not finish, so there are no findings to show. The score is not affected. {emailHider([])(row?.result.error ?? "")}</p>}
         {state === "done" && !searched && <p>No search was run, because this is a mock.</p>}
         {searched && row!.result.invented && <p>Invented for the demo. None of it is real.</p>}
         {searched && <p>{emailHider([])(onlineSummary(row!.result).join(" "))}</p>}
-        {searched && <Evidence result={row!.result} />}
+        {searched && <Evidence result={row!.result} given={given} />}
         {searched && row!.result.github?.problem?.until && <p>GitHub answers again at <LocalTime at={new Date(row!.result.github.problem.until)} />.</p>}
         {shared && <FromCandidate work={shared} />}
         {allowed && state === "done" && !row!.is_mock && (canReadGithub(row!.result) || addedAccount(row!.result, shared?.links)) && (
