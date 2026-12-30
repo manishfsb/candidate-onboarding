@@ -3,6 +3,8 @@ import type { Job, OriginalPost } from "./jobs";
 import { ABOUT_NIURAL } from "./niural";
 
 export interface Section {
+  /** Original listings group duties and qualifications under a variety of headings. */
+  field?: "responsibilities" | "requirements";
   /** The part of the job that the section shows. Niural's own posts do not have it. */
   part?: "about" | "responsibilities" | "requirements" | "nice_to_have" | "why_niural" | "pay";
   heading?: string;
