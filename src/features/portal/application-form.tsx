@@ -8,7 +8,7 @@ import type { Contact } from "./contact";
 import { BackLink, Icon } from "./job-ui";
 import type { Listing } from "./jobs";
 import styles from "./portal.module.css";
-import { keepResume, newResume, resumeSession, sendResume } from "./resume-session";
+import { chooseResume, useResumeSession } from "./resume-session";
 
 const inputs = [
   { name: "fullName", label: "Full name", type: "text", autoComplete: "name", maxLength: 150 },
@@ -17,9 +17,6 @@ const inputs = [
   { name: "linkedin", label: "LinkedIn profile URL or username", type: "url", placeholder: "https://www.linkedin.com/in/your-name" },
   { name: "portfolio", label: "Portfolio URL or GitHub username", type: "url", placeholder: "https://your-site.com or your-username", optional: true },
 ] as const;
-
-/** What the resume filled in, or why it could not. */
-type Autofill = { state: "reading" } | { state: "carried" } | { state: "failed"; reason: string } | { state: "done"; found: string[]; isMock: boolean };
 
 const labels: Record<keyof Contact, string> = {
   fullName: "name", email: "email", phone: "phone number", linkedin: "LinkedIn", portfolio: "portfolio",
@@ -36,8 +33,7 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
   const [sending, setSending] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const successRef = useRef<HTMLHeadingElement>(null);
-  const [autofill, setAutofill] = useState<Autofill | undefined>(() => (resumeSession().file ? { state: "carried" } : undefined));
-  const reading = useRef<AbortController>(null);
+  const { file: attachment, contact, reading, error: readError, isMock } = useResumeSession();
   /** The values that a resume filled in, so that nothing typed by hand is ever replaced. */
   const filled = useRef<Contact>({});
   const job = jobs.find((item) => item.id === jobId) ?? jobs[0];
@@ -52,56 +48,17 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
     }
   }, [receipt, errors]);
 
-  // A resume chosen earlier in this visit comes along, so it is not asked for again.
+  // Preserve any fields edited by the applicant when a file changes or a pending read finishes.
   useEffect(() => {
-    const { file, contact } = resumeSession();
-    const input = formRef.current?.elements.namedItem("resume");
-    if (!file || !(input instanceof HTMLInputElement) || input.files?.length) return;
-    const files = new DataTransfer();
-    files.items.add(file);
-    input.files = files.files;
-    if (contact) fill(contact);
-  }, []);
-
-  /** Fills empty fields, and replaces values that came from an earlier resume. Returns which. */
-  function fill(contact: Contact) {
     const used: (keyof Contact)[] = [];
     for (const name of Object.keys(labels) as (keyof Contact)[]) {
       const input = formRef.current?.elements.namedItem(name);
       if (!(input instanceof HTMLInputElement) || (input.value && input.value !== filled.current[name])) continue;
-      input.value = contact[name] ?? "";
-      if (contact[name]) used.push(name);
+      input.value = contact?.[name] ?? "";
+      if (contact?.[name]) used.push(name);
     }
-    // Only what was filled in here. A typed value that happens to match the resume is still the person's own.
-    filled.current = Object.fromEntries(used.map((name) => [name, contact[name]]));
-    return used;
-  }
-
-  async function readResume(file: File | undefined) {
-    reading.current?.abort();
-    setAutofill(undefined);
-    // Details of the last resume may belong to someone else. What was typed by hand stays.
-    fill({});
-    const mine = newResume();
-    if (!file) return;
-    if (file.size > maxBytes) {
-      setErrors({ ...errors, resume: tooLarge });
-      return;
-    }
-    const current = (reading.current = new AbortController());
-    setAutofill({ state: "reading" });
-    const { data, error } = await sendResume<{ contact: Contact; isMock: boolean }>("details", file, current.signal);
-    if (current.signal.aborted) return;
-    if (!data) {
-      setAutofill({ state: "failed", reason: error });
-      return;
-    }
-    const found = fill(data.contact);
-    keepResume(mine, { file, contact: data.contact });
-    // A message about a field that is now filled would be out of date.
-    setErrors((old) => Object.fromEntries(Object.entries(old).filter(([key]) => !found.includes(key as keyof Contact))));
-    setAutofill({ state: "done", found: found.map((name) => labels[name]), isMock: data.isMock });
-  }
+    filled.current = Object.fromEntries(used.map((name) => [name, contact?.[name]]));
+  }, [contact, attachment]);
 
   function showErrors(errors: FormErrors) {
     focusError.current = true;
@@ -118,15 +75,13 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (sending) return;
-    reading.current?.abort();
-    setAutofill(undefined);
-    const body = new FormData(event.currentTarget);
-    const resume = body.get("resume");
-    if (resume instanceof File && resume.size > maxBytes) {
-      showErrors({ resume: tooLarge });
+    if (sending || reading) return;
+    if (!attachment) {
+      showErrors({ resume: readError ?? "Choose a resume to apply." });
       return;
     }
+    const body = new FormData(event.currentTarget);
+    body.set("resume", attachment);
     setSending(true);
     try {
       const response = await fetch("/api/applications", { method: "POST", body });
@@ -194,24 +149,40 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
               {error("jobId")}
             </div>
             <div className="min-w-0 sm:col-span-2">
-              <label htmlFor="resume" className="mb-2 flex flex-wrap items-center gap-2 font-medium">
-                <Icon name="upload" className="size-5" /> Resume
-                <span className="text-sm font-normal text-slate-600">PDF or DOCX, up to {limit}</span>
+              <label htmlFor="resume" className="flex cursor-pointer flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-4 focus-within:outline-2 focus-within:outline-blue-700">
+                <Icon name={attachment ? "document" : "upload"} className="size-6 shrink-0 text-blue-700" />
+                <span className="min-w-0 flex-1 font-medium wrap-anywhere">
+                  {attachment ? attachment.name : "Resume"}
+                  <span className="mt-0.5 flex items-center gap-1 text-sm font-normal text-slate-600">
+                    {reading ? "Checking file…" : attachment ? <><Icon name="confirmed" className="size-4 shrink-0 text-emerald-700" /> Resume attached</> : `PDF or DOCX, up to ${limit}`}
+                  </span>
+                </span>
+                <span className="text-sm font-semibold text-blue-800">{attachment ? "Replace" : "Choose a resume"}</span>
+                <input {...field("resume")} type="file" accept=".pdf,.docx" className="sr-only"
+                  aria-label={attachment ? "Replace resume" : "Choose a resume"} required={!attachment}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    // Empty fields may be filled by the new resume. Keep errors for hand-entered values.
+                    const form = event.target.form;
+                    setErrors((old) => Object.fromEntries(Object.entries(old).filter(([key]) => {
+                      if (key === "resume") return false;
+                      const input = form?.elements.namedItem(key);
+                      return !(input instanceof HTMLInputElement) || (input.value && input.value !== filled.current[key as keyof Contact]);
+                    })));
+                    event.target.value = "";
+                    void chooseResume(file, "details", maxBytes);
+                  }} />
               </label>
-              <input {...field("resume")} type="file" accept=".pdf,.docx" onChange={(event) => {
-                clearError("resume");
-                readResume(event.target.files?.[0]);
-              }} />
               {error("resume")}
               <p aria-live="polite" className="mt-2 text-sm text-slate-600">
-                {!autofill && "Claude, an AI model, reads your resume when you choose it and fills in the empty fields below."}
-                {autofill?.state === "carried" && "Your resume and details are carried over from earlier. Please check before you submit."}
-                {autofill?.state === "reading" && "Reading your resume. You can keep typing…"}
-                {autofill?.state === "failed" && `${autofill.reason} Please fill in the fields yourself.`}
-                {autofill?.state === "done" && (autofill.found.length
-                  ? `Filled in from your resume: ${list.format(autofill.found)}. Please check before you submit.`
+                {reading && "Reading your resume. You can keep typing…"}
+                {readError && !errors.resume && (attachment ? `${readError} Please fill in the fields yourself.` : readError)}
+                {!attachment && !readError && "Claude AI reads your resume when you choose it and fills in empty fields."}
+                {contact && (Object.keys(contact).length
+                  ? `Check the details from your resume (${list.format(Object.keys(contact).map((key) => labels[key as keyof Contact]))}) before submitting.`
                   : "We found nothing to fill in. Please complete the fields yourself.")}
-                {autofill?.state === "done" && autofill.isMock && <> <MockLabel /></>}
+                {isMock && <> <MockLabel /></>}
               </p>
             </div>
             {inputs.map(({ label, name, ...input }) => {
@@ -231,8 +202,8 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
               Claude, an AI model, helps to review applications. See{" "}
               <a href="/privacy" target="_blank" className="text-blue-800 underline">how we use your information</a>.
             </p>
-            <button type="submit" className={`${styles.button} sm:col-span-2 sm:justify-self-start`}>
-              {sending ? "Submitting…" : "Submit application"} <Icon name="arrow" />
+            <button type="submit" disabled={!!reading} className={`${styles.button} sm:col-span-2 sm:justify-self-start`}>
+              {sending ? "Submitting…" : reading ? "Checking resume…" : "Submit application"} <Icon name="arrow" />
             </button>
           </fieldset>
         </form>

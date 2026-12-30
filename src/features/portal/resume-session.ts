@@ -1,43 +1,76 @@
+import { useSyncExternalStore } from "react";
 import type { Contact } from "./contact";
 import type { MatchResult } from "./role-matches";
 
-/**
- * Carries a chosen resume from the Careers page to the application form, and between applications.
- * It lives in this tab's memory only: a reload clears it, and nothing is stored in the browser.
- */
+type Purpose = "details" | "matches";
+
 interface ResumeSession {
   file?: File;
   contact?: Contact;
   result?: MatchResult;
+  reading?: Purpose;
+  error?: string;
+  isMock?: boolean;
 }
 
-let session: ResumeSession = {};
+// In-memory only. Every page in the tab observes the same read, even while navigating.
+const empty: ResumeSession = {};
+let session = empty;
+let request: AbortController | undefined;
+const listeners = new Set<() => void>();
+const subscribe = (notify: () => void) => {
+  listeners.add(notify);
+  return () => { listeners.delete(notify); };
+};
 
 export const resumeSession = () => session;
+export const useResumeSession = () => useSyncExternalStore(subscribe, resumeSession, () => empty);
 
-/** Call this as soon as a file is chosen or removed. Forgets the last resume, so its details cannot come back. */
-export const newResume = () => (session = {});
-
-/** Keeps what was read, unless another file was chosen since `mine` was started, also on another page. */
-export function keepResume(mine: ResumeSession, read: ResumeSession) {
-  if (mine === session) Object.assign(mine, read);
+function publish(next: ResumeSession) {
+  session = next;
+  listeners.forEach((notify) => notify());
+  return next;
 }
 
-type Reply<T> = { data: T; error?: undefined } | { data?: undefined; error: string };
+export function newResume(next: ResumeSession = {}) {
+  request?.abort();
+  return publish(next);
+}
 
-/** Sends a resume to one of the two helpers. A failure becomes a sentence to show. */
-export async function sendResume<T>(path: "details" | "matches", file: File, signal: AbortSignal): Promise<Reply<T>> {
+/** A late success or refusal can never change a newer selection. */
+export function keepResume(mine: ResumeSession, read: ResumeSession) {
+  if (mine === session) publish({ ...mine, ...read });
+}
+
+export async function chooseResume(file: File, purpose: Purpose, maxBytes: number) {
+  if (!file.size || file.size > maxBytes) {
+    newResume({ error: file.size ? `Choose a resume no larger than ${maxBytes / 1024 ** 2} MB.` : "Choose a non-empty PDF or DOCX." });
+    return;
+  }
+  const mine = newResume({ file, reading: purpose });
+  request = new AbortController();
   const unavailable = "We can’t read resumes right now.";
   try {
     const body = new FormData();
     body.set("resume", file);
-    const response = await fetch(`/api/resume/${path}`, {
-      method: "POST", body, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+    const response = await fetch(`/api/resume/${purpose}`, {
+      method: "POST", body, signal: AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]),
     });
-    if (response.status === 429) return { error: "You’ve tried this several times. Please wait a few minutes." };
+    if (!response.ok) {
+      // Only transient failures allow a manual application with the same file.
+      const refused = response.status >= 400 && response.status < 500 && response.status !== 429;
+      const reply = await response.json().catch(() => null);
+      const error = response.status === 429 ? "You’ve tried this several times. Please wait a few minutes."
+        : reply?.errors?.resume ?? reply?.errors?.form ?? unavailable;
+      keepResume(mine, { reading: undefined, file: refused ? undefined : file, error });
+      return;
+    }
     const data = await response.json();
-    return response.ok ? { data } : { error: data.errors?.resume ?? unavailable };
+    keepResume(mine, {
+      reading: undefined, contact: data.contact, isMock: data.isMock,
+      result: purpose === "matches" ? data : undefined,
+    });
   } catch {
-    return { error: unavailable };
+    keepResume(mine, { reading: undefined, error: unavailable });
   }
 }

@@ -15,6 +15,13 @@ const paths = {
   upload: "M12 16V3m-5 5 5-5 5 5M4 15v4q0 2 2 2h12q2 0 2-2v-4",
   check: "m4 12 5 5L20 6",
   down: "m6 9 6 6 6-6",
+  star: "M9.6 3c1.1 6.7 2.2 7.8 8.6 9-6.4 1.2-7.5 2.3-8.6 9C8.5 14.3 7.4 13.2 1 12c6.4-1.2 7.5-2.3 8.6-9ZM19 1v6m-3-3h6m-3 13v4m-2-2h4",
+  document: "M6 2.5h8l5 5v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2Zm7 .5v5h5M8 12h7m-7 4h6",
+  swap: "M4 7h16l-4-4m4 14H4l4 4",
+  confirmed: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM8 12l3 3 5-6",
+  info: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 11v5m0-9v.3",
+  shield: "m12 2 8 3v6c0 4.5-2.8 8-8 11-5.2-3-8-6.5-8-11V5l8-3Zm-4 9 3 3 5-5",
+  cloud: "M6 18a5 5 0 0 1-.5-9.98A7 7 0 0 1 19 10a4.2 4.2 0 0 1-1 8M12 22V11m-4 4 4-4 4 4",
 };
 
 export function Icon({ name, className = "size-4" }: { name: keyof typeof paths; className?: string }) {
@@ -23,6 +30,19 @@ export function Icon({ name, className = "size-4" }: { name: keyof typeof paths;
       stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <path d={paths[name]} />
     </svg>
+  );
+}
+
+export function TeamIcon({ team }: { team: string }) {
+  const [background, icon] = team === "Engineering" ? ["bg-emerald-50 text-teal-700", "code"] as const
+    : team === "Sales" ? ["bg-sky-50 text-sky-700", "sales"] as const
+    : team === "Product" ? ["bg-violet-50 text-violet-700", "layers"] as const
+    : team === "Customer Success" ? ["bg-orange-50 text-orange-700", "chat"] as const
+    : ["bg-indigo-50 text-indigo-700", "layers"] as const;
+  return (
+    <span className={`hidden size-13 shrink-0 items-center justify-center rounded-2xl sm:flex ${background}`}>
+      <Icon name={icon} className="size-6" />
+    </span>
   );
 }
 

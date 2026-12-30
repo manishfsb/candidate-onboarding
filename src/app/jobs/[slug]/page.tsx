@@ -1,10 +1,9 @@
 import { cache } from "react";
-import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ApplyLink } from "@/features/portal/apply-link";
 import { JobPost } from "@/features/portal/job-post";
-import { BackLink, Icon, Unavailable } from "@/features/portal/job-ui";
+import { BackLink, Unavailable } from "@/features/portal/job-ui";
 import { findJob } from "@/features/portal/jobs";
-import styles from "@/features/portal/portal.module.css";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +19,5 @@ export default async function JobPage({ params }: PageProps<"/jobs/[slug]">) {
   if (!job) notFound();
   if (job.status !== "open") return <Unavailable job={job} />;
 
-  return <JobPost job={job} before={<BackLink />}
-    apply={<Link className={styles.button} href={`/jobs/${job.slug}/apply`}>Apply now <Icon name="arrow" /></Link>} />;
+  return <JobPost job={job} before={<BackLink />} apply={<ApplyLink slug={job.slug} />} />;
 }
