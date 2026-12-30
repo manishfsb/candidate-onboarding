@@ -8,6 +8,7 @@ import ApplyPage from "@/app/jobs/[slug]/apply/page";
 import CandidatesPage from "@/app/admin/candidates/page";
 import { POST } from "@/app/api/applications/route";
 import { confirmationEmail } from "@/features/portal/confirmation-email";
+import { JobPost } from "@/features/portal/job-post";
 import { findJob, openJobs } from "@/features/portal/jobs";
 import snapshot from "@/lib/db/fixtures/niural-jobs.json";
 import { readResume } from "@/features/portal/resume";
@@ -187,20 +188,94 @@ describe("public pages", () => {
       }
       const source = snapshot.jobs.find((item) => item.id === job.id)!;
       expect(detail).toContain(source.sourceUrl);
+      expect(detail).not.toContain("Full job description");
+      const panels = detail.split('role="tabpanel"').slice(1);
+      const [overview, qualifications] = panels;
+      const benefits = panels.length === 4 ? panels[2] : "";
+      const company = panels.at(-1)!;
+      expect(overview).toContain(escapeText(job.summary));
+      expect(company).toContain("About Niural");
+      expect(overview).toContain(job.id === operator ? "Role details and all 22 duties" : `Role details and ${job.responsibilities.length - 4} more duties`);
       let previous = 0;
+      for (const duty of job.responsibilities) {
+        const line = `>${escapeText(duty)}<`;
+        const at = overview.indexOf(line, previous);
+        expect(at, job.slug).toBeGreaterThanOrEqual(previous);
+        previous = at + line.length;
+        expect(detail.split(line).length - 1, job.slug).toBe(1);
+      }
+      // Preserve the original wording inside its tab. Omit tracking tags and divider lines.
       for (const section of source.sections) {
-        for (const line of [section.heading, ...section.paragraphs ?? [], ...section.bullets ?? []]) {
-          if (!line) continue;
-          const position = detail.indexOf(escapeText(line), previous);
-          expect(position, job.title).toBeGreaterThanOrEqual(previous);
-          previous = position + escapeText(line).length;
+        const heading = section.heading ?? "";
+        const merged = ["compensation", "what we offer"].includes(heading.toLowerCase());
+        if (heading && !merged && (section.paragraphs?.length || section.bullets?.length)) {
+          const content = section.field === "requirements" ? qualifications : detail;
+          // The main "What you'll do" heading uses a typographic apostrophe.
+          expect(content.toLowerCase().replaceAll("’", "&#x27;"), job.slug).toContain(escapeText(heading).toLowerCase());
+        }
+        for (const line of [...section.paragraphs ?? [], ...section.bullets ?? []]) {
+          if (/^(#ZR|#LI-DNP|--+)$/.test(line)) continue;
+          if (line.includes("We offer ") && section.heading === "Why Niural") {
+            const [intro, offer] = line.split("We offer ");
+            expect(company).toContain(escapeText(intro.trim()));
+            expect(benefits).toContain(escapeText("We offer " + offer));
+            expect(company).not.toContain(escapeText(offer));
+            continue;
+          }
+          const panel = section.field === "requirements" || ["How to Apply", "What will not help you here"].includes(heading) ? qualifications
+            : line.includes("equal opportunity employer") || heading.includes("Niural") ? company
+            : merged || line.includes("base wage range") ? benefits
+            : overview;
+          expect(panel, job.slug).toContain(escapeText(line));
         }
       }
       expect(job.responsibilities.length).toBeGreaterThan(0);
       expect(job.requirements.length).toBeGreaterThan(0);
       const requirements = job.requirements.map((text) => text.replace(OPTIONAL_PREFIX, ""));
-      for (const text of [job.summary, ...job.responsibilities, ...requirements]) expect(detail).toContain(escapeText(text));
+      previous = 0;
+      for (const text of requirements) {
+        const at = qualifications.indexOf(escapeText(text), previous);
+        expect(at, job.slug).toBeGreaterThanOrEqual(previous);
+        previous = at + escapeText(text).length;
+      }
+      if (job.slug === "product-manager-new-york-city") {
+        expect(detail.split("</header>")[0]).toContain("$110,000.00 - $140,000.00 per year");
+        expect(overview).toContain("<h3>Strategy and Roadmap</h3>");
+        expect(overview).toContain("<h3>Discovery and Requirements</h3>");
+        expect(overview).toContain("office five days a week");
+      }
+      if (job.title === "Content Marketing Coordinator") expect(overview).toContain("Working Schedule: 4 PM - 12 AM");
     }
+  });
+
+  it("replaces the original highlights and duties when a recruiter edits the role", async () => {
+    const original = await findJob("ai-product-operator-new-york-city");
+    const responsibilities = ["Test APIs", "Review alerts", "Build reports", "Define goals", "Plan releases"];
+    const job = { ...original, responsibilities };
+    const html = renderToStaticMarkup(JobPost({ job, apply: "Apply now" }));
+    const [cards, more] = html.split("<details");
+    expect(html).not.toContain("Internal apps");
+    expect(html).not.toContain(escapeText(original.responsibilities[0]));
+    expect(more).toContain("Role details and 1 more duty");
+    for (const [i, duty] of responsibilities.entries()) {
+      expect(i < 4 ? cards : more).toContain(duty);
+      expect(html.split(duty)).toHaveLength(2);
+    }
+  });
+
+  it("keeps recruiter-written duties visible once and skips an empty benefits tab", () => {
+    const job = {
+      id: "draft", slug: "payroll-tester", title: "Payroll Tester", team: "Operations", location: "Remote",
+      experience_level: "2 years", summary: "Check payroll.", pay: null, why_niural: "Health coverage",
+      responsibilities: ["Check invoices", "Confirm totals", "Log changes", "Test reports", "Review exports"],
+      requirements: ["SQL", "Nice to have: Python"],
+    };
+    const html = renderToStaticMarkup(JobPost({ job, apply: "Apply now" }));
+    expect(html).not.toContain(">Benefits</button>");
+    expect(html).not.toContain("<details");
+    for (const duty of job.responsibilities) expect(html.split(duty)).toHaveLength(2);
+    expect(html).toContain("Health coverage");
+    expect(html).toContain("Nice to have");
   });
 
   it("preselects the chosen role and offers all open roles and labeled fields", async () => {
