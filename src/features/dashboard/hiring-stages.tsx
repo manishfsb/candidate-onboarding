@@ -60,6 +60,8 @@ export function HiringStages({ visits, contents }: {
 
   const choose = (index: number) => {
     setChosen(visits.length - 1 - index);
+    // The address no longer names the open stage. Without this, following the same link again would do nothing.
+    if (window.location.hash) window.history.replaceState(null, "", window.location.pathname + window.location.search);
     // Makes room for the details when the list ends low in the window.
     if (list.current && list.current.getBoundingClientRect().bottom > window.innerHeight * .6)
       list.current.scrollIntoView({ behavior: "smooth", block: "start" });

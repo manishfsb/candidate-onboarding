@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { ADMIN } from "@/features/signin/people";
 import type { Db } from "@/lib/db";
 import type { Status } from "@/lib/status";
 import type { Reading } from "./reading";
@@ -146,11 +147,13 @@ export async function saveRequests(t: Db, interviewId: string, requests: TimeReq
   await t.query("update interviews set requests = $2 where id = $1", [interviewId, JSON.stringify(requests)]);
 }
 
-/** Tells a recruiter once that a question to the interviewer needs help. It stays away once handled. */
+/** Tells a recruiter once that a question to the interviewer needs help. It stays away once handled, or when they answered in the meantime. */
 export async function flagQuestion(db: Db, interviewId: string, requestId: string, attention: string) {
   await db.tx(async (t) => {
     const i = await lockInterview(t, interviewId);
-    if (!["awaiting_interviewer", "confirmed"].includes(i.status) || openNotices(i).length || i.requests.find((r) => r.id === requestId)?.flagged) return;
+    if (!["awaiting_interviewer", "confirmed"].includes(i.status) || openNotices(i).length) return;
+    const { question } = questionOf(i);
+    if (question?.id !== requestId || question.flagged || !(await slotsOf(t, i.id)).some((s) => s.status === "awaiting_interviewer")) return;
     await saveRequests(t, i.id, i.requests.map((r) => (r.id === requestId ? { ...r, flagged: true } : r)));
     await needPerson(t, i.id, attention);
   });
@@ -215,16 +218,25 @@ export const refusedTimes = (requests: TimeRequest[]) =>
   requests.filter((r, n) => r.proposed.length && (r.refused_at || requests.slice(n + 1).find((next) => next.from !== "recruiter" && !next.with_booking)?.from === "interviewer"))
     .flatMap((r) => r.proposed);
 
+type Noticed = Pick<Interview, "interviewer_id" | "status" | "attention" | "requests">;
+
 /**
- * Everything a recruiter has to look at: the current notice and every unanswered message.
- * An adjustment for the first round is settled by the booking, because the recruiter holds that interview and gets the
- * candidate's words in their own emails. In later rounds the recruiter still has to tell the interviewer what to arrange.
+ * An adjustment that needs nobody any more. The recruiter runs this interview, was asked about times after the
+ * message, with its words in the email, and the interview is booked. A message sent while a booking is being moved
+ * stays open, because a calendar invite does not show it. Any other interviewer still has to be told what to arrange.
  */
-export function openNotices(i: Pick<Interview, "round" | "status" | "attention" | "requests">): string[] {
-  const settled = i.requests.filter((r) => i.round === 1 && i.status === "confirmed" && isAdjustment(r));
-  const open = i.requests.filter((r) => !settled.includes(r)).map((r) => r.needs_person);
-  const attention = settled.some((r) => r.needs_person === i.attention) ? null : i.attention;
-  return [...new Set([attention, ...open])].filter((notice): notice is string => Boolean(notice));
+export const isSettled = (i: Noticed, r: TimeRequest) =>
+  i.interviewer_id === ADMIN.id && i.status === "confirmed" && isAdjustment(r)
+  && i.requests.slice(i.requests.indexOf(r) + 1).some((later) => later.picked);
+
+/** Messages that a recruiter still has to answer. */
+export const openMessages = (i: Noticed) => i.requests.filter((r) => r.needs_person && !isSettled(i, r));
+
+/** Everything a recruiter has to look at: the current notice and every unanswered message. */
+export function openNotices(i: Noticed): string[] {
+  // The saved notice can be the one of a message that is settled by now.
+  const old = i.requests.some((r) => r.needs_person === i.attention && isSettled(i, r));
+  return [...new Set([old ? null : i.attention, ...openMessages(i).map((r) => r.needs_person)])].filter((notice): notice is string => Boolean(notice));
 }
 
 export async function releaseSlots(t: Db, interviewId: string, statuses: Slot["status"][], except?: string) {

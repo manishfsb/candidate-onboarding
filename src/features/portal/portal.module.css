@@ -102,6 +102,16 @@
   border-color: #b91c1c;
 }
 
+.application[data-preview] :is(label, select, button) {
+  cursor: default;
+}
+
+/* It looks like the form on the careers page, although nothing in it works. */
+.application[data-preview] .button {
+  background: var(--blue);
+  opacity: 1;
+}
+
 .contactField:not(:has(input[data-autofilled])) .autofilled {
   display: none;
 }

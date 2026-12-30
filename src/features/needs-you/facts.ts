@@ -43,6 +43,7 @@ export interface InterviewFacts {
   id: string;
   application_id: string;
   round: number;
+  interviewer_id: string;
   status: "awaiting_candidate" | "awaiting_interviewer" | "confirmed" | "completed" | "cancelled";
   interviewer: string;
   created_at: Date;
@@ -116,7 +117,7 @@ export async function loadFacts(db: Db, now: Date): Promise<Facts[]> {
 
   const [interviews, steps, offers, onboarding, checks, unsent] = await Promise.all([
     db.query<Omit<InterviewFacts, "broken">>(
-      `select i.id, i.application_id, i.round, i.status, v.name as interviewer, i.created_at, i.offered_at, i.nudge_sent_at, i.candidate_rsvp,
+      `select i.id, i.application_id, i.round, i.interviewer_id, i.status, v.name as interviewer, i.created_at, i.offered_at, i.nudge_sent_at, i.candidate_rsvp,
               i.attention, i.attention_at, i.requests, i.not_held_at, i.decision_summary, s.starts_at, s.ends_at,
               exists (select 1 from interview_slots m where m.interview_id = i.id and m.status = 'awaiting_interviewer') as move_open,
               f.recommendation, f.strong, f.created_at as feedback_at, f.bias_check is not null as checked, f.settled_at,

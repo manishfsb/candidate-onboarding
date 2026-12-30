@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Icon } from "./icons";
 import { Overlay } from "./overlay";
 import s from "./overlay.module.css";
@@ -17,10 +17,13 @@ export function ResumeButton({ applicationId, isPdf, stage }: {
   const file = `/api/admin/resumes/${applicationId}`;
   const [opened, setOpened] = useState(false);
   const [word, setWord] = useState<Word>(null);
+  /** Opening it again while the file is on its way must not start a second request. */
+  const loading = useRef(false);
 
   async function open() {
     setOpened(true);
-    if (isPdf || (word && "text" in word)) return;
+    if (isPdf || loading.current || (word && "text" in word)) return;
+    loading.current = true;
     setWord(null);
     try {
       const response = await fetch(`${file}/text`);
@@ -28,6 +31,8 @@ export function ResumeButton({ applicationId, isPdf, stage }: {
       setWord(response.ok ? { text } : { problem: text });
     } catch {
       setWord({ problem: "The file could not be loaded." });
+    } finally {
+      loading.current = false;
     }
   }
 

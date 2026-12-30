@@ -1,6 +1,6 @@
 import { actionLabel, withoutIds } from "@/features/interview/summary";
 import { deadlines, longDate, offerConfig } from "@/features/offer/config";
-import { interviewType, NO_ANSWER, openNotices, RETRYING } from "@/features/scheduling/store";
+import { interviewType, NO_ANSWER, openMessages, openNotices, RETRYING } from "@/features/scheduling/store";
 import { ONBOARDING_CHECKS } from "@/lib/status";
 import { limits } from "./config";
 import type { Facts, InterviewFacts } from "./facts";
@@ -246,8 +246,9 @@ export function findNeeds(p: Facts, now: Date): Need[] {
 
 /** The current notice and every message that nobody has answered, each with its time. */
 function noticesOf(i: InterviewFacts): { text: string; at: Date }[] {
+  const open = openMessages(i);
   return openNotices(i).map((text) => {
-    const message = i.requests.findLast((r) => r.needs_person === text);
+    const message = open.findLast((r) => r.needs_person === text);
     return { text, at: message ? new Date(message.at) : i.attention_at ?? i.created_at };
   });
 }

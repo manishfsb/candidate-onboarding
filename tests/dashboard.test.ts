@@ -286,8 +286,10 @@ describe("dashboard navigation", () => {
     const preview = await page({ role: id(11), tab: "apply" });
     expect(preview).toContain("Application preview");
     for (const text of ["Your application", "Autofill from resume", "Phone number", "require sponsorship"]) expect(preview).toContain(text);
-    // Nothing in it can be clicked, typed in or sent.
-    expect(preview).toMatch(/<div inert=""><form/);
+    // Everything can be read, also by a screen reader. Nothing can be filled in or sent.
+    expect(preview).not.toContain("inert");
+    expect(preview).toMatch(/<select[^>]*disabled=""/);
+    expect(preview).toMatch(/<fieldset disabled=""[^>]*>[\s\S]*Submit application[\s\S]*<\/fieldset>/);
   });
 
   it("never shows an email address, on any profile or in the outbox", async () => {
