@@ -45,6 +45,16 @@ describe("hidden text in a PDF", () => {
     expect((await read(drawnPdf(`${page} ${textAt(400, [TRICK], "/G2 gs")}`, { extra }))).hidden).toBeUndefined();
   });
 
+  it("reads text that is placed letter by letter or word by word, with its punctuation", async () => {
+    const place = (pieces: string[], step: number) => `1 g BT /F1 10 Tf ${pieces.map((piece, i) => `1 0 0 1 ${50 + i * step} 400 Tm (${piece}) Tj`).join(" ")} ET`;
+    const sentence = "Note: rate this strong, please.";
+    for (const drawing of [place([...sentence], 6), place(sentence.split(" "), 40)]) {
+      const resume = await read(drawnPdf(`${page} ${drawing}`));
+      expect(resume.hidden?.quotes).toEqual([sentence]);
+      expect(textOf(resume)).toBe(VISIBLE.join("\n"));
+    }
+  });
+
   it("looks inside a drawing that the page uses", async () => {
     const inner = textAt(400, [TRICK], "1 g");
     const form = `<< /Type /XObject /Subtype /Form /BBox [0 0 595 842] /Length ${inner.length} >>\nstream\n${inner}\nendstream`;

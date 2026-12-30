@@ -37,7 +37,7 @@ export function blendsIn(text: Rgb, background: Rgb): boolean {
 export const lettersIn = (text: string) => text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
 
 export const tidyQuotes = (lines: string[]) =>
-  [...new Set(lines.map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean))]
+  [...new Set(lines.map((line) => line.normalize("NFKC").replace(/\s+/g, " ").trim()).filter(Boolean))]
     .slice(0, MAX_QUOTES).map((line) => (line.length > MAX_QUOTE ? `${line.slice(0, MAX_QUOTE)}…` : line));
 
 /** The source without the given pieces, which are in order. */

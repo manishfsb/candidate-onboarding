@@ -65,7 +65,7 @@ export function findHiddenInPdf(pdf: Buffer): { hidden: HiddenText; pdf: Buffer 
     for (let at: Dict | undefined = page, i = 0; at && !resources && i < 20; at = file.dict(at.get("/Parent")), i++) resources = file.dict(at.get("/Resources"));
     const contents = page.get("/Contents");
     const drawn: Page = { shapes: [], waiting: [] };
-    const found: { ref: Ref; cut: [number, number]; text: string; count: number; newLine: boolean; kept?: boolean }[] = [];
+    const found: { ref: Ref; cut: [number, number]; text: string; count: number; y: number; moved: boolean; kept?: boolean }[] = [];
     const state: State = {
       ctm: [1, 0, 0, 1, 0, 0], clip: EVERYWHERE, fill: [0, 0, 0], stroke: [0, 0, 0], fillKnown: true, strokeKnown: true,
       fillAlpha: 1, strokeAlpha: 1, lineWidth: 1, font: null, size: 0, leading: 0, mode: 0,
@@ -73,12 +73,18 @@ export function findHiddenInPdf(pdf: Buffer): { hidden: HiddenText; pdf: Buffer 
     draw(Array.isArray(file.get(contents)) ? file.list(contents) : [contents as Value], resources ?? new Map(), state, 0);
     // Scanned pages carry invisible text on top of the picture, so that it can be searched.
     for (const { points, keep } of drawn.waiting) if (drawn.shapes.some(({ image, box }) => image && points.some((p) => holds(box, p)))) keep();
-    for (const { ref, cut, text, count, newLine, kept } of found) {
+    const rows: { y: number; pieces: { text: string; moved: boolean }[] }[] = [];
+    for (const { ref, cut, text, count, y, moved, kept } of found) {
       if (kept) continue;
       parts.get(ref.id)!.cuts.push(cut);
       letters += count;
-      if (newLine || !lines.length) lines.push(text);
-      else lines[lines.length - 1] += text;
+      if (rows.at(-1)?.y === y) rows.at(-1)!.pieces.push({ text, moved });
+      else rows.push({ y, pieces: [{ text, moved }] });
+    }
+    // Some files place every letter by itself and write the spaces too. Others only move on to the next word.
+    for (const { pieces } of rows) {
+      const spaced = pieces.some(({ text }) => /\s/.test(text));
+      lines.push(pieces.map(({ text, moved }) => (moved && !spaced ? ` ${text}` : text)).join(""));
     }
 
     /** Follows one drawing. A drawing can contain others, such as a logo or a repeated header. */
@@ -90,7 +96,6 @@ export function findHiddenInPdf(pdf: Buffer): { hidden: HiddenText; pdf: Buffer 
       let clipNext = false;
       let [tm, line]: Matrix[] = [[1, 0, 0, 1, 0, 0], [1, 0, 0, 1, 0, 0]];
       let moved = true;
-      let baseline = NaN;
       const named = (kind: string, name: Value | undefined) => (typeof name === "string" ? file.dict(resources.get(kind))?.get(name) : undefined);
 
       const paint = (color: Paint, wider = 0) => {
@@ -139,11 +144,8 @@ export function findHiddenInPdf(pdf: Buffer): { hidden: HiddenText; pdf: Buffer 
         tm = multiply([1, 0, 0, 1, width, 0], tm);
         // Without a table of letters, only the number of different signs shows that it is text.
         const count = lettersIn(text) || (font?.wide && !font.letters && seen.size >= 5 ? codes : 0);
-        const y = Math.round(at[1][1]);
-        const newLine = y !== baseline;
-        if (moved && !newLine) text = ` ${text}`;
-        [moved, baseline] = [false, y];
-        if (!count) return;
+        const jumped = moved;
+        moved = false;
 
         const blends = (paint: Paint, alpha: number) => at.every((p) => {
           const shape = drawn.shapes.findLast(({ box }) => holds(box, p));
@@ -158,7 +160,7 @@ export function findHiddenInPdf(pdf: Buffer): { hidden: HiddenText; pdf: Buffer 
         const outlined = [1, 2, 5, 6].includes(mode);
         const faint = (filled || outlined) && (!filled || blends(s.fill, s.fillAlpha)) && (!outlined || blends(s.stroke, s.strokeAlpha));
         if (!tiny && !invisible && !faint) return;
-        const entry: (typeof found)[number] = { ref, cut, text, count, newLine };
+        const entry: (typeof found)[number] = { ref, cut, text, count, y: Math.round(at[1][1]), moved: jumped };
         found.push(entry);
         if (invisible && !tiny) drawn.waiting.push({ points: at, keep: () => { entry.kept = true; } });
       };
