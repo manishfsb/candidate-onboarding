@@ -9,7 +9,7 @@ export function ApplyLink({ slug }: { slug: string }) {
   const { file, reading } = useResumeSession();
   return (
     <Link className={styles.button} href={`/jobs/${slug}/apply`}>
-      {file && !reading ? "Apply with resume" : "Apply now"} <Icon name="arrow" />
+      {file && !reading ? "Apply with résumé" : "Apply now"} <Icon name="arrow" />
     </Link>
   );
 }

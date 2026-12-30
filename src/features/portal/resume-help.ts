@@ -18,10 +18,10 @@ export async function withResume<T>(request: Request, read: (resume: Resume) => 
   try {
     return Response.json(await read(await parseResume(file.bytes, file.mime)));
   } catch (error) {
-    if (error instanceof NotAResume) return refuse(422, "This file doesn’t look like a resume.");
+    if (error instanceof NotAResume) return refuse(422, "This file doesn’t look like a résumé.");
     if (error instanceof ScreeningError) return refuse(422, "We couldn’t read this file. It may be too long, or have no readable text.");
     // The message may quote the resume, so only the kind of error is logged.
     console.error("Reading a resume failed", error instanceof Error ? error.constructor.name : "unknown");
-    return refuse(503, "We can’t read resumes right now.");
+    return refuse(503, "We can’t read résumés right now.");
   }
 }

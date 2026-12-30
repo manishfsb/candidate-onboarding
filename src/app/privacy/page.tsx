@@ -15,7 +15,7 @@ const SECTIONS: { heading: string; text?: string; items?: string[] }[] = [
   {
     heading: "What we collect",
     items: [
-      "Your name, email address, LinkedIn link and resume, plus a phone number and portfolio link if you give them.",
+      "Your name, email address, LinkedIn link and résumé, plus a phone number and portfolio link if you give them.",
       "Messages you send us, the interview times you choose and your time zone.",
       "Your answers to calendar invites, and notes made by the people reviewing your application.",
     ],
@@ -23,9 +23,9 @@ const SECTIONS: { heading: string; text?: string; items?: string[] }[] = [
   {
     heading: "How we use it",
     items: [
-      "When you choose a resume on the Careers page or the application form, Claude reads it to suggest roles or fill in your details. We do not save it until you submit an application, and the suggestions are not shown to the hiring team.",
+      "When you choose a résumé on the Careers page or the application form, Claude reads it to suggest roles or fill in your details. We do not save it until you submit an application, and the suggestions are not shown to the hiring team.",
       "To review your application, arrange interviews and write to you about them.",
-      "An AI model, Claude, reads your resume and messages. It scores the resume against the job, helps to schedule interviews and compares the interview transcript with the job.",
+      "An AI model, Claude, reads your résumé and messages. It scores the résumé against the job, helps to schedule interviews and compares the interview transcript with the job.",
       "For shortlisted applications, Claude may look up public professional information, such as a GitHub profile.",
       "AI does not reject applicants or make offers. A person decides that.",
     ],
@@ -34,7 +34,7 @@ const SECTIONS: { heading: string; text?: string; items?: string[] }[] = [
     heading: "Who processes it",
     text: "We do not sell your information or use it for advertising. These services process it so that the site can work:",
     items: [
-      "Supabase stores applications and resumes.",
+      "Supabase stores applications and résumés.",
       "Anthropic provides Claude.",
       "Google sends our emails and calendar invites and hosts video calls.",
       "Fireflies, a notetaker, may join an interview to write a transcript. You can ask us not to record.",
@@ -47,7 +47,7 @@ const SECTIONS: { heading: string; text?: string; items?: string[] }[] = [
   },
   {
     heading: "Deleting your information",
-    text: "Reply to any email you received from us and ask. We will delete your application, resume and messages. Everything is deleted when the demo ends.",
+    text: "Reply to any email you received from us and ask. We will delete your application, résumé and messages. Everything is deleted when the demo ends.",
   },
 ];
 

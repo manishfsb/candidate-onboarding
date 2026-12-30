@@ -44,12 +44,12 @@ export function keepResume(mine: ResumeSession, read: ResumeSession) {
 
 export async function chooseResume(file: File, purpose: Purpose, maxBytes: number) {
   if (!file.size || file.size > maxBytes) {
-    newResume({ error: file.size ? `Choose a resume no larger than ${maxBytes / 1024 ** 2} MB.` : "Choose a non-empty PDF or DOCX." });
+    newResume({ error: file.size ? `Choose a résumé no larger than ${maxBytes / 1024 ** 2} MB.` : "Choose a non-empty PDF or DOCX." });
     return;
   }
   const mine = newResume({ file, reading: purpose });
   request = new AbortController();
-  const unavailable = "We can’t read resumes right now.";
+  const unavailable = "We can’t read résumés right now.";
   try {
     const body = new FormData();
     body.set("resume", file);

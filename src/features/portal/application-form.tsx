@@ -38,7 +38,7 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
   const filled = useRef<Contact>({});
   const job = jobs.find((item) => item.id === jobId) ?? jobs[0];
   const limit = `${maxBytes / 1024 ** 2} MB`;
-  const tooLarge = `Choose a resume no larger than ${limit}.`;
+  const tooLarge = `Choose a résumé no larger than ${limit}.`;
 
   useEffect(() => {
     if (receipt) successRef.current?.focus();
@@ -77,7 +77,7 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
     event.preventDefault();
     if (sending || reading) return;
     if (!attachment) {
-      showErrors({ resume: readError ?? "Choose a resume to apply." });
+      showErrors({ resume: readError ?? "Choose a résumé to apply." });
       return;
     }
     const body = new FormData(event.currentTarget);
@@ -121,7 +121,7 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
         <Icon name="check" className="mx-auto mb-5 size-12 rounded-full bg-blue-700 p-3 text-white" />
         <h1 tabIndex={-1} ref={successRef} className="text-3xl font-bold tracking-tight">Application received</h1>
         <p className="mt-4">We received your demo submission for {receipt.title}. No details were sent to Niural.</p>
-        <p className="mt-3">We keep only the first application for each email address and role. Repeat submissions won’t replace your resume or send another email.</p>
+        <p className="mt-3">We keep only the first application for each email address and role. Repeat submissions won’t replace your résumé or send another email.</p>
         <Link href="/careers" className="mt-6 inline-block font-semibold text-blue-800 underline">View open roles</Link>
       </section>
     </div>
@@ -132,7 +132,7 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
       <div className="mx-auto max-w-2xl">
         <BackLink href={`/jobs/${job.slug}`}>View role description</BackLink>
         <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Apply to Niural</h1>
-        <p className="mt-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">Demo application · Use fictional details and a sample resume. Nothing is sent to Niural.</p>
+        <p className="mt-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">Demo application · Use fictional details and a sample résumé. Nothing is sent to Niural.</p>
         <p className="mt-2 text-slate-600">All fields are required unless marked optional.</p>
         <form ref={formRef} method="post" encType="multipart/form-data" action="/api/applications"
           noValidate onSubmit={submit} className="mt-7">
@@ -152,14 +152,14 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
               <label htmlFor="resume" className="flex cursor-pointer flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-4 focus-within:outline-2 focus-within:outline-blue-700">
                 <Icon name={attachment ? "document" : "upload"} className="size-6 shrink-0 text-blue-700" />
                 <span className="min-w-0 flex-1 font-medium wrap-anywhere">
-                  {attachment ? attachment.name : "Resume"}
+                  {attachment ? attachment.name : "Résumé"}
                   <span className="mt-0.5 flex items-center gap-1 text-sm font-normal text-slate-600">
-                    {reading ? "Checking file…" : attachment ? <><Icon name="confirmed" className="size-4 shrink-0 text-emerald-700" /> Resume attached</> : `PDF or DOCX, up to ${limit}`}
+                    {reading ? "Checking file…" : attachment ? <><Icon name="confirmed" className="size-4 shrink-0 text-emerald-700" /> Résumé attached</> : `PDF or DOCX, up to ${limit}`}
                   </span>
                 </span>
-                <span className="text-sm font-semibold text-blue-800">{attachment ? "Replace" : "Choose a resume"}</span>
+                <span className="text-sm font-semibold text-blue-800">{attachment ? "Replace" : "Choose a résumé"}</span>
                 <input {...field("resume")} type="file" accept=".pdf,.docx" className="sr-only"
-                  aria-label={attachment ? "Replace resume" : "Choose a resume"} required={!attachment}
+                  aria-label={attachment ? "Replace résumé" : "Choose a résumé"} required={!attachment}
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     if (!file) return;
@@ -176,11 +176,11 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
               </label>
               {error("resume")}
               <p aria-live="polite" className="mt-2 text-sm text-slate-600">
-                {reading && "Reading your resume. You can keep typing…"}
+                {reading && "Reading your résumé. You can keep typing…"}
                 {readError && !errors.resume && (attachment ? `${readError} Please fill in the fields yourself.` : readError)}
-                {!attachment && !readError && "Claude AI reads your resume when you choose it and fills in empty fields."}
+                {!attachment && !readError && "Claude AI reads your résumé when you choose it and fills in empty fields."}
                 {contact && (Object.keys(contact).length
-                  ? `Check the details from your resume (${list.format(Object.keys(contact).map((key) => labels[key as keyof Contact]))}) before submitting.`
+                  ? `Check the details from your résumé (${list.format(Object.keys(contact).map((key) => labels[key as keyof Contact]))}) before submitting.`
                   : "We found nothing to fill in. Please complete the fields yourself.")}
                 {isMock && <> <MockLabel /></>}
               </p>
@@ -203,7 +203,7 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
               <a href="/privacy" target="_blank" className="text-blue-800 underline">how we use your information</a>.
             </p>
             <button type="submit" disabled={!!reading} className={`${styles.button} sm:col-span-2 sm:justify-self-start`}>
-              {sending ? "Submitting…" : reading ? "Checking resume…" : "Submit application"} <Icon name="arrow" />
+              {sending ? "Submitting…" : reading ? "Checking résumé…" : "Submit application"} <Icon name="arrow" />
             </button>
           </fieldset>
         </form>

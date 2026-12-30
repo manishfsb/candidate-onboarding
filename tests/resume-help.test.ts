@@ -126,9 +126,9 @@ describe("filling in the form", () => {
     expect(await errorOf(await readDetails(upload(Buffer.from("hello"))))).toEqual([422, expect.stringMatching(/couldn’t read this file/)]);
     expect(generateObject).not.toHaveBeenCalled();
     generateObject.mockResolvedValueOnce({ data: { ...nothing, is_resume: false }, model: "x", isMock: false });
-    expect(await errorOf(await readDetails(upload(pdf)))).toEqual([422, "This file doesn’t look like a resume."]);
+    expect(await errorOf(await readDetails(upload(pdf)))).toEqual([422, "This file doesn’t look like a résumé."]);
     generateObject.mockRejectedValueOnce(new Error("secret detail"));
-    expect(await errorOf(await readDetails(upload(pdf)))).toEqual([503, "We can’t read resumes right now."]);
+    expect(await errorOf(await readDetails(upload(pdf)))).toEqual([503, "We can’t read résumés right now."]);
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("secret detail");
   });
 
