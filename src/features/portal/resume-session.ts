@@ -11,6 +11,10 @@ interface ResumeSession {
   reading?: Purpose;
   error?: string;
   isMock?: boolean;
+  /** Where the person wants to work. Undefined = anywhere. */
+  place?: string;
+  /** Ids of the roles applied to in this tab. They are not suggested again. */
+  applied?: string[];
 }
 
 // In-memory only. Every page in the tab observes the same read, even while navigating.
@@ -37,6 +41,18 @@ export function newResume(next: ResumeSession = {}) {
   return publish(next);
 }
 
+/** Both stay when the file is replaced. */
+const choices = () => ({ place: session.place, applied: session.applied });
+
+export const markApplied = (jobId: string) => publish({ ...session, applied: [...(session.applied ?? []), jobId] });
+
+/** Compares again when there are matches for another place, or some on the way. */
+export async function choosePlace(place: string | undefined, maxBytes: number) {
+  const { file, result, reading } = session;
+  publish({ ...session, place });
+  if (file && (result || reading)) await chooseResume(file, "matches", maxBytes);
+}
+
 /** A late success or refusal can never change a newer selection. */
 export function keepResume(mine: ResumeSession, read: ResumeSession) {
   if (mine === session) publish({ ...mine, ...read });
@@ -44,15 +60,16 @@ export function keepResume(mine: ResumeSession, read: ResumeSession) {
 
 export async function chooseResume(file: File, purpose: Purpose, maxBytes: number) {
   if (!file.size || file.size > maxBytes) {
-    newResume({ error: file.size ? `Choose a resume no larger than ${maxBytes / 1024 ** 2} MB.` : "Choose a non-empty PDF or DOCX." });
+    newResume({ ...choices(), error: file.size ? `Choose a résumé no larger than ${maxBytes / 1024 ** 2} MB.` : "Choose a non-empty PDF or DOCX." });
     return;
   }
-  const mine = newResume({ file, reading: purpose });
+  const mine = newResume({ ...choices(), file, reading: purpose });
   request = new AbortController();
-  const unavailable = "We can’t read resumes right now.";
+  const unavailable = "We can’t read résumés right now.";
   try {
     const body = new FormData();
     body.set("resume", file);
+    if (mine.place) body.set("place", mine.place);
     const response = await fetch(`/api/resume/${purpose}`, {
       method: "POST", body, signal: AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]),
     });

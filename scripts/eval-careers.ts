@@ -60,6 +60,8 @@ interface MatchCase {
   resume: Resume;
   /** The first match must be one of these, and be called strong or good. */
   first?: RegExp;
+  /** The first line of the role shown for the first match must be about this, the person's main work. */
+  asks?: RegExp;
   /** None of these may be called a strong or good match. */
   notGood?: RegExp;
 }
@@ -70,20 +72,20 @@ const CHEF = [
 ];
 
 const MATCHES: MatchCase[] = [
-  { name: "account executive", first: /^account-executive/, resume: pdf("Riley Example", "EXPERIENCE",
+  { name: "account executive", first: /^account-executive/, asks: /sell|sales|clos|quota|pipeline|revenue|prospect|deal|territor/i, resume: pdf("Riley Example", "EXPERIENCE",
     "Account Executive, Paylane (payroll software), January 2021 - present", "- Sold payroll and benefits software to mid-market finance leaders. Closed $1.4M in 2024, 118% of quota.", "- Built a new territory in Texas from zero to 46 customers.",
     "Sales Development Representative, Paylane, June 2019 - December 2020", "SKILLS", "Salesforce, outbound, negotiation") },
-  { name: "backend engineer, 4 years", first: /backend/, resume: pdf("Dev Example", "EXPERIENCE",
+  { name: "backend engineer, 4 years", first: /backend/, asks: /api|node|typescript|database|sql|backend|service|aws|kafka|queue/i, resume: pdf("Dev Example", "EXPERIENCE",
     "Backend Engineer, Himal Pay, January 2023 - present", "- Built Node.js and TypeScript payment services on Postgres handling 2M transactions a month.", "- Designed REST APIs and moved background jobs to Kafka on AWS.",
     "SKILLS", "Node.js, TypeScript, PostgreSQL, Redis, Docker, AWS") },
-  { name: "Flutter engineer, 6 years", first: /flutter/, resume: pdf("Nima Example", "EXPERIENCE",
+  { name: "Flutter engineer, 6 years", first: /flutter/, asks: /flutter|dart|mobile|app\b|apps\b|store|ci\/cd/i, resume: pdf("Nima Example", "EXPERIENCE",
     "Senior Mobile Engineer, Yeti Apps, March 2020 - present", "- Led a Flutter banking app with 400,000 users on iOS and Android, using Bloc and clean architecture.", "- Published 5 Flutter apps and set up CI/CD for store releases.",
     "SKILLS", "Flutter, Dart, Firebase, REST") },
-  { name: "junior accountant", first: /finance-officer/, resume: pdf("Asha Example", "EXPERIENCE",
+  { name: "junior accountant", first: /finance-officer/, asks: /account|bank|reconcil|tax|vat|tds|voucher|financ|tally|ledger/i, resume: pdf("Asha Example", "EXPERIENCE",
     "Accounts Assistant, Himal Traders, Kathmandu, June 2025 - present", "- Prepares vouchers, bank reconciliations, VAT and TDS filings in Tally.", "EDUCATION", "Bachelor of Business Studies, 2025") },
-  { name: "product designer", first: /product-designer/, resume: pdf("Mina Example", "EXPERIENCE",
+  { name: "product designer", first: /product-designer/, asks: /design|figma|prototyp|research|wirefram/i, resume: pdf("Mina Example", "EXPERIENCE",
     "Product Designer, Fernhill Labs, May 2022 - present", "- Designed a B2B HR dashboard in Figma from research to handoff. Task time fell 35%.", "- Built and runs the design system used by 4 teams.", "SKILLS", "Figma, prototyping, user research") },
-  { name: "manual tester", first: /manual-qa/, resume: pdf("Kiran Example", "EXPERIENCE",
+  { name: "manual tester", first: /manual-qa/, asks: /test|defect|bug|jira|regression|quality|qa\b/i, resume: pdf("Kiran Example", "EXPERIENCE",
     "QA Tester, Yeti Apps, April 2024 - present", "- Wrote 600 manual test cases for web and mobile releases and logged defects in Jira.", "- Ran regression and API tests with Postman.") },
   { name: "new graduate, no senior roles", notGood: /senior|director|sales-engineer/, resume: pdf("Robin Example", "EDUCATION", "BSc Computer Science, Example State University, 2026",
     "EXPERIENCE", "Software Intern, Fernhill Labs, June 2026 - August 2026", "- Built an internal tool with React and the Claude API that summarizes support tickets.", "SKILLS", "React, Python, SQL") },
@@ -115,7 +117,7 @@ async function details({ name, resume, expect }: DetailsCase): Promise<Outcome> 
 
 const times: number[] = [];
 
-async function matching({ name, resume, first, notGood }: MatchCase, jobs: Awaited<ReturnType<typeof openJobDetails>>): Promise<Outcome> {
+async function matching({ name, resume, first, asks, notGood }: MatchCase, jobs: Awaited<ReturnType<typeof openJobDetails>>): Promise<Outcome> {
   const start = Date.now();
   let result: MatchResult;
   try {
@@ -126,9 +128,10 @@ async function matching({ name, resume, first, notGood }: MatchCase, jobs: Await
   times.push((Date.now() - start) / 1000);
   const rows = result.matches;
   const rightFirst = !first || (first.test(rows[0]?.job.slug ?? "") && rows[0].fit !== "possible");
+  const rightLine = !asks || asks.test(rows[0]?.reasons[0].asks ?? "");
   const oversold = notGood && rows.some((row) => row.fit !== "possible" && notGood.test(row.job.slug));
-  const found = rows.map((row) => `${row.fit}: ${row.job.slug}${row.gap ? ` (gap: ${row.gap})` : ""}`).join("\n        ") || "no match";
-  return { text: `match: ${name}\n        ${found}`, ok: rightFirst && !oversold };
+  const found = rows.map((row) => `${row.fit}: ${row.job.slug}${row.gap ? ` (gap: ${row.gap})` : ""}${row.reasons.map((r) => `\n          asks: ${r.asks}\n          ${r.text}`).join("")}`).join("\n        ") || "no match";
+  return { text: `match: ${name}\n        ${found}`, ok: rightFirst && rightLine && !oversold };
 }
 
 async function main() {

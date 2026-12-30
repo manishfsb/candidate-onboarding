@@ -91,14 +91,10 @@ function Listings({ roles }: { roles: Listing[] }) {
         <li key={job.id}>
           <Link prefetch={false} href={`/jobs/${job.slug}`} className="group flex items-center gap-4 py-5 sm:gap-5 sm:py-6">
             <TeamIcon team={job.team} />
-            <div>
+            <div className="min-w-0 flex-1">
               <h3 className="mb-2 text-lg font-semibold tracking-tight group-hover:text-blue-700 sm:text-xl">{job.title}</h3>
-              <JobInfo job={job} />
+              <JobInfo job={job} columns />
             </div>
-            <span className="ml-auto flex shrink-0 items-center gap-2 text-sm font-semibold text-blue-700">
-              <span className="hidden sm:inline">View role</span>
-              <Icon name="arrow" className="size-5 motion-safe:transition-transform group-hover:translate-x-1" />
-            </span>
           </Link>
         </li>
       ))}

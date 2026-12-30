@@ -2,5 +2,4 @@
 export const portalDisplay = {
   matches: 3,
   initialOpenRoles: 4,
-  evidenceChars: 100,
 };

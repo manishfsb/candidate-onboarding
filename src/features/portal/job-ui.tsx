@@ -46,9 +46,10 @@ export function TeamIcon({ team }: { team: string }) {
   );
 }
 
-export function JobInfo({ job }: { job: Listing }) {
+/** `columns` = in a list with room for it, each detail lines up with the ones above and below. */
+export function JobInfo({ job, columns = false }: { job: Listing; columns?: boolean }) {
   return (
-    <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-slate-600">
+    <div className={`flex flex-wrap gap-y-1.5 text-sm text-slate-600 ${columns ? "gap-x-8 md:grid md:grid-cols-[11rem_20rem_1fr]" : "gap-x-5"}`}>
       <span className="flex items-center gap-1.5"><Icon name="team" />{job.team}</span>
       <span className="flex items-center gap-1.5"><Icon name="pin" />{job.location}</span>
       <span className="flex items-center gap-1.5"><Icon name="level" />{job.experience_level}</span>

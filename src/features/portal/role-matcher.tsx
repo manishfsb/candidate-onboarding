@@ -5,7 +5,8 @@ import { useState } from "react";
 import { MockLabel } from "@/components/panel";
 import { Icon, JobInfo, TeamIcon } from "./job-ui";
 import styles from "./portal.module.css";
-import { chooseResume, useResumeSession } from "./resume-session";
+import { placeName, placesOf } from "./places";
+import { choosePlace, chooseResume, useResumeSession } from "./resume-session";
 import { portalDisplay } from "./display-config";
 import type { Fit, RoleMatch } from "./role-matches";
 
@@ -30,12 +31,12 @@ function FitLabel({ fit }: { fit: Fit }) {
 }
 
 function Evidence({ facts }: { facts: string[] }) {
-  const text = facts.join("; ");
-  if (text.length <= portalDisplay.evidenceChars) return <p className="mt-0.5 text-slate-600"><span className="sr-only">From your resume: </span>{text}</p>;
   return (
     <details className="mt-1 text-slate-600">
-      <summary className="w-fit cursor-pointer text-blue-800 hover:underline">Resume evidence</summary>
-      <p className="mt-1">{text}</p>
+      <summary className="w-fit cursor-pointer text-blue-800 hover:underline">Résumé evidence</summary>
+      <ul className="mt-1 list-disc space-y-1 pl-5 marker:text-blue-600">
+        {facts.map((fact) => <li key={fact}>{fact}</li>)}
+      </ul>
     </details>
   );
 }
@@ -71,50 +72,70 @@ function MatchPane({ matches }: { matches: RoleMatch[] }) {
             <JobInfo job={job} />
           </div>
         </div>
+        <h4 className="-mb-2 text-sm text-slate-600">What this role asks for, and how you meet it</h4>
         <ul key={job.id} className="space-y-3 text-sm wrap-anywhere">
-          {reasons.map(({ text, evidence }, index) => (
+          {reasons.map(({ asks, text, evidence }, index) => (
             <li key={index} className="flex gap-2">
               <Icon name="confirmed" className="mt-0.5 size-4 shrink-0 text-emerald-700" />
-              <div><p className="font-semibold">{text}</p><Evidence facts={evidence} /></div>
+              <div><p className="font-semibold">{asks}</p><p className="mt-0.5">{text}</p><Evidence facts={evidence} /></div>
             </li>
           ))}
           {gap && <li className="flex gap-2 text-slate-600">
             <Icon name="info" className="mt-0.5 size-4 shrink-0 text-amber-700" />
-            <span>Not shown on your resume: {gap}</span>
+            <span>Not shown on your résumé: {gap}</span>
           </li>}
         </ul>
         <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
           <Link prefetch={false} href={href} className={styles.button}>View role <Icon name="arrow" /></Link>
-          <Link prefetch={false} href={`${href}/apply`} className="inline-flex min-h-11 items-center font-semibold text-blue-800 hover:underline">Apply with resume</Link>
+          <Link prefetch={false} href={`${href}/apply`} className="inline-flex min-h-11 items-center font-semibold text-blue-800 hover:underline">Apply with résumé</Link>
         </div>
       </div>
     </div>
   );
 }
 
-export function RoleMatcher({ maxBytes, openRoles }: { maxBytes: number; openRoles: number }) {
-  const { file, result, error, reading } = useResumeSession();
+/** `locations` = the location of every open role, as its post says it. */
+export function RoleMatcher({ maxBytes, locations }: { maxBytes: number; locations: string[] }) {
+  const { file, result, error, reading, place, applied = [] } = useResumeSession();
+  const places = [...new Set(locations.flatMap(placesOf))].sort();
+  const openRoles = place ? locations.filter((location) => placesOf(location).includes(place)).length : locations.length;
+  const roles = `${openRoles === 1 ? "our open role" : `all ${openRoles} open roles`}${place ? ` in ${placeName(place)}` : ""}`;
   const limit = `${maxBytes / 1024 ** 2} MB`;
-  const matches = result?.matches.slice(0, portalDisplay.matches) ?? [];
+  // The next match moves up when someone has applied to one of the first.
+  const matches = result?.matches.filter(({ job }) => !applied.includes(job.id)).slice(0, portalDisplay.matches) ?? [];
   const ready = !!file;
+  const where = places.length > 1 && (
+    <label className={`relative flex w-fit items-center gap-2 text-sm text-slate-700 ${ready ? "sm:ml-auto" : "mt-4"}`}>
+      <Icon name="pin" className="pointer-events-none absolute left-3 size-4 text-slate-500" />
+      <span className="sr-only">Where do you want to work?</span>
+      <select value={place ?? ""} onChange={(event) => void choosePlace(event.target.value || undefined, maxBytes)}
+        className="min-h-11 cursor-pointer appearance-none rounded-xl border border-slate-300 bg-white py-2 pr-9 pl-9 font-medium hover:border-slate-500">
+        <option value="">Any location</option>
+        {places.map((name) => <option key={name}>{name}</option>)}
+      </select>
+      <Icon name="down" className="pointer-events-none absolute right-3 size-4" />
+    </label>
+  );
   return (
     <section aria-labelledby="match-title" className="mt-8 rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className={ready ? "flex flex-wrap items-center justify-between gap-2 p-4 sm:px-6" : "grid items-center gap-5 p-5 sm:grid-cols-2 sm:p-7"}>
         <div>
           <h2 id="match-title" className="flex items-center gap-2 text-xl font-bold tracking-tight sm:text-2xl">
             {ready && <Icon name="star" className="size-6 text-blue-700" />}
-            {result ? "Your matches" : ready ? "Your resume" : "Match your resume to open roles"}
+            {result ? "Your matches" : ready ? "Your résumé" : "Match your résumé to open roles"}
             {result?.isMock && <MockLabel />}
           </h2>
           {!ready && <p className="mt-1 text-sm text-slate-600">
-            Claude AI compares your resume with {openRoles === 1 ? "our open role" : `all ${openRoles} open roles`}.
+            Claude AI compares your résumé with {roles}.
           </p>}
+          {!ready && where}
         </div>
+        {ready && where}
         <label className={`flex min-h-11 max-w-full cursor-pointer items-center justify-center gap-2 rounded-xl border text-sm focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-blue-700 hover:bg-blue-50 ${ready
           ? "border-slate-200 px-3 text-slate-700"
           : "flex-col border-dashed border-blue-400 bg-slate-50 p-5 font-semibold text-blue-800"}`}>
           <input className="sr-only" type="file" accept=".pdf,.docx" id="match-resume"
-            aria-label={ready ? `Replace resume, ${file.name}` : "Choose a resume"}
+            aria-label={ready ? `Replace résumé, ${file.name}` : "Choose a résumé"}
             onChange={(event) => {
               const chosen = event.target.files?.[0];
               event.target.value = "";
@@ -126,39 +147,38 @@ export function RoleMatcher({ maxBytes, openRoles }: { maxBytes: number; openRol
             <Icon name="swap" className="size-4 shrink-0 text-blue-700" />
           </> : <>
             <Icon name="cloud" className="size-7" />
-            Choose a resume
+            Choose a résumé
             <span className="text-xs font-normal text-slate-600">PDF or DOCX · Up to {limit}</span>
           </>}
         </label>
       </div>
       <div role="status" className="px-5 text-sm text-slate-700 sm:px-6">
-        {reading && <p className="pb-4">{reading === "matches" ? "Comparing your resume with open roles. This takes 10 to 20 seconds…" : "Reading your resume…"}</p>}
+        {reading && <div className="pb-5">
+          <p>{reading === "matches" ? "Comparing your résumé with open roles…" : "Reading your résumé…"}</p>
+          <div aria-hidden="true" className={styles.loading} />
+        </div>}
         {file && !reading && !result && (
           <button type="button" className="mb-3 min-h-10 cursor-pointer font-semibold text-blue-800 hover:underline"
-            onClick={() => void chooseResume(file, "matches", maxBytes)}>Find matches with this resume</button>
+            onClick={() => void chooseResume(file, "matches", maxBytes)}>Find matches with this résumé</button>
         )}
         {error && <p className="pb-4 text-red-800">{error}</p>}
         {result && (!matches.length
-          ? <p className="pb-4">No close matches right now. You can still apply to any role below.</p>
+          ? <p className="pb-4">{result.matches.length ? "You’ve applied to all your matches." : `No close matches${place ? ` in ${placeName(place)}` : ""} right now.`} You can still apply to any role below.</p>
           : <p className="sr-only">{matches.length} suggested {matches.length === 1 ? "role" : "roles"}, best match first.</p>)}
       </div>
-      {matches.length > 0 && <MatchPane matches={matches} />}
+      {matches.length > 0 && <MatchPane key={matches.map(({ job }) => job.id).join()} matches={matches} />}
       <div className={`flex flex-wrap items-center justify-between gap-x-3 px-4 py-2 text-xs text-slate-600 sm:px-6 sm:text-sm ${matches.length ? "" : "border-t border-slate-200"}`}>
         <span className="flex min-h-9 items-center gap-2">
           <Icon name={ready && !reading ? "confirmed" : "shield"} className="size-4 shrink-0 text-emerald-700" />
-          {ready && !reading ? "Resume ready for any role in this tab" : "Resume not saved until you submit"}
+          {ready && !reading ? "Résumé ready for any role in this tab" : "Résumé not saved until you submit"}
         </span>
         <details className="group open:w-full">
           <summary className="flex min-h-10 w-fit cursor-pointer items-center gap-1.5 font-medium hover:text-blue-800">
             <Icon name="info" /> How it works <Icon name="down" className="size-4 group-open:rotate-180" />
           </summary>
           <p className="max-w-2xl pb-3 leading-relaxed">
-            {result && (result.compared < result.open
-              ? `Claude reviewed all ${result.open} open roles and compared ${result.compared} in detail. `
-              : `Claude compared all ${result.open} open roles. `)}
-            We show up to {portalDisplay.matches} matches. Suggestions don’t affect your application.
-            Your resume and contact details carry over to the form in this tab. Refreshing or closing it clears them.
-            {" "}<Link href="/privacy" target="_blank" className="text-blue-800 underline">Privacy</Link>
+            Claude Haiku compares your résumé with {roles} and
+            shows up to {portalDisplay.matches} that suit it best.
           </p>
         </details>
       </div>

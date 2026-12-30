@@ -3,6 +3,7 @@ import { POST as readDetails } from "@/app/api/resume/details/route";
 import { POST as findMatches } from "@/app/api/resume/matches/route";
 import { checkContact } from "@/features/portal/contact";
 import { openJobDetails } from "@/features/portal/jobs";
+import { placesOf } from "@/features/portal/places";
 import { checkMatches, matchRoles, type Fit } from "@/features/portal/role-matches";
 import { keepResume, newResume, resumeSession } from "@/features/portal/resume-session";
 import { submissionLimits } from "@/features/portal/submission-limits";
@@ -126,9 +127,9 @@ describe("filling in the form", () => {
     expect(await errorOf(await readDetails(upload(Buffer.from("hello"))))).toEqual([422, expect.stringMatching(/couldn’t read this file/)]);
     expect(generateObject).not.toHaveBeenCalled();
     generateObject.mockResolvedValueOnce({ data: { ...nothing, is_resume: false }, model: "x", isMock: false });
-    expect(await errorOf(await readDetails(upload(pdf)))).toEqual([422, "This file doesn’t look like a resume."]);
+    expect(await errorOf(await readDetails(upload(pdf)))).toEqual([422, "This file doesn’t look like a résumé."]);
     generateObject.mockRejectedValueOnce(new Error("secret detail"));
-    expect(await errorOf(await readDetails(upload(pdf)))).toEqual([503, "We can’t read resumes right now."]);
+    expect(await errorOf(await readDetails(upload(pdf)))).toEqual([503, "We can’t read résumés right now."]);
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("secret detail");
   });
 
@@ -146,7 +147,7 @@ describe("filling in the form", () => {
 
 describe("matching roles", () => {
   const facts = { Y1: "2 years of work in total, from the job dates", R1: "Analyst at Brightwater (2 years)", S1: "Lists the skill: SQL" };
-  const match = (role: number, evidence: string[], fit: Fit = "strong") => ({ role, fit, gap: null, reasons: [{ text: "You did this work.", evidence }] });
+  const match = (role: number, evidence: string[], fit: Fit = "strong") => ({ role, fit, gap: null, reasons: [{ asks: "D1", text: "You did this work.", evidence }] });
 
   it("compares the closest ten roles in full, without the name or contact details", async () => {
     const response = await findMatches(upload(pdf));
@@ -158,6 +159,28 @@ describe("matching roles", () => {
     expect(comparison.prompt.match(/"role": /g)).toHaveLength(10);
     expect(comparison.prompt).not.toMatch(/Taylor|taylor@|010-0142/);
     expect(await db.query("select 1 from applications")).toEqual([]);
+  });
+
+  it("leaves out roles elsewhere before comparing, when a place is chosen", async () => {
+    const ask = async (place: string) => {
+      const body = new FormData();
+      body.set("resume", new File([new Uint8Array(pdf)], "cv.pdf", { type: "application/pdf" }));
+      body.set("place", place);
+      return (await findMatches(new Request("http://localhost", { method: "POST", body }))).json();
+    };
+    const us = await ask("United States");
+    expect(us).toMatchObject({ compared: 10, open: 12 });
+    expect(us.matches.every((match: { job: { location: string } }) => /New York|San Francisco/.test(match.job.location))).toBe(true);
+    expect(await ask("India")).toMatchObject({ compared: 5, open: 5 });
+    expect(await ask("Atlantis")).toMatchObject({ compared: 0, open: 0, matches: [] });
+  });
+
+  it("reads places from the location of any job", () => {
+    expect(placesOf("New York City (On-site)")).toEqual(["United States"]);
+    expect(placesOf("San Francisco or New York City (On-site)")).toEqual(["United States"]);
+    expect(placesOf("India or Nepal (On-site)")).toEqual(["India", "Nepal"]);
+    expect(placesOf("Remote, US")).toEqual(["United States"]);
+    expect(placesOf("Berlin (Hybrid)")).toEqual(["Berlin"]);
   });
 
   it("compares every role when there are ten or fewer, whatever the shortlist says", async () => {
@@ -193,8 +216,25 @@ describe("matching roles", () => {
   it("drops a reason with a number that is in neither the resume nor the role", async () => {
     const [job] = (await openJobDetails()).map((row) => ({ ...row, experience_level: "Any", summary: "Pays 1,200 people." }));
     const texts = ["You managed a team of 20 engineers.", "Your 2 years at Brightwater fit a role that pays 1200 people."];
-    const answer = { matches: [{ role: 1, fit: "strong" as const, gap: null, reasons: texts.map((text) => ({ text, evidence: ["R1"] })) }] };
+    const answer = { matches: [{ role: 1, fit: "strong" as const, gap: null, reasons: texts.map((text, i) => ({ asks: `D${i + 1}`, text, evidence: ["R1"] })) }] };
     expect(checkMatches(answer, [job], facts, 2)[0].reasons.map((reason) => reason.text)).toEqual([texts[1]]);
+  });
+
+  it("shows the role's own line for each reason, once, and drops lines the role does not have", async () => {
+    const [job] = (await openJobDetails()).map((row) => ({ ...row, experience_level: "Any", responsibilities: ["Run payroll", "Write reports"], requirements: ["SQL"] }));
+    const reason = (asks: string) => ({ asks, text: `About ${asks[0]}.`, evidence: ["R1"] });
+    const lines = (...asks: string[]) => checkMatches({ matches: [{ role: 1, fit: "good", gap: null, reasons: asks.map(reason) }] }, [job], facts, 2)[0]?.reasons.map((r) => r.asks);
+    expect(lines("D2", "Q1")).toEqual(["Write reports", "SQL"]);
+    expect(lines("D9", "Q1", "Q1")).toEqual(["SQL"]);
+    expect(lines("Run payroll", "constructor")).toBeUndefined();
+  });
+
+  it("does not tick a line about years when the job dates are too short for it", async () => {
+    const [job] = (await openJobDetails()).map((row) => ({ ...row, experience_level: "6+ years", responsibilities: ["Run payroll"], requirements: ["6+ years of payroll experience"] }));
+    const reasons = ["Q1", "D1"].map((asks) => ({ asks, text: "You ran payroll.", evidence: ["R1"] }));
+    const asked = (years: number) => checkMatches({ matches: [{ role: 1, fit: "good", gap: null, reasons }] }, [job], facts, years)[0].reasons.map((r) => r.asks);
+    expect(asked(2)).toEqual(["Run payroll"]);
+    expect(asked(7)).toEqual(["6+ years of payroll experience", "Run payroll"]);
   });
 
   it("lowers a role that asks for more years than the job dates show", async () => {

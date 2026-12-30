@@ -2,7 +2,7 @@ import { crc32, inflateRawSync } from "node:zlib";
 import { config } from "@/lib/config";
 
 const { maxBytes, types } = config.resume;
-export const sizeError = `Choose a resume no larger than ${maxBytes / 1024 ** 2} MB.`;
+export const sizeError = `Choose a résumé no larger than ${maxBytes / 1024 ** 2} MB.`;
 
 function isPdf(bytes: Buffer) {
   if (!/^%PDF-(1\.[0-7]|2\.0)\s/.test(bytes.toString("latin1", 0, 10))) return false;
@@ -60,9 +60,9 @@ function isDocx(bytes: Buffer) {
 }
 
 export async function readResume(file: FormDataEntryValue | null) {
-  if (!(file instanceof File) || !file.size) return "Attach a non-empty PDF or DOCX resume.";
+  if (!(file instanceof File) || !file.size) return "Attach a non-empty PDF or DOCX résumé.";
   if (file.size > maxBytes) return sizeError;
-  if (/[\\/\p{Cc}]/u.test(file.name)) return "Rename your resume and try again.";
+  if (/[\\/\p{Cc}]/u.test(file.name)) return "Rename your résumé and try again.";
   const extension = /\.([^.]+)$/.exec(file.name)?.[1].toLowerCase();
   const mime = Object.keys(types).find((key) => types[key] === extension);
   if (!mime || (file.type && file.type !== "application/octet-stream" && file.type !== mime)) {
@@ -77,5 +77,5 @@ export async function readResume(file: FormDataEntryValue | null) {
   } catch {
     // Invalid offsets or deflate data are file errors.
   }
-  return "We couldn’t read this file. Export your resume as a PDF or DOCX and try again.";
+  return "We couldn’t read this file. Export your résumé as a PDF or DOCX and try again.";
 }
