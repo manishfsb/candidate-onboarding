@@ -1,6 +1,5 @@
-.score { display: flex; align-items: center; gap: 18px; margin-top: 14px; }
+.score { --tone: #d17f1b; display: flex; align-items: center; gap: 18px; margin-top: 14px; }
 .score > strong { font-size: 44px; line-height: 1; font-weight: 700; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
-.score { --tone: #d17f1b; }
 .score[data-passed=true] { --tone: #1f9d78; }
 .score > div { flex: 1; min-width: 0; padding-top: 6px; }
 .score > svg { flex: none; color: var(--tone); }
@@ -70,8 +69,8 @@
 .sources { margin-top: 8px; font-size: 13px; }
 .details { margin-top: 10px; font-size: 13px; }
 .details summary { color: var(--blue); font-weight: 600; cursor: pointer; }
-.card { margin-top: 8px; border-radius: 10px; padding: 10px 13px 12px; color: white; background: #1a2740; }
-.card a { color: #b9cdff; }
+.found { margin-top: 8px; border-radius: 10px; padding: 10px 13px 12px; color: white; background: #1a2740; }
+.found a { color: #b9cdff; }
 .shared { margin-top: 14px; border-radius: 10px; padding: 11px 13px; background: #f3f6fc; }
 .shared blockquote { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .shared a { overflow-wrap: anywhere; }

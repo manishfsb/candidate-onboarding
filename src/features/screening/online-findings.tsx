@@ -113,7 +113,7 @@ export function Evidence({ result, given }: { result: StoredResearch; given: str
         <details className={s.details}>
           <summary>What each page shows</summary>
           {pages.map(({ platform, match_reason }) => (
-            <div key={platform} className={s.card}>
+            <div key={platform} className={s.found}>
               <strong>{platform === "portfolio" ? "Website" : NAMES[platform]}</strong>
               <span className={s.fact}>{hide(match_reason)}</span>
               <PlatformFindings platform={platform} result={result} links />
