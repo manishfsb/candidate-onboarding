@@ -14,7 +14,7 @@ import type { Facts, InterviewFacts } from "./facts";
 const KINDS = [
   "check_failed", "onboarding_problem", "offer_expired", "not_held", "invite", "offer_unsigned", "decide", "offer_draft", "offer_terms",
   "notice", "message_failed", "feedback", "wording", "round_on_hold", "confirm_time", "step_failed", "checks_open", "join_slack",
-  "screening_failed", "choose_time", "not_invited", "stuck", "below_threshold",
+  "resume_held", "screening_failed", "choose_time", "not_invited", "stuck", "below_threshold",
 ] as const;
 export type Kind = (typeof KINDS)[number];
 
@@ -55,7 +55,12 @@ export function findNeeds(p: Facts, now: Date): Need[] {
   const overdue = (since: Date | string) => hours(since) * 60 >= limits.appMinutes;
 
   if (p.status === "applied") screening();
-  if (p.status === "screened" && waited(p.stage_since)) add({
+  if (p.status === "screened" && p.held) add({
+    kind: "resume_held", group: "you", since: p.stage_since,
+    text: `${p.score !== null && p.threshold !== null ? `Scored ${p.score}, ${p.score < p.threshold ? "below" : "enough for"} the ${p.threshold} needed. ` : ""}Not decided by the app, because ${p.held}.`,
+    suggestion: "Read the resume yourself, then shortlist or reject.",
+  });
+  else if (p.status === "screened" && waited(p.stage_since)) add({
     kind: "below_threshold", group: "you", since: p.stage_since,
     text: p.score === null ? "Nobody has decided about this application." : `Scored ${p.score}${p.threshold !== null && p.score < p.threshold ? `, below the ${p.threshold} needed` : ""}. Nobody has decided yet.`,
     suggestion: "Read the evidence, then shortlist or reject.",

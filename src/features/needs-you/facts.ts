@@ -1,6 +1,7 @@
 import { linkKey } from "@/features/offer/remind";
 import { stageJoins } from "@/features/dashboard/candidates";
 import type { Summary } from "@/features/interview/summary";
+import { reasonToHold } from "@/features/screening/hidden";
 import type { StepName } from "@/features/interview/steps";
 import { maxTries } from "@/features/interview/steps";
 import type { LetterTerms } from "@/features/offer/letter";
@@ -27,6 +28,8 @@ export interface Facts {
   screening_started_at: Date | null;
   score: number | null;
   threshold: number | null;
+  /** Why the app left the decision to a person, whatever the score. Null once a person has decided something. */
+  held: string | null;
   /** First round first. A cancelled one is only here when something about a withdrawal still needs a person. */
   interviews: InterviewFacts[];
   offer: OfferFacts | null;
@@ -92,13 +95,16 @@ const byApplication = <T extends { application_id: string }>(rows: T[]) => {
 };
 
 export async function loadFacts(db: Db, now: Date): Promise<Facts[]> {
-  type Person = Omit<Facts, "interviews" | "offer" | "onboarding" | "checks" | "unsent">;
+  type Person = Omit<Facts, "held" | "interviews" | "offer" | "onboarding" | "checks" | "unsent"> & { flags: Parameters<typeof reasonToHold>[0] };
   const people = await db.query<Person>(
     `select a.id, c.full_name as name, a.phone, j.title as job, a.status, a.screening_state, a.screening_error, a.screening_started_at,
             greatest(coalesce(h.created_at, a.submitted_at), case when i.round >= 2 then i.created_at end, won.at) as stage_since,
-            won.at is not null as cleared, j.interview_rounds as rounds_needed, s.score, s.threshold
+            won.at is not null as cleared, j.interview_rounds as rounds_needed, s.score, s.threshold,
+            case when (select actor_type from status_history where application_id = a.id order by id desc limit 1) = 'ai' then s.flags end as flags
      from applications a join candidates c on c.id = a.candidate_id join jobs j on j.id = a.job_id
-     left join lateral (select score, threshold from screenings where application_id = a.id order by id desc limit 1) s on true
+     left join lateral (select score, threshold,
+                               jsonb_build_object('addressed_to_ai', result->'addressed_to_ai', 'hidden_text', result->'hidden_text') as flags
+                        from screenings where application_id = a.id order by id desc limit 1) s on true
      ${stageJoins}
      -- Someone who is onboarded, rejected or withdrew is done, unless a last step for them has failed.
      where a.status not in ('onboarded', 'rejected', 'withdrawn')
@@ -142,8 +148,9 @@ export async function loadFacts(db: Db, now: Date): Promise<Facts[]> {
   ]);
 
   const [rounds, letters, joins, results, messages] = [byApplication(interviews), byApplication(offers), byApplication(onboarding), byApplication(checks), byApplication(unsent)];
-  return people.map((person) => ({
+  return people.map(({ flags, ...person }) => ({
     ...person,
+    held: reasonToHold(flags),
     interviews: (rounds.get(person.id) ?? []).map((i) => ({
       ...i, broken: steps.filter((s) => s.interview_id === i.id && s.tries >= maxTries(s.step)).map((s) => s.step),
     })),
