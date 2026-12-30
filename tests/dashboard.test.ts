@@ -7,6 +7,7 @@ import CandidatePage from "@/app/admin/candidates/[id]/page";
 import OutboxPage from "@/app/admin/outbox/page";
 import AdminPage from "@/app/admin/candidates/page";
 import Events from "@/app/admin/events/page";
+import ActivityPage from "@/app/admin/activity/page";
 import Home from "@/app/admin/page";
 import Insights from "@/app/admin/insights/page";
 import NewJob from "@/app/admin/jobs/new/page";
@@ -252,6 +253,24 @@ describe("dashboard navigation", () => {
     await add(a, "shortlisted", "2026-12-21T09:00:00Z");
     expect((await recentActivity()).map((n) => [n.status, n.count, n.person?.id])).toEqual([
       ["shortlisted", 1, id(a)], ["applied", 2, undefined], ["applied", 1, id(a)]]);
+  });
+
+  it("shows a sent interview invitation in recent activity, next to the status and not in its place", async () => {
+    await db.query("delete from status_history");
+    const [slot] = await db.query<{ id: string }>("select s.id from interview_slots s join interviews i on i.id = s.interview_id where i.application_id = $1 limit 1", [id(205)]);
+    await db.query("insert into status_history (application_id, to_status, actor_type, actor_name, created_at) values ($1, 'shortlisted', 'ai', 'test', '2026-12-21T15:00:00Z')", [id(205)]);
+    const mail = (key: string, status: string) => db.query(
+      `insert into messages (dedupe_key, channel, recipient, subject, body, status, sent_at, application_id)
+       values ($1, 'email', 'x@example.com', 's', 'b', $2, '2026-12-21T16:00:00Z', $3)`, [key, status, id(205)]);
+    // An offer letter has the same kind of key. It is no invitation.
+    await mail("offer:" + id(999), "sent");
+    await mail("offer:" + slot.id, "failed");
+    const news = async () => (await recentActivity()).map((n) => [n.status, n.person?.id]);
+    expect(await news()).toEqual([["shortlisted", id(205)]]);
+    await db.query("update messages set status = 'sent' where dedupe_key = $1", ["offer:" + slot.id]);
+    expect(await news()).toEqual([["invited", id(205)], ["shortlisted", id(205)]]);
+    for (const html of [renderToStaticMarkup(await Home()), renderToStaticMarkup(await ActivityPage())])
+      expect(html).toMatch(/<strong>Grace Kim<\/strong> · Invited to First Interview[\s\S]*<strong>Grace Kim<\/strong> · Shortlisted/);
   });
 
   it("preserves existing filtered dashboard bookmarks", async () => {
