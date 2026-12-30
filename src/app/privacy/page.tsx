@@ -28,7 +28,7 @@ const SECTIONS: { heading: string; text?: string; items?: string[] }[] = [
       "To review your application, arrange interviews and write to you about them.",
       "We save your sponsorship answer with this application for onboarding planning. It does not affect résumé matching or scoring.",
       "An AI model, Claude, reads your résumé and messages. It scores the résumé against the job, helps to schedule interviews and compares the interview transcript with the job.",
-      "For shortlisted applications, Claude may look up public professional information, such as a GitHub profile.",
+      "For shortlisted applications, Claude may look up public professional information, such as a GitHub profile. We may ask GitHub which public account uses your email address.",
       "AI does not reject applicants or make offers. A person decides that.",
     ],
   },

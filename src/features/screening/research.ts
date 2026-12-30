@@ -7,7 +7,7 @@ import { findProfile } from "@/lib/profile-links";
 import { OUT, type Status } from "@/lib/status";
 import { explainAiError, ScreeningError } from "./errors";
 import { experienceWarning } from "./experience";
-import { isMissingOnX, lookUpGithub, type GithubAccount } from "./github";
+import { findByEmail, hasEmail, isMissingOnX, lookUpGithub, type GithubAccount } from "./github";
 import { dbJson } from "./json";
 import { untrusted, untrustedJson } from "./prompt";
 import type { StoredScreening } from "./score";
@@ -29,6 +29,8 @@ type Platform = Profile["platform"];
 interface Subject {
   status: Status;
   full_name: string;
+  /** Only for finding their GitHub account. Never part of a request to Claude or of the result. */
+  email: string | null;
   job_title: string;
   requirements: string[];
   linkedin_url: string;
@@ -188,7 +190,7 @@ async function claim(db: Db, applicationId: string, onlyIfShortlisted: boolean):
 
 async function loadSubject(db: Db, applicationId: string): Promise<Subject> {
   const [subject] = await db.query<Subject>(
-    `select a.status, c.full_name, j.title as job_title, j.requirements, a.linkedin_url, a.portfolio_url,
+    `select a.status, c.full_name, c.email, j.title as job_title, j.requirements, a.linkedin_url, a.portfolio_url,
             (select result from screenings s where s.application_id = a.id order by id desc limit 1) as screening
      from applications a
      join candidates c on c.id = a.candidate_id
@@ -283,7 +285,7 @@ export async function research(subject: Subject, search: typeof generateText = g
   if (!screening) throw new ScreeningError("The resume must be screened before online research can start.");
 
   const links = unique([subject.linkedin_url, subject.portfolio_url, ...(screening.links ?? [])]);
-  const [{ accounts, missing: noGithub }, noX] = await Promise.all([githubAccounts(links), missingX(links)]);
+  const [{ accounts, missing: noGithub, owned }, noX] = await Promise.all([githubAccounts(links, subject.email), missingX(links)]);
   const missing = [...noGithub, ...noX];
   // A link that leads nowhere is reported, and not searched for.
   const given = links.filter((url) => !missing.some((gone) => gone === (ownerKey(pageKey(url)) ?? pageKey(url))));
@@ -326,6 +328,7 @@ export async function research(subject: Subject, search: typeof generateText = g
     given,
     missing,
     linked: linksOf(accounts),
+    owned,
     github: given.flatMap((url) => {
       const owner = ownerKey(pageKey(url)) ?? pageKey(url)!;
       if (!owner.startsWith("github.com/")) return [];
@@ -369,15 +372,37 @@ const unique = (urls: (string | null)[]) => [
   ...new Map(urls.flatMap((url) => (webUrl(url) ? [[pageKey(url)!, webUrl(url)!] as const] : []))).values(),
 ];
 
-/** Looks up the GitHub accounts the candidate gave. GitHub states the owner's website and X account. */
-async function githubAccounts(given: string[]): Promise<{ accounts: GithubAccount[]; missing: string[] }> {
+interface Owned { url: string; reason: string; facts: string[] }
+
+/**
+ * Looks up the GitHub accounts the candidate gave. GitHub states the owner's website and X account.
+ * `owned` is the account that has the candidate's email, which is stronger than any name. GitHub is asked
+ * to search for the email only when none of the given accounts has it.
+ */
+async function githubAccounts(given: string[], email: string | null): Promise<{ accounts: GithubAccount[]; missing: string[]; owned: Owned | null }> {
   const usernames = given.flatMap((url) => /^github\.com\/([^/]+)/.exec(pageKey(url) ?? "")?.[1] ?? []);
   const names = [...new Set(usernames)].slice(0, 3);
   const answers = await Promise.all(names.map(lookUpGithub));
-  return {
-    accounts: answers.filter((answer) => answer !== null && answer !== "missing"),
-    missing: names.filter((_, i) => answers[i] === "missing").map((name) => `github.com/${name}`),
-  };
+  const accounts = answers.filter((answer) => answer !== null && answer !== "missing");
+  const missing = names.filter((_, i) => answers[i] === "missing").map((name) => `github.com/${name}`);
+  if (!email) return { accounts, missing, owned: null };
+
+  const reason = "Public commits by this account were made with the email on the application.";
+  for (const account of accounts)
+    if (await hasEmail(account, email)) return { accounts, missing, owned: { url: account.url, reason, facts: factsOf(account) } };
+  const username = await findByEmail(email);
+  if (!username) return { accounts, missing, owned: null };
+  const known = accounts.find((account) => pageKey(account.url) === pageKey(`github.com/${username}`));
+  const account = known ?? (await lookUpGithub(username));
+  if (!account || account === "missing") return { accounts, missing, owned: null };
+  const how = known ? "" : names.length ? " The candidate linked a different one." : " The candidate did not link it.";
+  return { accounts: known ? accounts : [...accounts, account], missing, owned: { url: account.url, reason: reason + how, facts: factsOf(account) } };
+}
+
+/** What GitHub says, for when Claude's report has nothing about the account. */
+function factsOf({ public_repos, recent_repos }: GithubAccount): string[] {
+  const latest = recent_repos.slice(0, 3).map(({ name, language }) => (language ? `${name} (${language})` : name));
+  return [`${public_repos} public ${public_repos === 1 ? "project" : "projects"}.`, ...(latest.length ? [`Latest: ${latest.join(", ")}.`] : [])];
 }
 
 /** The X account the candidate gave, if X has no such account. */
@@ -456,7 +481,7 @@ const noMatch = (platform: Platform, match_reason: string): Profile => ({
 /** Enforces the identity rules in code, whatever the AI answered. */
 export function checkResearch(
   result: Omit<ResearchResult, "brief">,
-  links: { found: string[]; given: (string | null)[]; missing?: string[]; sections?: Profile["sections"]; linked?: { from: string; to: string }[]; github?: { url: string; shows: Shown }[] },
+  links: { found: string[]; given: (string | null)[]; missing?: string[]; sections?: Profile["sections"]; linked?: { from: string; to: string }[]; owned?: Owned | null; github?: { url: string; shows: Shown }[] },
 ): Omit<ResearchResult, "brief"> {
   const keys = (urls: (string | null)[]) => new Set(urls.map(pageKey).filter((key) => key !== null));
   const found = keys(links.found);
@@ -470,6 +495,12 @@ export function checkResearch(
   const github = new Map((links.github ?? []).map(({ url, shows }) => [pageKey(url), shows]));
 
   const best = new Map<Platform, Profile>();
+  if (links.owned) {
+    // The email settles whose account it is, whatever Claude thought of the name.
+    const { url, reason, facts } = links.owned;
+    const same = result.profiles.find((p) => p.platform === "github" && pageKey(p.url) !== null && (ownerKey(pageKey(p.url)) ?? pageKey(p.url)) === pageKey(url));
+    best.set("github", { platform: "github", url, confidence: "high", match_reason: reason, findings: same?.findings.length ? same.findings : facts });
+  }
   // GitHub first, because other profiles may depend on it.
   const answers = [...result.profiles].sort((a, b) => Number(b.platform === "github") - Number(a.platform === "github"));
   for (const answer of answers) {
@@ -539,8 +570,8 @@ export function checkResearch(
       return unconfirmed("Link from the candidate. Nothing on the account names the candidate or an employer from the resume.");
     if (shows === "unavailable") return unconfirmed("Link from the candidate. GitHub could not be asked who owns this account.");
     if (shows === "employer") return checked;
-    // Many people share a name, so it never makes an account certain.
-    if (shows === "name") return { ...checked, confidence: "medium" };
+    // Many people share a name, so it confirms nothing by itself.
+    if (shows === "name") return unconfirmed("Link from the candidate. Only the name on the account matches.");
     if (found.has(key) || found.has(owner)) return checked;
     const source = linkedFrom.get(key);
     if (source) {

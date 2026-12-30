@@ -1355,10 +1355,85 @@ describe("identity checks", () => {
       expect(check([profile("github", github)], { found: [github], github: [{ url: github, shows: "nothing" }] } as never).profiles[2].confidence).toBe("low");
     });
 
-    it("never calls an account certain because of a name alone", () => {
+    it("does not confirm an account because of a name alone", () => {
       const shows = (what: string) =>
         check([profile("github", github)], { given: [github], found: [github], github: [{ url: github, shows: what }] } as never).profiles[2].confidence;
-      expect([shows("employer"), shows("name")]).toEqual(["high", "medium"]);
+      expect([shows("employer"), shows("name")]).toEqual(["high", "low"]);
+    });
+
+    describe("the email on the application", () => {
+      const account = (login: string, name: string | null = null) => ({ html_url: `https://github.com/${login}`, name, company: null, bio: null, blog: "", public_repos: 2 });
+      const commit = (email: string, login: string | null) => ({ commit: { author: { email } }, author: login && { login } });
+      type Answers = { commits?: object[] | number; found?: object[] | number; link?: string | null; profiles?: object[]; name?: string };
+      /** Runs research with an invented GitHub. `mine` is the applicant's email. */
+      const run = async (make: (mine: string) => Answers) => {
+        const id = await shortlisted();
+        const mine = `${id}@example.com`;
+        const { commits = [], found = [], link = github, profiles = [], name } = make(mine);
+        const reply = (answer: object | number) => (typeof answer === "number" ? new Response("no", { status: answer }) : Response.json(answer));
+        const urls: string[] = [];
+        vi.stubEnv("ANTHROPIC_API_KEY", "test");
+        vi.stubGlobal("fetch", async (url: string) => {
+          urls.push(url);
+          if (url.includes("/search/commits")) return reply(typeof found === "number" ? found : { items: found });
+          if (url.includes("/commits")) return reply(commits);
+          if (url.includes("/repos")) return Response.json([{ name: "ledger", language: "Go", stargazers_count: 0, fork: false }]);
+          return Response.json(account(url.split("/").at(-1)!, name));
+        });
+        await db.query("update applications set portfolio_url = $2 where id = $1", [id, link]);
+        generateText.mockClear().mockResolvedValueOnce({ data: "notes", model: "claude-test", isMock: false, sources: [] });
+        generateObject.mockClear();
+        answers(report({ profiles }));
+        try {
+          expect(await researchApplication(id)).toBe("done");
+        } finally {
+          vi.unstubAllGlobals();
+        }
+        const { result } = (await stateOf(id)).research[0];
+        const sent = JSON.stringify([generateText.mock.calls, generateObject.mock.calls.map(([input]) => input.prompt)]);
+        // Claude and the saved result never contain the email.
+        expect(sent + JSON.stringify(result)).not.toContain(mine);
+        return { github: result.profiles.find((p) => p.platform === "github")!, searched: urls.some((url) => url.includes("/search/")), urls, mine };
+      };
+
+      it("confirms an account without a name, and does not send the email to GitHub", async () => {
+        const { github: found, urls, mine } = await run((mine) => ({ commits: [commit("other@example.com", "nightowl42"), commit(mine.toUpperCase(), "NightOwl42")] }));
+        expect(found).toMatchObject({ confidence: "high", url: github, match_reason: expect.stringMatching(/email on the application/), findings: ["2 public projects.", "Latest: ledger (Go)."] });
+        expect(decodeURIComponent(urls.join())).not.toContain(mine);
+      });
+
+      it("keeps what Claude found about the account, also when Claude was unsure", async () => {
+        const { github: found } = await run((mine) => ({ commits: [commit(mine, "nightowl42")], profiles: [{ ...profile("github", `${github}/ledger`, "low"), findings: ["Built a ledger"] }] }));
+        expect(found).toMatchObject({ confidence: "high", url: github, findings: ["Built a ledger"] });
+      });
+
+      it("does not trust a typed email that GitHub ties to nobody, or to somebody else", async () => {
+        for (const login of [null, "stranger"]) {
+          const { github: found } = await run((mine) => ({ commits: [commit(mine, login)], profiles: [profile("github", github)] }));
+          expect(found.confidence).toBe("low");
+        }
+      });
+
+      it("searches by email when no link was given", async () => {
+        const { github: found, searched } = await run((mine) => ({ link: null, found: [commit(mine, null), commit(mine, "quietcoder")] }));
+        expect(searched).toBe(true);
+        expect(found).toMatchObject({ confidence: "high", url: "https://github.com/quietcoder", match_reason: expect.stringMatching(/did not link it/) });
+      });
+
+      it("prefers the account with the email to a stranger's account on the resume", async () => {
+        const { github: found } = await run((mine) => ({ found: [commit(mine, "quietcoder")], profiles: [profile("github", github)], name: "Sam Rivera" }));
+        expect(found).toMatchObject({ url: "https://github.com/quietcoder", match_reason: expect.stringMatching(/linked a different one/), findings: ["2 public projects.", "Latest: ledger (Go)."] });
+      });
+
+      it("finds nobody when the email is hidden, and goes on when GitHub refuses, without logging the email", async () => {
+        const hidden = await run(() => ({ commits: [commit("1+nightowl42@users.noreply.github.com", "nightowl42")], profiles: [profile("github", github)], name: "Sam Rivera" }));
+        expect(hidden.github).toMatchObject({ confidence: "low", match_reason: expect.stringMatching(/Only the name/) });
+        const refused = await run(() => ({ commits: 403, found: 403, profiles: [profile("github", github)] }));
+        expect(refused.github.confidence).toBe("low");
+        const logged = JSON.stringify(vi.mocked(console.error).mock.calls);
+        expect(logged).toContain("GitHub email check failed: 403");
+        expect(logged).not.toMatch(/@example\.com|%40/);
+      });
     });
 
     it("does not confirm a website that nobody opened", () => {

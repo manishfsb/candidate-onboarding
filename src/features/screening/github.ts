@@ -52,6 +52,55 @@ export async function lookUpGithub(username: string): Promise<GithubAccount | "m
   }
 }
 
+interface Commit {
+  commit?: { author?: { email?: string | null } | null };
+  /** The account that has this email. Null when no account does. */
+  author?: { login?: string } | null;
+}
+/** Newest projects whose commits are read, one request each. GitHub allows 60 an hour. */
+const READ_COMMITS_OF = 3;
+
+/** Whose commits these are, if they were made with this email. Anyone can type an email into a commit, so the account counts too. */
+const accountOf = (commits: Commit[], email: string) =>
+  commits.find((c) => c.author?.login && c.commit?.author?.email?.trim().toLowerCase() === email.trim().toLowerCase())?.author?.login ?? null;
+
+// Errors are logged by status only, because the address of a search contains the email.
+const failed = (error: unknown) =>
+  console.error(`GitHub email check failed: ${error instanceof HttpError ? error.status : "no answer"}`);
+
+/** True if the account's own public commits carry this email. The email is compared here and not sent to GitHub. */
+export async function hasEmail(account: GithubAccount, email: string): Promise<boolean> {
+  const login = account.url.split("/").at(-1)!;
+  if (!isLive.ai()) return false;
+  try {
+    for (const { name } of account.recent_repos.slice(0, READ_COMMITS_OF)) {
+      const commits = await requestJson<Commit[]>(
+        "GitHub", `https://api.github.com/repos/${login}/${encodeURIComponent(name)}/commits?author=${login}&per_page=30`,
+      ).catch((error) => {
+        if (error instanceof HttpError && error.status === 409) return []; // an empty project
+        throw error;
+      });
+      if (accountOf(commits, email)?.toLowerCase() === login.toLowerCase()) return true;
+    }
+  } catch (error) {
+    failed(error);
+  }
+  return false;
+}
+
+/** The username of the account that made public commits with this email, if there is one. Sends the email to GitHub. */
+export async function findByEmail(email: string): Promise<string | null> {
+  if (!isLive.ai() || !/^[^\s@:"]+@[^\s@:"]+$/.test(email)) return null;
+  try {
+    const query = encodeURIComponent(`author-email:${email}`);
+    const { items } = await requestJson<{ items?: Commit[] }>("GitHub", `https://api.github.com/search/commits?q=${query}&per_page=30`);
+    return accountOf(items ?? [], email);
+  } catch (error) {
+    failed(error);
+    return null;
+  }
+}
+
 const isMissing = (error: unknown) => error instanceof HttpError && error.status === 404;
 
 /**
