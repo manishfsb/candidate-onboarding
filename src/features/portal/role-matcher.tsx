@@ -126,9 +126,6 @@ export function RoleMatcher({ maxBytes, locations }: { maxBytes: number; locatio
             {result || comparing ? "Your matches" : ready ? "Your résumé" : "Match your résumé to open roles"}
             {result?.isMock && <MockLabel />}
           </h2>
-          {!ready && <p className="mt-1 text-sm text-slate-600">
-            Claude AI compares your résumé with {roles}.
-          </p>}
           {!ready && where}
         </div>
         {ready && where}
