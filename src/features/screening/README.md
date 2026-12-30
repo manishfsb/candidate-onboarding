@@ -59,14 +59,9 @@ Research starts by itself when a candidate is shortlisted, by AI or by a person.
 
 `tests/fair-research.test.ts` runs eight people through these rules, with the expected result written first: nothing online, a quiet LinkedIn with private repositories, a LinkedIn page that cannot be opened, a namesake, a link to somebody else's account, a nickname on GitHub, other dates, and a stranger from the same school. It also checks that the score and stage stay the same.
 
-### Work the candidate shares
+### Work the candidate shared
 
-The page where a candidate chooses an interview time has an optional box, "Anything you'd like us to see?". It lists the links from the application and takes up to three more, and a short note. This is for people whose best work is private, or is not code.
-
-- Skipping it is never shown to the recruiter.
-- The recruiter sees it under "From the candidate", behind the info icon next to the name. Nobody has checked it, and it never changes the score. Claude reads neither the note nor those links. It sees only the address and public details of a GitHub account.
-- If no GitHub account is confirmed yet and one is added, the app reads it with the same ownership rules and without a new web search. Other links are only shown to the hiring team, because they may open something private.
-- The secret link of an open interview is the permission. Each candidate can save five times, so the link cannot be used to start readings without end.
+The interview page used to have an optional box for links and a short note. It was removed on Dec 30, so nothing new is saved. What people already shared stays on their profile under "From the candidate", behind the info icon next to the name. Nobody has checked it, and it never changes the score. Claude reads neither the note nor those links. It sees only the address and public details of a GitHub account.
 
 "No match" is a normal result. A matching name alone is never enough, and a handle that looks nothing like the name is never held against a candidate.
 

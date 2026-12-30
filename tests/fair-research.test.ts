@@ -4,13 +4,11 @@ import InterviewPage from "@/app/interview/[token]/page";
 import { ProfilePanel } from "@/features/dashboard/panel";
 import { onlineChecks, platformChecks } from "@/features/screening/online-summary";
 import { ResearchPanel } from "@/features/screening/panel";
-import { checkResearch, joinBrief, type StoredResearch } from "@/features/screening/research";
-import { shareWork } from "@/features/screening/share-actions";
-import { readSharedWork, saveSharedWork, SHARE_LIMITS } from "@/features/screening/shared-work";
+import { checkResearch, joinBrief, refreshGithub, type StoredResearch } from "@/features/screening/research";
+import { readSharedWork } from "@/features/screening/shared-work";
 import * as aiAdapter from "@/lib/adapters/ai";
 import { ResearchResult } from "@/lib/contracts";
 import { migrate, openLocal, type Db } from "@/lib/db";
-import { transition } from "@/lib/status";
 import { seedDemo } from "./helpers/demo";
 
 const after = vi.hoisted(() => vi.fn());
@@ -23,7 +21,6 @@ vi.mock("@/lib/adapters/ai", async (original) => ({ ...(await original<object>()
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const APP = id(203);
 const TOKEN = "fair-research-token";
-const human = { type: "human", name: "Rachel Stone" } as const;
 let db: Db;
 beforeAll(async () => {
   for (const key of ["DATABASE_URL", "ANTHROPIC_API_KEY", "GOOGLE_REFRESH_TOKEN", "SLACK_BOT_TOKEN", "FIREFLIES_API_KEY", "DEMO_INBOX"]) vi.stubEnv(key, "");
@@ -92,64 +89,29 @@ describe("people with little or nothing online", () => {
   });
 });
 
-describe("work that the candidate shares", () => {
-  const form = (links: string[], note = "") => {
-    const data = new FormData();
-    links.forEach((link) => data.append("link", link));
-    data.set("note", note);
-    return data;
-  };
-  const page = async (search: Record<string, string> = {}) =>
-    renderToStaticMarkup(await InterviewPage({ params: Promise.resolve({ token: TOKEN }), searchParams: Promise.resolve(search) } as never));
+describe("work that the candidate shared", () => {
+  const share = (links: string[], note: string | null = null) =>
+    db.query("update applications set shared_work = $2 where id = $1", [APP, JSON.stringify({ links, note, at: "2026-12-29T15:00:00.000Z", saves: 1 })]);
 
-  it("is optional, and the profile says nothing when they skip it", async () => {
-    expect(await page()).toMatch(/Optional[\s\S]*If you skip this, nothing changes/);
+  it("is no longer asked for on the interview page", async () => {
+    const page = renderToStaticMarkup(await InterviewPage({ params: Promise.resolve({ token: TOKEN }), searchParams: Promise.resolve({}) } as never));
+    expect(page).toContain("interview");
+    expect(page).not.toMatch(/like us to see|Share with the team|<textarea[^>]*name="note"/);
+  });
+
+  it("is not mentioned on the profile of someone who shared nothing", async () => {
     await save({ profiles: [], discrepancies: [], brief: "" });
     expect(await html()).not.toMatch(/From the candidate|shared their work|skipped/);
   });
 
-  it("shows links and the note to the recruiter, safely and without an email address", async () => {
-    expect(await shareWork(TOKEN, {}, form(["figma.com/file/abc", "https://example.org/essay", "figma.com/file/abc"], "I led <b>this</b>. Write to me@example.org"))).toEqual({ done: true });
+  it("still shows earlier links and notes to the recruiter, safely and without an email address", async () => {
+    await share(["https://figma.com/file/abc"], "I led <b>this</b>. Write to me@example.org");
     const shown = await html();
     expect(shown).toContain('href="https://figma.com/file/abc"');
     expect(shown).toContain("I led &lt;b&gt;this&lt;/b&gt;. Write to [email hidden]");
-    expect(shown.match(/figma\.com\/file\/abc<\/a>/g)).toHaveLength(1);
-    expect(await page()).toContain('value="https://example.org/essay"');
   });
 
-  it.each([
-    [["javascript:alert(1)"], "", /not a link/], [["me@example.org"], "", /not a link/], [["my portfolio"], "", /not a link/], [["localhost"], "", /not a link/],
-    [["a.com", "b.com", "c.com", "d.com"], "", /up to 3/], [[], "", /first/], [[], "x".repeat(SHARE_LIMITS.note + 1), /under 600/],
-  ])("refuses %j and keeps what was typed", async (links, note, message) => {
-    const state = await shareWork(TOKEN, {}, form(links, note));
-    expect(state).toMatchObject({ error: expect.stringMatching(message), links, note });
-    expect(after).not.toHaveBeenCalled();
-  });
-
-  it("can be changed and removed again, but not without end", async () => {
-    await saveSharedWork(db, TOKEN, { links: ["a.com"], note: "" });
-    expect(await saveSharedWork(db, TOKEN, { links: [], note: "" })).toEqual({ applicationId: APP });
-    expect(await html()).not.toContain("From the candidate");
-    for (let n = 2; n < SHARE_LIMITS.saves; n++) await saveSharedWork(db, TOKEN, { links: [], note: `Try ${n}` });
-    expect(await saveSharedWork(db, TOKEN, { links: [], note: "Once more" })).toMatchObject({ error: expect.stringMatching(/several times/) });
-  });
-
-  it("is closed to a wrong link, and to someone who has left", async () => {
-    expect(await saveSharedWork(db, "wrong", { links: ["a.com"], note: "" })).toHaveProperty("error");
-    await transition(db, { applicationId: APP, to: "rejected", actor: human, reason: "Role filled" });
-    expect(await saveSharedWork(db, TOKEN, { links: ["a.com"], note: "" })).toHaveProperty("error");
-    expect(await page()).not.toContain("Anything you");
-  });
-
-  it("is closed on the link of a finished round, while the next round is open", async () => {
-    await saveSharedWork(db, TOKEN, { links: ["a.com"], note: "" });
-    await db.query("update interviews set status = 'completed' where candidate_token = $1", [TOKEN]);
-    expect(await saveSharedWork(db, TOKEN, { links: [], note: "" })).toHaveProperty("error");
-    expect(await page()).not.toMatch(/Anything you|a\.com/);
-    await db.query("update interviews set status = 'awaiting_candidate' where candidate_token = $1", [TOKEN]);
-  });
-
-  it("reads a GitHub account they add later, once, without a web search and without sending the note to Claude", async () => {
+  it("reads a GitHub account they shared, once, without a web search and without sending the note to Claude", async () => {
     const none = (platform: Profile["platform"]): Profile => ({ platform, url: null, confidence: "no_match", match_reason: "", findings: [] });
     await save({ profiles: [none("linkedin"), none("x"), none("github")], discrepancies: [], brief: "One. Two?" });
     const [{ email }] = await db.query<{ email: string }>("select c.email from candidates c join applications a on a.candidate_id = c.id where a.id = $1", [APP]);
@@ -162,14 +124,13 @@ describe("work that the candidate shares", () => {
       : Response.json({ html_url: GITHUB, name: null, company: null, location: null, bio: null, blog: "", twitter_username: null, public_repos: 1 }));
     vi.stubGlobal("fetch", fetch);
     vi.mocked(aiAdapter.generateObject).mockResolvedValue({ data: { projects: [] }, model: "test", isMock: false } as never);
-    await shareWork(TOKEN, {}, form([`${GITHUB}/tool`], "A private note"));
-    await after.mock.calls[0][0]();
+    await share([`${GITHUB}/tool`], "A private note");
+    await refreshGithub(APP);
     expect(await html()).toMatch(/Also public: tool[\s\S]*The candidate gave another page/);
     expect(aiAdapter.generateText).not.toHaveBeenCalled();
     expect(JSON.stringify(vi.mocked(aiAdapter.generateObject).mock.calls)).not.toContain("A private note");
     const requests = fetch.mock.calls.length;
-    await shareWork(TOKEN, {}, form([`${GITHUB}/tool`], "Another note"));
-    await after.mock.calls[1][0]();
+    await refreshGithub(APP);
     expect(fetch.mock.calls).toHaveLength(requests);
   });
 

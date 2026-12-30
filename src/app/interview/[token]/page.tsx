@@ -4,9 +4,6 @@ import { CandidateView } from "@/features/scheduling/candidate-view";
 import { moveProblem } from "@/features/scheduling/move";
 import { openTimes } from "@/features/scheduling/open-times";
 import { findInterview, offerOf, slotsOf } from "@/features/scheduling/store";
-import { shareWork } from "@/features/screening/share-actions";
-import { ShareForm } from "@/features/screening/share-form";
-import { SHARE_LIMITS, sharedWorkFor } from "@/features/screening/shared-work";
 import { getDb } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -36,11 +33,5 @@ export default async function InterviewPage({ params, searchParams }: PageProps<
       })
     : null;
   const withdrawing = query.withdraw === "1";
-  const share = changing || withdrawing ? null : await sharedWorkFor(db, token);
-  return (
-    <>
-      <CandidateView interview={interview} slots={slots} open={open} changing={changing} withdrawing={withdrawing} />
-      {share && <ShareForm action={shareWork.bind(null, token)} saved={share.saved && { links: share.saved.links, note: share.saved.note }} given={share.given} limits={SHARE_LIMITS} />}
-    </>
-  );
+  return <CandidateView interview={interview} slots={slots} open={open} changing={changing} withdrawing={withdrawing} />;
 }
