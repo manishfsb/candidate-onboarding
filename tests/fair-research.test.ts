@@ -1,0 +1,168 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import InterviewPage from "@/app/interview/[token]/page";
+import { ResearchPanel } from "@/features/screening/panel";
+import { checkResearch, joinBrief, type StoredResearch } from "@/features/screening/research";
+import { shareWork } from "@/features/screening/share-actions";
+import { readSharedWork, saveSharedWork, SHARE_LIMITS } from "@/features/screening/shared-work";
+import * as aiAdapter from "@/lib/adapters/ai";
+import { ResearchResult } from "@/lib/contracts";
+import { migrate, openLocal, type Db } from "@/lib/db";
+import { transition } from "@/lib/status";
+import { seedDemo } from "./helpers/demo";
+
+const after = vi.hoisted(() => vi.fn());
+vi.mock("next/server", async (original) => ({ ...(await original<object>()), after }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), refresh: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }), notFound: () => { throw new Error("not found"); } }));
+vi.mock("@/lib/adapters/storage", () => ({ saveFile: vi.fn(), prepareStorage: vi.fn(), readStoredFile: vi.fn() }));
+vi.mock("@/lib/adapters/ai", async (original) => ({ ...(await original<object>()), generateObject: vi.fn(), generateText: vi.fn() }));
+
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const APP = id(203);
+const TOKEN = "fair-research-token";
+const human = { type: "human", name: "Rachel Stone" } as const;
+let db: Db;
+beforeAll(async () => {
+  for (const key of ["DATABASE_URL", "ANTHROPIC_API_KEY", "GOOGLE_REFRESH_TOKEN", "SLACK_BOT_TOKEN", "FIREFLIES_API_KEY", "DEMO_INBOX"]) vi.stubEnv(key, "");
+  db = await openLocal();
+  await migrate(db);
+  await seedDemo(db);
+  (globalThis as unknown as { __db: Promise<Db> }).__db = Promise.resolve(db);
+  await db.query("delete from interviews where application_id = $1", [APP]);
+  await db.query(
+    `insert into interviews (application_id, interviewer_id, round, status, candidate_token, interviewer_token)
+     select a.id, j.interviewer_id, 1, 'awaiting_candidate', $2, 'fair-research-interviewer' from applications a join jobs j on j.id = a.job_id where a.id = $1`, [APP, TOKEN]);
+});
+beforeEach(async () => {
+  await db.query("delete from research_profiles where application_id = $1", [APP]);
+  await db.query("update applications set shared_work = null, status = 'shortlisted' where id = $1", [APP]);
+  after.mockClear();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => { vi.unstubAllGlobals(); vi.stubEnv("ANTHROPIC_API_KEY", ""); });
+
+type Profile = ResearchResult["profiles"][number];
+const LINKEDIN = "https://www.linkedin.com/in/sam-example";
+const GITHUB = "https://github.com/sam-example";
+const claim = (platform: Profile["platform"], url: string, confidence: Profile["confidence"] = "high"): Profile =>
+  ({ platform, url, confidence, match_reason: "Claude's reason.", findings: ["A finding"] });
+const conflict = (source_url: string) => ({ resume_says: "2020 - 2024", online_says: "2021 - 2024", source_url, severity: "major" as const });
+const html = async () => renderToStaticMarkup(await ResearchPanel({ applicationId: APP }));
+const save = (result: StoredResearch) =>
+  db.query("insert into research_profiles (application_id, result, model) values ($1, $2, 'test')", [APP, JSON.stringify(result)]);
+
+describe("people with little or nothing online", () => {
+  /** What the recruiter should see was written before the first run. `confirmed` is LinkedIn, X, GitHub. */
+  const CASES: { who: string; claude: Profile[]; links: Omit<Parameters<typeof checkResearch>[1], "found" | "given"> & { found?: string[]; given?: string[] }; conflicts?: ReturnType<typeof conflict>[]; confirmed: string[]; ask: number; shows: string[] }[] = [
+    { who: "has nothing public anywhere", claude: [], links: {}, confirmed: [], ask: 0, shows: ["That is normal", "Nothing public found"] },
+    { who: "has a quiet LinkedIn that hides the jobs, private repositories and no X",
+      claude: [claim("linkedin", LINKEDIN)], links: { found: [LINKEDIN], given: [LINKEDIN], sections: { experience: "not_visible", education: "agrees" } },
+      confirmed: ["linkedin"], ask: 0, shows: ["Their jobs are not public there", "X and GitHub: </span>Nothing public found"] },
+    { who: "gave a LinkedIn page that no search can open", claude: [claim("linkedin", LINKEDIN)],
+      links: { given: [LINKEDIN], sections: { experience: "not_visible", education: "not_visible" } }, confirmed: [], ask: 0, shows: ["LinkedIn: </span>Not confirmed as theirs"] },
+    { who: "shares a name with the owner of a GitHub account", claude: [claim("github", GITHUB)], conflicts: [conflict(GITHUB)],
+      links: { found: [GITHUB], given: [GITHUB], github: [{ url: GITHUB, shows: "name" }] }, confirmed: [], ask: 0, shows: ["GitHub: </span>Not confirmed as theirs"] },
+    { who: "linked somebody else's GitHub account", claude: [claim("github", GITHUB)], conflicts: [conflict(GITHUB)],
+      links: { given: [GITHUB], github: [{ url: GITHUB, shows: "nothing" }] }, confirmed: [], ask: 0, shows: ["GitHub: </span>Not confirmed as theirs"] },
+    { who: "uses a nickname on GitHub, with the same email", claude: [], links: { given: [GITHUB], owned: { url: GITHUB, reason: "Same email.", facts: ["2 public projects."] } },
+      confirmed: ["github"], ask: 0, shows: ["High confidence", "2 public projects."] },
+    { who: "has other dates on LinkedIn", claude: [claim("linkedin", LINKEDIN)], conflicts: [conflict(LINKEDIN)],
+      links: { found: [LINKEDIN], sections: { experience: "agrees", education: "agrees" } }, confirmed: ["linkedin"], ask: 1, shows: ["Worth asking about", "2021 - 2024"] },
+    { who: "went to the same school as a stranger with the same name", claude: [claim("linkedin", LINKEDIN)], conflicts: [conflict(LINKEDIN)],
+      links: { found: [LINKEDIN], sections: { experience: "differs", education: "agrees" } }, confirmed: [], ask: 0, shows: ["LinkedIn: </span>Not confirmed as theirs"] },
+  ];
+
+  it.each(CASES)("is fair to someone who $who", async ({ claude, links, conflicts = [], confirmed, ask, shows }) => {
+    const before = await db.query("select score, result from screenings where application_id = $1 order by id", [APP]);
+    const result = checkResearch({ profiles: claude, discrepancies: conflicts }, { found: [], given: [], ...links });
+    expect(result.profiles.filter((p) => p.confidence === "high" || p.confidence === "medium").map((p) => p.platform)).toEqual(confirmed);
+    expect(result.discrepancies).toHaveLength(ask);
+    await save({ ...result, brief: joinBrief(["One.", "Two?"], result) });
+    const page = await html();
+    for (const text of shows) expect(page).toContain(text);
+    if (!ask) expect(page).not.toContain("Worth asking about");
+    // An unconfirmed page never shows what it says, because it may be about somebody else.
+    if (!confirmed.length) expect(page).not.toContain("A finding");
+    expect(await db.query("select score, result from screenings where application_id = $1 order by id", [APP])).toEqual(before);
+    expect(await db.query("select status from applications where id = $1", [APP])).toEqual([{ status: "shortlisted" }]);
+  });
+});
+
+describe("work that the candidate shares", () => {
+  const form = (links: string[], note = "") => {
+    const data = new FormData();
+    links.forEach((link) => data.append("link", link));
+    data.set("note", note);
+    return data;
+  };
+  const page = async (search: Record<string, string> = {}) =>
+    renderToStaticMarkup(await InterviewPage({ params: Promise.resolve({ token: TOKEN }), searchParams: Promise.resolve(search) } as never));
+
+  it("is optional, and the profile says nothing when they skip it", async () => {
+    expect(await page()).toMatch(/Optional[\s\S]*If you skip this, nothing changes/);
+    await save({ profiles: [], discrepancies: [], brief: "" });
+    expect(await html()).not.toMatch(/From the candidate|shared their work|skipped/i);
+  });
+
+  it("shows links and the note to the recruiter, safely and without an email address", async () => {
+    expect(await shareWork(TOKEN, {}, form(["figma.com/file/abc", "https://example.org/essay", "figma.com/file/abc"], "I led <b>this</b>. Write to me@example.org"))).toEqual({ done: true });
+    const shown = await html();
+    expect(shown).toContain('href="https://figma.com/file/abc"');
+    expect(shown).toContain("I led &lt;b&gt;this&lt;/b&gt;. Write to [email hidden]");
+    expect(shown.match(/figma\.com\/file\/abc<\/a>/g)).toHaveLength(1);
+    expect(await page()).toContain('value="https://example.org/essay"');
+  });
+
+  it.each([
+    [["javascript:alert(1)"], "", /not a link/], [["me@example.org"], "", /not a link/], [["my portfolio"], "", /not a link/], [["localhost"], "", /not a link/],
+    [["a.com", "b.com", "c.com", "d.com"], "", /up to 3/], [[], "", /first/], [[], "x".repeat(SHARE_LIMITS.note + 1), /under 600/],
+  ])("refuses %j and keeps what was typed", async (links, note, message) => {
+    const state = await shareWork(TOKEN, {}, form(links, note));
+    expect(state).toMatchObject({ error: expect.stringMatching(message), links, note });
+    expect(after).not.toHaveBeenCalled();
+  });
+
+  it("can be changed and removed again, but not without end", async () => {
+    await saveSharedWork(db, TOKEN, { links: ["a.com"], note: "" });
+    expect(await saveSharedWork(db, TOKEN, { links: [], note: "" })).toEqual({ applicationId: APP });
+    expect(await html()).not.toContain("From the candidate");
+    for (let n = 2; n < SHARE_LIMITS.saves; n++) await saveSharedWork(db, TOKEN, { links: [], note: `Try ${n}` });
+    expect(await saveSharedWork(db, TOKEN, { links: [], note: "Once more" })).toMatchObject({ error: expect.stringMatching(/several times/) });
+  });
+
+  it("is closed to a wrong link, and to someone who has left", async () => {
+    expect(await saveSharedWork(db, "wrong", { links: ["a.com"], note: "" })).toHaveProperty("error");
+    await transition(db, { applicationId: APP, to: "rejected", actor: human, reason: "Role filled" });
+    expect(await saveSharedWork(db, TOKEN, { links: ["a.com"], note: "" })).toHaveProperty("error");
+    expect(await page()).not.toContain("Anything you");
+  });
+
+  it("reads a GitHub account they add later, once, without a web search and without sending the note to Claude", async () => {
+    const none = (platform: Profile["platform"]): Profile => ({ platform, url: null, confidence: "no_match", match_reason: "", findings: [] });
+    await save({ profiles: [none("linkedin"), none("x"), none("github")], discrepancies: [], brief: "One. Two?" });
+    const [{ email }] = await db.query<{ email: string }>("select c.email from candidates c join applications a on a.candidate_id = c.id where a.id = $1", [APP]);
+    vi.stubEnv("ANTHROPIC_API_KEY", "test");
+    const fetch = vi.fn(async (url: string) =>
+      url.endsWith("/readme") ? new Response("# tool\n\nA small tool that sorts support tickets.")
+      : url.includes("/search/") ? Response.json({ total_count: 0, items: [] })
+      : url.includes("/commits") ? Response.json([{ commit: { author: { email } }, author: { login: "sam-example" } }])
+      : url.includes("/repos") ? Response.json([{ name: "tool", html_url: `${GITHUB}/tool`, owner: { login: "sam-example" }, description: null, language: "Python", stargazers_count: 0, fork: false, created_at: "2024-01-01T00:00:00Z", pushed_at: null }])
+      : Response.json({ html_url: GITHUB, name: null, company: null, location: null, bio: null, blog: "", twitter_username: null, public_repos: 1 }));
+    vi.stubGlobal("fetch", fetch);
+    vi.mocked(aiAdapter.generateObject).mockResolvedValue({ data: { projects: [] }, model: "test", isMock: false } as never);
+    await shareWork(TOKEN, {}, form([`${GITHUB}/tool`], "A private note"));
+    await after.mock.calls[0][0]();
+    expect(await html()).toMatch(/High confidence[\s\S]*>tool</);
+    expect(aiAdapter.generateText).not.toHaveBeenCalled();
+    expect(JSON.stringify(vi.mocked(aiAdapter.generateObject).mock.calls)).not.toContain("A private note");
+    const requests = fetch.mock.calls.length;
+    await shareWork(TOKEN, {}, form([`${GITHUB}/tool`], "Another note"));
+    await after.mock.calls[1][0]();
+    expect(fetch.mock.calls).toHaveLength(requests);
+  });
+
+  it("ignores saved data in an unknown shape", () => {
+    for (const saved of [null, {}, { links: "x" }, { links: [], note: null, at: "", saves: 1 }]) expect(readSharedWork(saved)).toBeNull();
+  });
+});

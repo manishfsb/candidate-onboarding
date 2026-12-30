@@ -1214,7 +1214,7 @@ describe("profile", () => {
     expect(await icon("LinkedIn")).toMatch(/data-confirmed="true".*Confirmed · high confidence.*Same employers and school\./);
     expect(await icon("GitHub")).toMatch(/href="https:\/\/github.com\/priya".*data-confirmed="false".*Not confirmed.*could not be opened/);
     const x = await icon("X");
-    expect(x).toMatch(/aria-disabled="true".*No match found.*Only other people were found\./);
+    expect(x).toMatch(/aria-disabled="true".*Nothing public found.*Only other people were found\./);
     expect(x).not.toMatch(/href|data-confirmed/);
 
     await save([{ ...result("linkedin", "medium", "https://linkedin.com/in/priya", "Same school."), sections: { experience: "not_visible", education: "agrees" } }]);

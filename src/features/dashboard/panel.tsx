@@ -179,7 +179,7 @@ function ContactLinks({ profile, applicationId, screenedAt, research }: {
       const status = confirmed ? `Confirmed · ${match.confidence} confidence`
         : match && url ? "Research confirmed a different address"
         : result && (url || result.confidence === "low") ? "Not confirmed"
-        : result ? "No match found" : url ? "Not checked yet" : "Not provided";
+        : result ? "Nothing public found" : url ? "Not checked yet" : "Not provided";
       const tooltip = `contact-${platform}`;
       const label = <>
         <span className={s.mark}>

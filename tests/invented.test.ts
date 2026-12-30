@@ -43,8 +43,8 @@ describe("invented profiles", () => {
       expect(html).not.toMatch(/href="https?:/);
     }
     for (const text of ["Found on LinkedIn, X, and GitHub", "Cobalt Payments", "invoice-review", "Says the same as the resume", "example-org/toolkit", "src/index.ts"]) expect(match).toContain(text);
-    expect(match).not.toContain("Differences from the resume");
-    for (const text of ["2 differences from the resume", "Differences from the resume", "payment-ledger", "This is a prototype that is not in use yet"]) expect(difference).toContain(text);
+    expect(match).not.toContain("Worth asking about");
+    for (const text of ["2 differences from the resume", "Worth asking about", "payment-ledger", "This is a prototype that is not in use yet"]) expect(difference).toContain(text);
     expect(nothing).toContain("Nothing confirmed online");
     expect(nothing).not.toContain("No search was run");
   });

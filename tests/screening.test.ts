@@ -1620,7 +1620,7 @@ describe("panel", () => {
     expect(html).toContain(`data-passed="${score >= threshold}"`);
   });
 
-  it("leaves unconfirmed profiles to the icons at the top of the page", async () => {
+  it("names each source that showed nothing, in neutral words", async () => {
     const id = await newApplication();
     answers(facts(), assessment(90), report());
     await startScreening(id);
@@ -1630,7 +1630,8 @@ describe("panel", () => {
     const html = await panel(id);
     expect(html).toContain("One. Two.");
     expect(html).toContain("Nothing confirmed online.");
-    expect(html).not.toMatch(/No match|Not confirmed|LinkedIn|GitHub|Nothing fits/);
+    expect(html).toContain("Nothing public found");
+    expect(html.split("Online research")[1]).not.toMatch(/No match|Nothing fits|Worth asking about|missing/i);
     expect(html).toContain("Nothing confirmed online</small>");
   });
 
@@ -1660,7 +1661,7 @@ describe("panel", () => {
     await save({ profiles: [noMatch("linkedin"), found] });
     const { status, html } = await icon();
     expect(status).toBe("Found on GitHub");
-    expect(html).toMatch(/data-tone="good"[\s\S]*LinkedIn: <\/span>Nothing confirmed/);
+    expect(html).toMatch(/data-tone="good"[\s\S]*LinkedIn: <\/span>Nothing public found/);
     // Mocked research is never shown with the green check of a real one.
     await save({ profiles: [found] }, true);
     expect((await icon()).html).toMatch(/<small>Mocked<\/small>/);

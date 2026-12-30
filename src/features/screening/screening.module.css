@@ -67,6 +67,10 @@
 .why { margin-top: 6px; color: var(--sub); font-size: 13px; line-height: 1.5; }
 .nothing { display: flex; align-items: center; gap: 6px; margin-top: 18px; color: var(--sub); font-size: 13px; }
 .nothing .platform { opacity: .55; filter: grayscale(1); }
+.shared { margin-bottom: 20px; border-radius: 11px; padding: 13px 15px; background: #f3f6fc; }
+.shared blockquote { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shared a { overflow-wrap: anywhere; }
+.shared .note { margin-top: 8px; }
 .conflicts { margin-top: 8px; }
 .conflicts > li { margin-top: 8px; border-radius: 9px; padding: 10px 12px; background: #fff6e0; line-height: 1.55; }
 .conflicts > li[data-severity=major] { background: #ffeef0; }

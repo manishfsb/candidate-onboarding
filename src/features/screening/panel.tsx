@@ -9,9 +9,10 @@ import { OUT, type Status } from "@/lib/status";
 import { githubNow, researchNow, screenNow } from "./actions";
 import { AutoRefresh } from "./auto-refresh";
 import { experienceWarning } from "./experience";
-import { canReadGithub, isConfirmed, resumeBrief, STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
+import { addedAccount, canReadGithub, isConfirmed, resumeBrief, STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
 import { GithubProblems, GithubProjects } from "./github-projects";
 import { RunButton } from "./run-button";
+import { readSharedWork, type SharedWork } from "./shared-work";
 import { heldAtCap, isOptional, MAIN_WORK, MISSING_REQUIREMENT_CAP, pointsLost, scoreOf, shortName, waysToPass, type Level } from "./rubric";
 import { NO_SUMMARY, type StoredScreening } from "./score";
 import s from "./screening.module.css";
@@ -294,8 +295,8 @@ function summary(state: State, row: ResearchRow | undefined): { text: string; ba
 /** One icon next to the résumé. It opens only what was found online. The brief about the resume is in the screening section. */
 export async function ResearchPanel({ applicationId }: { applicationId: string }) {
   const db = await getDb();
-  const [application] = await db.query<{ screened: boolean; status: string }>(
-    `select status,
+  const [application] = await db.query<{ screened: boolean; status: string; shared_work: unknown }>(
+    `select status, shared_work,
             exists (select 1 from screenings where application_id = a.id) as screened
      from applications a where id = $1`,
     [applicationId],
@@ -306,7 +307,8 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
     [applicationId, STUCK_AFTER_MINUTES],
   );
   const allowed = application?.screened && !OUT.includes(application.status as Status);
-  if (!row && !allowed) return null;
+  const shared = readSharedWork(application?.shared_work);
+  if (!row && !allowed && !shared) return null;
   const saved = row?.result.state;
   const state: State = !row ? "none" : saved === "failed" ? "failed" : saved !== "running" ? "done" : row.stuck ? "stopped" : "running";
   const { text, badge, tone } = summary(state, row);
@@ -325,12 +327,13 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
             {badge !== undefined && <i className={`${page.check} ${s.badge}`} data-tone={row?.is_mock ? undefined : tone} aria-hidden="true">{badge}</i>}
           </span>
           <span className={page.tooltip} id="research-status" role="tooltip">
-            Online research<small>{text}</small>{row?.is_mock && <small>Mocked</small>}
+            Online research<small>{text}</small>{shared && <small>The candidate shared their work</small>}{row?.is_mock && <small>Mocked</small>}
           </span>
         </>
       }
     >
       <div className={s.findings}>
+        {shared && <FromCandidate work={shared} />}
         {state === "none" && (
           <p>Not researched yet.{application?.status !== "shortlisted" && " This starts by itself when the candidate is shortlisted."}</p>
         )}
@@ -340,7 +343,7 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
         {state === "stopped" && <p>Research stopped before it finished.</p>}
         {state === "failed" && <Problem title="Research failed. The screening is not affected." detail={row?.result.error} />}
         {state === "done" && <Findings row={row!} />}
-        {allowed && state === "done" && !row!.is_mock && canReadGithub(row!.result) && (
+        {allowed && state === "done" && !row!.is_mock && (canReadGithub(row!.result) || addedAccount(row!.result, shared?.links)) && (
           <form action={githubNow.bind(null, applicationId)}>
             <RunButton icon={<Icon name="github" size={16} />} label={row!.result.github ? "Read GitHub again" : "Read GitHub projects"} busy="Reading GitHub..." />
           </form>
@@ -371,11 +374,11 @@ function Findings({ row }: { row: ResearchRow }) {
   return (
     <>
       {!confirmed.length && (
-        <p>{notSearched(row) ? "No search was run." : "Nothing confirmed online. The score is not affected."}</p>
+        <p>{notSearched(row) ? "No search was run." : "Nothing confirmed online. That is normal, and the score is not affected."}</p>
       )}
       {discrepancies.length > 0 && (
         <>
-          <h3>Differences from the resume</h3>
+          <h3>Worth asking about</h3>
           <ul className={s.conflicts}>
             {discrepancies.map((d, i) => (
               <li key={i} data-severity={d.severity}>
@@ -394,20 +397,37 @@ function Findings({ row }: { row: ResearchRow }) {
             <Source url={profile.url} label="Open profile" />
           </h3>
           {!invented && <p className={s.why}>{profile.match_reason}</p>}
+          {profile.sections?.experience === "not_visible" && <p className={s.why}>Their jobs are not public there, so they were not compared.</p>}
           {(profile.platform !== "github" || !github?.projects.length) && profile.findings.length > 0 && <Bullets items={profile.findings} />}
           {profile.platform === "github" && github && <GithubProjects report={github} />}
         </section>
       ))}
       {github && <GithubProblems report={github} />}
-      {confirmed.length > 0 && others.length > 0 && (
-        <p className={s.nothing}>
-          {others.map(({ platform }) => <PlatformMark key={platform} platform={platform} />)}
-          <span className="sr-only">{new Intl.ListFormat("en").format(others.map(({ platform }) => PLATFORMS[platform]))}: </span>
-          Nothing confirmed
-        </p>
-      )}
+      {!notSearched(row) && (["low", "no_match"] as const).map((confidence) => {
+        const same = others.filter((profile) => profile.confidence === confidence);
+        return same.length > 0 && (
+          <p key={confidence} className={s.nothing}>
+            {same.map(({ platform }) => <PlatformMark key={platform} platform={platform} />)}
+            <span className="sr-only">{new Intl.ListFormat("en").format(same.map(({ platform }) => PLATFORMS[platform]))}: </span>
+            {confidence === "low" ? "Not confirmed as theirs" : "Nothing public found"}
+          </p>
+        );
+      })}
       <p className={s.note}><LocalTime at={row.created_at} /></p>
     </>
+  );
+}
+
+/** In the candidate's own words. Nobody has checked it, and Claude has not read the note. */
+function FromCandidate({ work }: { work: SharedWork }) {
+  const hide = emailHider([]);
+  return (
+    <section className={s.shared}>
+      <h3><Icon name="user" size={16} />From the candidate</h3>
+      {work.note && <blockquote>{hide(work.note)}</blockquote>}
+      {work.links.map((link) => <p key={link}><Source url={link} label={hide(link.replace(/^https?:\/\/(www\.)?|\/$/g, ""))} /></p>)}
+      <p className={s.note}><LocalTime at={new Date(work.at)} /></p>
+    </section>
   );
 }
 

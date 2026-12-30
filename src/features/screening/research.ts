@@ -49,6 +49,8 @@ export interface Subject {
   requirements: string[];
   linkedin_url: string;
   portfolio_url: string | null;
+  /** Links the candidate added on their interview page. */
+  shared_links?: string[] | null;
   screening: StoredScreening | null;
 }
 
@@ -204,7 +206,7 @@ async function claim(db: Db, applicationId: string, onlyIfShortlisted: boolean):
 
 export async function loadSubject(db: Db, applicationId: string): Promise<Subject> {
   const [subject] = await db.query<Subject>(
-    `select a.status, c.full_name, c.email, j.title as job_title, j.requirements, a.linkedin_url, a.portfolio_url,
+    `select a.status, c.full_name, c.email, j.title as job_title, j.requirements, a.linkedin_url, a.portfolio_url, a.shared_work->'links' as shared_links,
             (select result from screenings s where s.application_id = a.id order by id desc limit 1) as screening
      from applications a
      join candidates c on c.id = a.candidate_id
@@ -303,7 +305,7 @@ export async function research(subject: Subject, search: typeof generateText = g
     return { result: { ...invented, brief: joinBrief(mockBrief(subject, screening).brief_sentences, { profiles: [], discrepancies: [] }) }, model: "mock", isMock: true };
   }
 
-  const links = unique([subject.linkedin_url, subject.portfolio_url, ...(screening.links ?? [])]);
+  const links = unique([subject.linkedin_url, subject.portfolio_url, ...(screening.links ?? []), ...(subject.shared_links ?? [])]);
   const [{ lookups, owned }, noX] = await Promise.all([githubAccounts(links, subject.email), missingX(links)]);
   const accounts = [...lookups.values()].flatMap((l) => (l.state === "found" ? [l.account] : []));
   const missing = [...[...lookups].flatMap(([name, l]) => (l.state === "missing" ? [`github.com/${name}`] : [])), ...noX];
@@ -431,9 +433,9 @@ function factsOf({ public_repos, recent_repos }: GithubAccount): string[] {
 }
 
 const githubName = (url: string | null) => /^github\.com\/([^/]+)/.exec(pageKey(url) ?? "")?.[1] ?? null;
-const resumeOf = ({ portfolio_url }: Subject, screening: StoredScreening) => ({
+const resumeOf = ({ portfolio_url, shared_links }: Subject, screening: StoredScreening) => ({
   achievements: screening.achievements, skills: screening.skills, requirements: screening.requirements,
-  links: [...(portfolio_url ? [webUrl(portfolio_url) ?? ""] : []), ...(screening.links ?? [])],
+  links: [...(portfolio_url ? [webUrl(portfolio_url) ?? ""] : []), ...(screening.links ?? []), ...(shared_links ?? [])],
 });
 
 /**
@@ -470,6 +472,13 @@ export function canReadGithub(result: StoredResearch): boolean {
   return result.profiles.some((p) => p.platform === "github" && isConfirmed(p) && githubName(p.url));
 }
 
+/** A GitHub account that the candidate added later, if no account is confirmed yet and this one was not read. */
+export function addedAccount(result: StoredResearch, links: string[] | null | undefined): string | null {
+  if (result.state || result.profiles.some((p) => p.platform === "github" && isConfirmed(p))) return null;
+  const name = (links ?? []).map(githubName).find((found) => found !== null) ?? null;
+  return name === result.github?.username && !canReadGithub(result) ? null : name;
+}
+
 /** Longer than reading GitHub ever takes. After this, somebody can start again. */
 const READING_MINUTES = 3;
 
@@ -498,15 +507,15 @@ export async function refreshGithub(applicationId: string, github: Github | null
 /** Only one person at a time can start this. Returns null if there is nothing to do. */
 async function claimGithub(db: Db, applicationId: string): Promise<{ rowId: number; reading: string; before: StoredResearch } | null> {
   return db.tx(async (t) => {
-    const [application] = await t.query<{ status: Status; screened: boolean }>(
-      `select status, exists (select 1 from screenings where application_id = a.id) as screened from applications a where id = $1 for update`,
+    const [application] = await t.query<{ status: Status; screened: boolean; shared_links: string[] | null }>(
+      `select status, a.shared_work->'links' as shared_links, exists (select 1 from screenings where application_id = a.id) as screened from applications a where id = $1 for update`,
       [applicationId],
     );
     if (!application?.screened || OUT.includes(application.status)) return null;
     const [row] = await t.query<{ id: number; result: StoredResearch; is_mock: boolean }>(
       "select id, result, is_mock from research_profiles where application_id = $1 order by id desc limit 1", [applicationId],
     );
-    if (!row || row.is_mock || !canReadGithub(row.result)) return null;
+    if (!row || row.is_mock || !(canReadGithub(row.result) || addedAccount(row.result, application.shared_links))) return null;
     const { github } = row.result;
     if (Date.now() - Date.parse(github?.reading_since ?? "") < READING_MINUTES * 60_000) return null;
     const reading = new Date().toISOString();
@@ -523,7 +532,7 @@ const saveGithub = (db: Db, rowId: number, reading: string, result: StoredResear
 async function readAgain(subject: Subject, before: StoredResearch, github: Github): Promise<StoredResearch> {
   const old = before.github;
   const confirmed = before.profiles.find((p) => p.platform === "github" && isConfirmed(p));
-  const name = githubName(confirmed?.url ?? null) ?? old!.username;
+  const name = githubName(confirmed?.url ?? null) ?? addedAccount(before, subject.shared_links) ?? old!.username;
   const lookup = await lookUpGithub(name, github);
   const byEmail = lookup.state === "found" && subject.email !== null && (await hasEmail(name, lookup.repos, subject.email, github));
   let profiles = before.profiles;
