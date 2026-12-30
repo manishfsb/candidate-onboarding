@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { lookUpGithub } from "@/features/screening/github";
+import { ProfilePanel } from "@/features/dashboard/panel";
 import { ResearchPanel } from "@/features/screening/panel";
 import { checkCodeQuote, checkQuote, claimAbout, claimsOf, compareProjects, factDifferences, filesToRead, README_SYSTEM } from "@/features/screening/projects";
 import { canReadGithub, refreshGithub, research, type StoredResearch } from "@/features/screening/research";
@@ -118,7 +119,9 @@ describe("facts that code compares", () => {
     expect(says("A tool with 1.2k GitHub stars")).toEqual(["major: 100 stars on GitHub"]);
     expect(says("A tool with 5,000+ stars")).toEqual(["major: 100 stars on GitHub"]);
     expect(says("A tool with 130 stars")).toEqual(["minor: 100 stars on GitHub"]);
-    expect(says("Started in 2020")).toEqual(["minor: added to GitHub in 2023"]);
+    expect(says("On GitHub since 2020")).toEqual(["minor: added to GitHub in 2023"]);
+    // Work is often uploaded years after it was done.
+    for (const claim of ["Started in 2020", "Built it in 2020. Published it on GitHub three years later", "Built in 2020, now on GitHub"]) expect(says(claim)).toEqual([]);
     expect(says("Started in 2020, rewritten in 2024")).toEqual([]);
     expect(says("Used by 2000 people and 2015 shops")).toEqual([]);
     expect(says("Written in Rust")).toEqual(["minor: written in Python"]);
@@ -143,6 +146,13 @@ describe("facts that code compares", () => {
 });
 
 describe("quotes from a README", () => {
+  it("keeps signs that change the meaning, and shows the words of the README", () => {
+    const says = (quote: string, source: string) => checkQuote({ result: "differs", quote }, source);
+    expect(says("Supports C++ clients", "# Tool\n\nSupports C# clients.").result).toBe("unclear");
+    expect(says("Supports C clients", "Supports C# clients.").result).toBe("unclear");
+    expect(says("supports c# clients only", "It **Supports** C#   clients, only.")).toEqual({ result: "differs", quote: "Supports C# clients, only" });
+  });
+
   it("counts only words that are really there, whatever the formatting", () => {
     expect(checkQuote({ result: "agrees", quote: "Sorts incoming tickets for the support team" }, README)).toMatchObject({ result: "agrees" });
     for (const quote of [null, "", "tickets", "Used by 600 agents at Fernhill"])
@@ -341,8 +351,9 @@ describe("GitHub inside research", () => {
       [id(n), JSON.stringify({ profiles: [profile("high")], discrepancies: [], brief: "One. Confirmed online as the same person: GitHub. Two?", ...over }), is_mock]);
   };
   const stored = async (n = 203) => (await db.query<{ result: StoredResearch }>("select result from research_profiles where application_id = $1 order by id desc limit 1", [id(n)]))[0].result;
-  const panel = async () => renderToStaticMarkup(await ResearchPanel({ applicationId: id(203) }));
-  const priya = (user = {}) => account([repo("invoice-review", { language: "Ruby", languages: ["Ruby"], readme: "Reviews invoices for the finance team." })], { name: "Priya Nair", ...user });
+  /** The info icon next to the name, and the icons of the platforms. */
+  const panel = async () => renderToStaticMarkup(await ResearchPanel({ applicationId: id(203) })) + renderToStaticMarkup(await ProfilePanel({ applicationId: id(203) }));
+  const priya = (user = {}) => account([repo("invoice-review", { language: "Ruby", languages: ["Ruby"], readme: "Reviews invoices for the finance team." })], { name: "Priya Nair", company: "@Cobalt Payments", ...user });
 
   it("reads GitHub for finished research without a web search", async () => {
     await save({});
@@ -364,18 +375,18 @@ describe("GitHub inside research", () => {
   it("can be tried again after the limit, and then checks who owns the account", async () => {
     const waiting = { profiles: [profile("low")], github: { username: "sam-example", projects: [], contributions: null, dead_links: [], problem: { kind: "limit", until: "2026-12-28T20:00:00.000Z" } } };
     await save(waiting);
-    expect(await panel()).toMatch(/hourly limit was reached[\s\S]*Try again after[\s\S]*Read GitHub again/);
+    expect(await panel()).toMatch(/hourly limit was reached[\s\S]*Read GitHub again/);
     // Someone with another name and no employer from the resume.
-    await refreshGithub(id(203), mockGithub({ "sam-example": priya({ name: "Famous Developer" }) }));
+    await refreshGithub(id(203), mockGithub({ "sam-example": priya({ name: "Famous Developer", company: null }) }));
     expect(await stored()).toMatchObject({ profiles: [{ confidence: "low" }], github: { projects: [] } });
     expect(await panel()).not.toContain("invoice-review");
 
     // The same name is not enough.
     await save(waiting);
-    await refreshGithub(id(203), mockGithub({ "sam-example": priya() }));
+    await refreshGithub(id(203), mockGithub({ "sam-example": priya({ company: null }) }));
     expect(await stored()).toMatchObject({ profiles: [{ confidence: "low", match_reason: expect.stringContaining("many people share a name") }], github: { projects: [] } });
 
-    for (const [user, others] of [[{ company: "@Cobalt Payments" }, []], [{ x_url: "https://x.com/priya" }, [{ platform: "x", url: "https://twitter.com/priya", confidence: "high", match_reason: "Same employer.", findings: [] }]]] as const) {
+    for (const [user, others] of [[{ company: "@Cobalt Payments" }, []], [{ company: null, x_url: "https://x.com/priya" }, [{ platform: "x", url: "https://twitter.com/priya", confidence: "high", match_reason: "Same employer.", findings: [] }]]] as const) {
       await save({ ...waiting, profiles: [profile("low"), ...others] });
       answer({ projects: [] });
       await refreshGithub(id(203), mockGithub({ "sam-example": priya(user) }));
@@ -432,9 +443,9 @@ describe("GitHub inside research", () => {
     await refreshGithub(id(203), { ...mockGithub({ "sam-example": priya() }), contributions: async () => { throw new GithubError("limit", "limit"); } });
     const first = await stored();
     expect(first.discrepancies).toHaveLength(1);
-    await refreshGithub(id(203), mockGithub({ "sam-example": priya({ name: null }) }));
+    await refreshGithub(id(203), mockGithub({ "sam-example": priya({ name: null, company: null }) }));
     expect(await stored()).toMatchObject({ discrepancies: first.discrepancies, github: { projects: first.github!.projects, not_compared: expect.stringContaining("no longer names") } });
-    expect(await panel()).toMatch(/no longer names the candidate[\s\S]*Read GitHub again/);
+    expect(await panel()).toMatch(/Read GitHub again[\s\S]*no longer names the candidate/);
   });
 
   it("lets only one of two clicks read GitHub, and a reading that broke off can be started again", async () => {
@@ -457,7 +468,7 @@ describe("GitHub inside research", () => {
     await save({ github: report({ contributions: { total: 12, repos: [{ name: "example-org/toolkit", url: null, count: 12 }] } }) });
     const html = await panel();
     expect(html).toContain("12 merged");
-    expect(html).toMatch(/High confidence[\s\S]*Same employer\./);
+    expect(html).toMatch(/confirmed a different address: github\.com\/sam-example[\s\S]*Same employer\./);
   });
 
   it("does nothing for mocked, running or unconfirmed research, or without a key", async () => {
@@ -528,6 +539,51 @@ describe("GitHub inside research", () => {
     expect(result.github?.problem).toEqual({ kind: "limit", until: new Date(1_800_000_000_000).toISOString() });
     expect(result.profiles.find((p) => p.platform === "github")?.confidence).toBe("low");
     expect(canReadGithub(result)).toBe(true);
+  });
+
+  it.each([
+    ["part of a company's name", { name: "Pat Morgan", company: "Cobalt Paymentsworks" }],
+    ["the right company with somebody else's full name", { name: "Pat Morgan", company: "Cobalt Payments" }],
+    ["only the same name, although older research confirmed it", { company: null }],
+  ])("does not trust an account that shows %s", async (_, user) => {
+    await save({});
+    await refreshGithub(id(203), mockGithub({ "sam-example": priya(user) }));
+    expect(await stored()).toMatchObject({ profiles: [{ confidence: "low", findings: [] }], discrepancies: [], github: { projects: [] } });
+    expect(await panel()).not.toContain("invoice-review");
+  });
+
+  it("keeps a search by email that GitHub did not answer, and asks again on a click", async () => {
+    const [{ email }] = await db.query<{ email: string }>("select c.email from candidates c join applications a on a.candidate_id = c.id where a.id = $1", [id(203)]);
+    const none = profile("no_match", { url: null });
+    await save({ profiles: [none], github: report({ username: "", problem: limited }) });
+    expect(await panel()).toMatch(/hourly limit was reached[\s\S]*Read GitHub again/);
+    const busy = { ...mockGithub({}), commitsBy: async () => { throw new GithubError("limit", "limit"); } };
+    await refreshGithub(id(203), busy);
+    expect((await stored()).github).toMatchObject({ username: "", problem: { kind: "limit" } });
+    answer({ projects: [] });
+    await refreshGithub(id(203), mockGithub({ "sam-example": { ...priya({ name: null, company: null }), email } }));
+    expect(await stored()).toMatchObject({ profiles: [{ confidence: "high" }], github: { username: "sam-example", projects: [{ name: "invoice-review" }] } });
+    // Nobody has the email: an answer, so there is nothing left to try.
+    await save({ profiles: [none], github: report({ username: "", problem: limited }) });
+    await refreshGithub(id(203), mockGithub({}));
+    expect((await stored()).github).toBeUndefined();
+  });
+
+  it("says so when the account with the candidate's email shows another full name", async () => {
+    const [{ email }] = await db.query<{ email: string }>("select c.email from candidates c join applications a on a.candidate_id = c.id where a.id = $1", [id(203)]);
+    await save({ profiles: [profile("low")], github: report({ problem: limited }) });
+    answer({ projects: [] });
+    await refreshGithub(id(203), mockGithub({ "sam-example": { ...priya({ name: "Pat Morgan", company: null }), email } }));
+    expect((await stored()).profiles[0]).toMatchObject({ confidence: "medium", match_reason: expect.stringContaining("shows another name") });
+    expect(await panel()).toContain("same email, but another name");
+  });
+
+  it("never shows an email address from a project", async () => {
+    const text = "Contact sam@example.org for access";
+    await save({ profiles: [profile("high", { findings: [text], match_reason: text })], discrepancies: [{ resume_says: text, online_says: text, source_url: GITHUB, severity: "minor" }] });
+    const html = await panel();
+    expect(html).toContain("Contact [email hidden] for access");
+    expect(html).not.toContain("sam@example.org");
   });
 
   it("never changes a score", async () => {

@@ -25,12 +25,14 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
   ]);
   return (
     <>
-      <h1 className="text-2xl font-semibold">{candidate.full_name}</h1>
+      <div data-name className="flex items-center gap-1.5">
+        <h1 className="text-2xl font-semibold">{candidate.full_name}</h1>
+        <ResearchPanel applicationId={id} />
+      </div>
       <p className="mb-6 text-stone-600">{candidate.title} · {candidate.location}</p>
       <ProfilePanel
         applicationId={id}
         screening={<ScreeningPanel applicationId={id} />}
-        research={<ResearchPanel applicationId={id} />}
         interviews={interviews}
         summary={summary}
         scheduling={scheduling}

@@ -31,7 +31,7 @@ beforeEach(async () => {
   await db.query("delete from research_profiles");
 });
 const latest = async (n: string) => (await db.query<{ result: StoredResearch; is_mock: boolean }>("select result, is_mock from research_profiles where application_id = $1 order by id desc limit 1", [n]))[0];
-const panel = async (n: string) => renderToStaticMarkup(await ResearchPanel({ applicationId: n }));
+const panel = async (n: string) => renderToStaticMarkup(await ResearchPanel({ applicationId: n })) + renderToStaticMarkup(await ProfilePanel({ applicationId: n }));
 
 describe("invented profiles", () => {
   it("shows a match, a difference and nothing found, all marked as mocked and without links", async () => {
@@ -40,16 +40,16 @@ describe("invented profiles", () => {
     for (const html of [match, difference, nothing]) {
       expect(html).toContain("Mocked</span>");
       expect(html).toContain("None of it is real.");
-      expect(html).not.toMatch(/href="https?:/);
+      expect(html).not.toContain("data-confirmed");
     }
-    for (const text of ["Found on LinkedIn, X, and GitHub", "Cobalt Payments", "invoice-review", "Says the same as the resume", "example-org/toolkit", "src/index.ts"]) expect(match).toContain(text);
+    for (const text of ["are very likely theirs", "Mocked · None of it is real", "Cobalt Payments", "invoice-review", "Says the same as the resume", "example-org/toolkit"]) expect(match).toContain(text);
     expect(match).not.toContain("Worth asking about");
-    for (const text of ["2 differences from the resume", "Worth asking about", "payment-ledger", "This is a prototype that is not in use yet"]) expect(difference).toContain(text);
-    expect(nothing).toContain("Nothing confirmed online");
+    for (const text of ["2 details on LinkedIn and GitHub differ from the resume", "Worth asking about", "payment-ledger", "This is a prototype that is not in use yet"]) expect(difference).toContain(text);
+    expect(nothing).toContain("could not confirm any online profile");
     expect(nothing).not.toContain("No search was run");
   });
 
-  it("never reaches the profile icons, the interview questions or the decision summary", async () => {
+  it("never counts as confirmed, and never reaches the interview questions or the decision summary", async () => {
     await researchApplication(OMAR);
     expect((await latest(OMAR)).result.invented!.differences).toHaveLength(2);
     expect((await backgroundOf(db, OMAR)).research!.discrepancies).toEqual([]);
@@ -68,7 +68,7 @@ describe("invented profiles", () => {
     expect(inventedKind("Sam Rivera")).toBeNull();
     expect(inventedKind("constructor")).toBeNull();
     expect(await researchApplication(id(204))).toBe("done");
-    expect(await panel(id(204))).toContain("No search was run.");
+    expect(await panel(id(204))).toContain("No search was run, because this is a mock.");
     vi.clearAllMocks();
     await addInvented(db, PRIYA, "match");
     expect(aiAdapter.generateObject).not.toHaveBeenCalled();

@@ -53,26 +53,22 @@ function accountOf(commits: GithubCommit[], email: string): string | null {
   return logins.size === 1 ? [...logins][0] : null;
 }
 
-/** True if the account's own public commits carry this email. The email is compared here and not sent to GitHub. */
+/** True if the account's own public commits carry this email. It is compared here and not sent to GitHub. Throws when GitHub does not answer. */
 export async function hasEmail(username: string, repos: GithubRepo[], email: string, github: Github | null = isLive.ai() ? liveGithub : null): Promise<boolean> {
-  try {
-    for (const repo of github ? repos.filter((r) => !r.fork).slice(0, READ_COMMITS_OF) : [])
+  for (const repo of github ? repos.filter((r) => !r.fork).slice(0, READ_COMMITS_OF) : [])
+    try {
       if (accountOf(await github!.commits(repo, username), email) === username.toLowerCase()) return true;
-  } catch (error) {
-    problemOf(error);
-  }
+    } catch (error) {
+      // An empty project has no commits.
+      if (!(error instanceof GithubError && error.kind === "missing")) throw error;
+    }
   return false;
 }
 
-/** The username of the account that made public commits with this email, if there is one. Sends the email to GitHub. */
+/** The username of the account that made public commits with this email, if there is one. Sends the email to GitHub. Throws when it does not answer. */
 export async function findByEmail(email: string, github: Github | null = isLive.ai() ? liveGithub : null): Promise<string | null> {
   if (!github || !/^[^\s@:"]+@[^\s@:"]+$/.test(email)) return null;
-  try {
-    return accountOf(await github.commitsBy(email), email);
-  } catch (error) {
-    problemOf(error);
-    return null;
-  }
+  return accountOf(await github.commitsBy(email), email);
 }
 
 /**

@@ -25,7 +25,8 @@ interface Row { id: string; status: Status; interview: string; shared_work: unkn
 const load = async (db: Db, token: string, lock = "") => (await db.query<Row>(
   `select a.id, a.status, i.status as interview, a.shared_work, a.linkedin_url, a.portfolio_url
    from interviews i join applications a on a.id = i.application_id where i.candidate_token = $1 ${lock}`, [token]))[0];
-const isOpen = (row: Row | undefined): row is Row => row !== undefined && OPEN.includes(row.status) && row.interview !== "cancelled";
+/** The same rule as the interview page: the link of a finished round is closed. */
+const isOpen = (row: Row | undefined): row is Row => row !== undefined && OPEN.includes(row.status) && !["cancelled", "completed"].includes(row.interview);
 
 /** What the form on the interview page shows. Null when the application is no longer open. */
 export async function sharedWorkFor(db: Db, token: string): Promise<{ saved: SharedWork | null; given: string[] } | null> {

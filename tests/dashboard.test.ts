@@ -865,7 +865,7 @@ describe("stage details", () => {
     expect(seen).toHaveLength(1);
     return seen[0].text;
   };
-  const slots = { screening: "SCREENING", research: "RESEARCH" };
+  const slots = { screening: "SCREENING" };
 
   it("opens on the current stage, with the decision above the stages", async () => {
     const html = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), ...slots, scheduling: { now: "ARRANGE", past: {} } }));
@@ -925,18 +925,16 @@ describe("stage details", () => {
     expect(current).not.toContain("not booked yet");
   });
 
-  it("puts the background under Applied, the screening under Shortlisted, and the research next to the résumé", async () => {
+  it("puts the background under Applied, the screening under Shortlisted, and no section for the research", async () => {
     const html = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), ...slots }));
     const [shortlisted, applied] = [panels(html).find(({ hidden }) => !hidden)!, panels(html).at(-1)!];
     expect([shortlisted.name, shortlisted.hidden, applied.name, applied.hidden]).toEqual(["Shortlisted", false, "Applied", true]);
     expect(shortlisted.text).toContain("SCREENING");
-    expect(html.match(/RESEARCH/g)).toHaveLength(1);
-    const contacts = html.slice(html.indexOf('aria-label="Candidate contact links"'), html.indexOf("Hiring stages"));
-    expect(contacts).toMatch(/Résumé[\s\S]*RESEARCH/);
+    expect(html).not.toContain("Online research");
     expect(shortlisted.text).not.toContain("Background");
     expect(applied.text).toContain("Background");
     expect(applied.text).toContain("Cobalt Payments");
-    expect(applied.text).not.toMatch(/SCREENING|RESEARCH/);
+    expect(applied.text).not.toContain("SCREENING");
   });
 
   it("never loses the background or the screening, whatever the stage", async () => {
@@ -1219,6 +1217,11 @@ describe("profile", () => {
 
     await save([{ ...result("linkedin", "medium", "https://linkedin.com/in/priya", "Same school."), sections: { experience: "not_visible", education: "agrees" } }]);
     expect(await icon("LinkedIn")).toMatch(/Experience hidden · Education ✓/);
+
+    // One of their projects is on the same account.
+    await db.query("update applications set portfolio_url = 'https://github.com/Priya/ledger' where id = $1", [id(203)]);
+    await save([result("github", "high", "https://github.com/priya", "Same email.")]);
+    expect(await icon("GitHub")).toMatch(/data-confirmed="true".*Confirmed · high confidence/);
 
     // Found online only: a confirmed account becomes a link, and a weak match does not.
     await save([result("x", "medium", "https://x.com/priya", "Links to the same site."), result("linkedin", "high", "https://linkedin.com/in/other", "Fits the resume.")]);

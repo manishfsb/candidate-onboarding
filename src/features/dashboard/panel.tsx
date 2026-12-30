@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { MockLabel } from "@/components/panel";
 import { claimedYears } from "@/features/screening/experience";
-import { isConfirmed } from "@/features/screening/research";
+import { PlatformFindings } from "@/features/screening/online-findings";
+import { isConfirmed, type StoredResearch } from "@/features/screening/research";
 import type { OfferParts } from "@/features/offer/panel";
 import type { SchedulingParts } from "@/features/scheduling/panel";
 import { relevantSkills, StoredScreening } from "@/features/screening/score";
 import { ResearchResult, ScreeningResult } from "@/lib/contracts";
 import { getDb } from "@/lib/db";
+import { emailHider } from "@/lib/hide-emails";
 import { findProfile } from "@/lib/profile-links";
 import type { Status } from "@/lib/status";
 import { stageFields, stageJoins } from "./candidates";
@@ -134,7 +136,9 @@ function webLink(value: string | null) {
 }
 
 const samePage = (a: URL, b: URL | null) => {
-  const key = (url: URL) => `${url.hostname.replace(/^www\./, "")}${url.pathname.replace(/\/+$/, "")}`.toLowerCase();
+  // A link to one project on GitHub is a link to the account that has it.
+  const path = (url: URL) => /(^|\.)github\.com$/.test(url.hostname) ? url.pathname.split("/").slice(0, 2).join("/") : url.pathname;
+  const key = (url: URL) => `${url.hostname.replace(/^www\./, "")}${path(url).replace(/\/+$/, "")}`.toLowerCase();
   return b !== null && key(a) === key(b);
 };
 
@@ -142,8 +146,8 @@ const samePage = (a: URL, b: URL | null) => {
 const SECTIONS = { agrees: "✓", differs: "differs", not_visible: "hidden" };
 
 /** The candidate's profiles. Each icon also says what online research found out about it. */
-function ContactLinks({ profile, applicationId, screenedAt, research }: {
-  profile: Profile; applicationId: string; screenedAt: { name: string; target: string }; research: React.ReactNode;
+function ContactLinks({ profile, applicationId, screenedAt }: {
+  profile: Profile; applicationId: string; screenedAt: { name: string; target: string };
 }) {
   const linkedin = webLink(profile.linkedin_url);
   const portfolio = webLink(profile.portfolio_url);
@@ -151,7 +155,11 @@ function ContactLinks({ profile, applicationId, screenedAt, research }: {
   const isLinkedin = (url: URL) => /(^|\.)linkedin\.com$/.test(url.hostname);
   const isX = (url: URL) => /^(www\.)?(x|twitter)\.com$/.test(url.hostname);
   const resumeLinks = StoredScreening.safeParse(profile.result).data?.links ?? [];
-  const researched = ResearchResult.safeParse(profile.research).data?.profiles;
+  // Keeps the parts that only this phase saves, such as the GitHub projects.
+  const saved = ResearchResult.safeParse(profile.research).success ? profile.research as StoredResearch : undefined;
+  // Invented profiles are for the demo. They have no link, and are never shown as confirmed.
+  const invented = Boolean(saved?.invented);
+  const researched = saved?.profiles;
   const sources = [
     { name: "Website", platform: "portfolio", submitted: portfolio, accepts: (url: URL) => !isGithub(url) && !isLinkedin(url) && !isX(url) },
     { name: "LinkedIn", platform: "linkedin", submitted: linkedin, accepts: isLinkedin },
@@ -165,7 +173,6 @@ function ContactLinks({ profile, applicationId, screenedAt, research }: {
     {/* Private details stay behind their buttons. */}
     {profile.phone && <a href={callLink(profile.phone)}><Icon name="phone"/>Call</a>}
     <ResumeButton key={applicationId} applicationId={applicationId} isPdf={profile.resume_mime === "application/pdf"} stage={screenedAt}/>
-    {research}
     {sources.map(({ name, platform, submitted, accepts }) => {
       const results = researched?.filter(item => item.platform === platform) ?? [];
       const match = results.find(isConfirmed);
@@ -176,8 +183,9 @@ function ContactLinks({ profile, applicationId, screenedAt, research }: {
       const url = provided ?? onResume ?? (matched && accepts(matched) ? matched : null);
       const confirmed = match && url && samePage(url, matched);
       const result = match ?? results[0];
-      const status = confirmed ? `Confirmed · ${match.confidence} confidence`
-        : match && url ? "Research confirmed a different address"
+      const status = invented && result ? result.confidence === "no_match" ? "Mocked · Nothing found" : "Mocked · None of it is real"
+        : confirmed ? `Confirmed · ${match.confidence} confidence`
+        : match && url ? `Research confirmed a different address: ${matched?.hostname.replace(/^www\./, "")}${matched?.pathname.replace(/\/$/, "")}`
         : result && (url || result.confidence === "low") ? "Not confirmed"
         : result ? "Nothing public found" : url ? "Not checked yet" : "Not provided";
       const tooltip = `contact-${platform}`;
@@ -187,7 +195,7 @@ function ContactLinks({ profile, applicationId, screenedAt, research }: {
           {platform === "linkedin" && <span aria-hidden="true" className={s.linkedin}>in</span>}
           {platform === "x" && <Icon name="xLogo" size={16}/>}
           {platform === "github" && <Icon name="github" size={20}/>}
-          {url && result && <i className={s.check} data-confirmed={!!confirmed} aria-hidden="true">
+          {url && result && !invented && <i className={s.check} data-confirmed={!!confirmed} aria-hidden="true">
             {confirmed ? <Icon name="check" size={9}/> : "?"}
           </i>}
         </span>
@@ -196,7 +204,8 @@ function ContactLinks({ profile, applicationId, screenedAt, research }: {
           {name}<small>{status}</small>
           {url && <small>{url.hostname.replace(/^www\./, "")} · {provided ? "from the candidate" : onResume ? "on the resume" : "found online"}</small>}
           {result?.sections && <small>Experience {SECTIONS[result.sections.experience]} · Education {SECTIONS[result.sections.education]}</small>}
-          {result && <small>{result.match_reason}</small>}
+          {result && !invented && <small>{emailHider([])(result.match_reason)}</small>}
+          {saved && <PlatformFindings platform={platform} result={saved}/>}
         </span>
       </>;
       return url
@@ -209,7 +218,7 @@ function ContactLinks({ profile, applicationId, screenedAt, research }: {
 }
 
 /** The parts of the profile that belong to each stage, in the order of the visits. */
-function stageContents(visits: StageVisit[], profile: Profile, unbooked: boolean, { screening, interviews, summary, scheduling, offer, onboarding }: Omit<Slots, "applicationId" | "research">): StageContent[] {
+function stageContents(visits: StageVisit[], profile: Profile, unbooked: boolean, { screening, interviews, summary, scheduling, offer, onboarding }: Omit<Slots, "applicationId">): StageContent[] {
   const current = currentIndex(visits);
   // A first interview that is being arranged has its own stage above the current one. Otherwise the current one arranges it.
   const arranging = visits[0].upcoming ? 0 : current;
@@ -253,8 +262,6 @@ interface Slots {
   applicationId: string;
   /** Phase 2B's score and explanation. */
   screening?: React.ReactNode;
-  /** Phase 2C's icon, which opens the findings and their sources. */
-  research?: React.ReactNode;
   /** Phase 4's feedback and notes for each interview round. */
   interviews?: Record<number, React.ReactNode>;
   /** Phase 4's comparison of all finished rounds, for the stage of the latest one. */
@@ -267,7 +274,7 @@ interface Slots {
   onboarding?: React.ReactNode;
 }
 
-export async function ProfilePanel({ applicationId, screening, research, interviews, summary, scheduling, offer, onboarding }: Slots) {
+export async function ProfilePanel({ applicationId, screening, interviews, summary, scheduling, offer, onboarding }: Slots) {
   const db = await getDb();
   const [profile] = await db.query<Profile>(
     `with peers as (
@@ -278,7 +285,7 @@ export async function ProfilePanel({ applicationId, screening, research, intervi
      )
      select a.job_id, c.email, a.phone, j.location, a.submitted_at, a.status, a.linkedin_url, a.portfolio_url, a.resume_mime,
             greatest(0, floor(extract(epoch from (now() - a.submitted_at)) / 86400))::int as applied_days,
-            (select case when not is_mock and result->>'state' is null then result end
+            (select case when (not is_mock or result ? 'invented') and result->>'state' is null then result end
              from research_profiles where application_id = a.id order by id desc limit 1) as research,
             a.screening_state, latest.result, latest.is_mock, latest.scored_at, p.previous_id, p.next_id, p.position, p.total,
             won.at as cleared_at,
@@ -319,7 +326,7 @@ export async function ProfilePanel({ applicationId, screening, research, intervi
         ? "less than a day ago" : `${profile.applied_days} ${profile.applied_days === 1 ? "day" : "days"} ago`}
     </time>
     <ContactLinks profile={profile} applicationId={applicationId}
-      screenedAt={{ name: profileStages[visits[holder].stage], target: `stage-${visits.length - holder}` }} research={research}/>
+      screenedAt={{ name: profileStages[visits[holder].stage], target: `stage-${visits.length - holder}` }}/>
     <StatusForm key={applicationId} applicationId={applicationId} status={profile.status}/>
     <HiringStages key={`stages-${applicationId}`} visits={visits}
       contents={stageContents(visits, profile, rounds.some(({ status }) => status.startsWith("awaiting")), { screening, interviews, summary, scheduling, offer, onboarding })}/>

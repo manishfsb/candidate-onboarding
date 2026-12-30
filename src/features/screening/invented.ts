@@ -42,7 +42,7 @@ export async function inventResearch(subject: Pick<Subject, "full_name" | "job_t
       github ? found("github", []) : none("github"),
     ],
     invented: { differences: [...linkedin.differences, ...(github?.discrepancies ?? [])] },
-    ...(github && { github: github.report }),
+    ...(github && { github: { ...github.report, differences: github.discrepancies } }),
   };
 }
 

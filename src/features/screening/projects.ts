@@ -101,8 +101,9 @@ export function factDifferences(claim: string, repo: Pick<GithubRepo, "stars" | 
     if (claimed !== null && claimed - repo[unit] >= 5 && claimed > repo[unit] * 1.25)
       found.push({ online_says: `${repo[unit]} ${unit} on GitHub`, severity: claimed >= repo[unit] * 2 && claimed - repo[unit] >= 20 ? "major" : "minor" });
   }
-  // GitHub began in 2008. A number such as "2000 users" is not a year.
-  const years = [...claim.matchAll(/(?:\b(?:in|since|during)\s+|\()(20\d\d)\b/gi)].map(([, year]) => Number(year)).filter((year) => year >= 2008);
+  // Work is often uploaded years later, so only a claim about GitHub itself counts. A number such as "2000 users" is not a year.
+  const about = claim.split(/[.,;]\s+|\s+and\s+/).filter((part) => /\bgithub\b/i.test(part)).join(" ");
+  const years = [...about.matchAll(/(?:\b(?:in|since|during)\s+|\()(20\d\d)\b/gi)].map(([, year]) => Number(year)).filter((year) => year >= 2008);
   const created = Number(repo.created_at?.slice(0, 4));
   if (years.length && created && Math.max(...years) < created) found.push({ online_says: `added to GitHub in ${created}`, severity: "minor" });
   const claimed = claimedLanguages(claim);
@@ -118,9 +119,12 @@ const FOR_THE_READER = /\b(?:recruiters?|hiring (?:team|manager)|job candidate|t
 
 /** Claude's answer counts only with words that are really in the source. */
 export function checkQuote({ result, quote }: Check, source: string): Check {
-  const plain = quote ? words(quote) : "";
-  const shown = plain.trim().split(" ").length >= 3 && words(source).includes(plain) && !FOR_AN_AI.test(source) && !FOR_THE_READER.test(quote!);
-  return shown && result !== "unclear" ? { result, quote: quote!.trim().slice(0, MAX_QUOTE).replace(/[.,;:]$/, "") } : { result: "unclear", quote: null };
+  // Commas and Markdown signs may differ. "+" and "#" may not: C++ and C# are different languages.
+  const parts = quote?.match(/[\p{L}\p{N}+#]+/gu) ?? [];
+  const passage = parts.length < 3 || result === "unclear" || FOR_AN_AI.test(source) || FOR_THE_READER.test(quote!) ? null
+    : new RegExp(`(?<![\\p{L}\\p{N}])${parts.map((part) => part.replaceAll("+", "\\+")).join("[^\\p{L}\\p{N}+#]+")}(?![\\p{L}\\p{N}+#])`, "iu").exec(source)?.[0];
+  // What the README says, and not Claude's copy of it.
+  return passage ? { result, quote: passage.replace(/\*\*|`/g, "").replace(/\s+/g, " ").slice(0, MAX_QUOTE) } : { result: "unclear", quote: null };
 }
 
 /** For code every sign counts: "<" and ">=" are opposites. Only spaces may differ, and the line is shown as it is in the file. */
