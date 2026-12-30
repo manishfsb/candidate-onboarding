@@ -20,9 +20,15 @@ const inputs = [
   { name: "portfolio", label: "Portfolio or GitHub", type: "text", placeholder: "Website or username", optional: true },
 ] as const;
 
-type Props = { jobs: Listing[]; initialId: string; maxBytes: number };
+const LOGO = "text-2xl font-bold tracking-tighter text-blue-700 sm:text-3xl";
 
-export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
+type Props = {
+  jobs: Listing[]; initialId: string; maxBytes: number;
+  /** For the dashboard: everything can be read, and nothing can be filled in or sent. */
+  preview?: boolean;
+};
+
+export function ApplicationForm({ jobs, initialId, maxBytes, preview = false }: Props) {
   const [jobId, setJobId] = useState(initialId);
   const [sponsorship, setSponsorship] = useState<"yes" | "no">();
   const [errors, setErrors] = useState<FormErrors>({});
@@ -74,7 +80,7 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (sending || reading) return;
+    if (sending || reading || preview) return;
     const body = new FormData(event.currentTarget);
     const missing: FormErrors = {};
     if (!body.has("requiresSponsorship")) missing.requiresSponsorship = "Select Yes or No to continue.";
@@ -134,16 +140,17 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
 
   return (
     <form ref={formRef} method="post" encType="multipart/form-data" action="/api/applications"
-      noValidate onSubmit={submit} className={`${styles.portal} ${styles.application}`}>
+      noValidate onSubmit={submit} data-preview={preview || undefined} className={`${styles.portal} ${styles.application}`}>
       <label hidden>Leave this field blank<input type="text" name="companyFax" tabIndex={-1} autoComplete="off" /></label>
       <aside className={styles.rolePanel}>
         <div className="relative z-10 max-sm:pr-[24%]">
-          <Link href="/careers" aria-label="Niural careers" className="text-2xl font-bold tracking-tighter text-blue-700 sm:text-3xl">Niural</Link>
+          {/* In the dashboard's preview, no link leads away from the dashboard. */}
+          {preview ? <span className={LOGO}>Niural</span> : <Link href="/careers" aria-label="Niural careers" className={LOGO}>Niural</Link>}
           <label htmlFor="jobId" className="mt-9 block text-sm text-slate-600 max-sm:sr-only">Applying for</label>
           <div className="relative mt-2 flex items-start justify-between gap-3 rounded-lg focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-blue-700">
             <h2 className="min-w-0 text-xl leading-tight font-bold tracking-tight text-balance wrap-anywhere sm:text-3xl">{job.title}</h2>
             <Icon name="down" className="mt-0.5 size-6 shrink-0 rounded-full bg-white p-1 text-blue-700 sm:size-7" />
-            <select {...field("jobId")} className="absolute inset-0 size-full cursor-pointer opacity-0" disabled={sending}
+            <select {...field("jobId")} className="absolute inset-0 size-full cursor-pointer opacity-0" disabled={sending || preview}
               value={jobId} onChange={(event) => {
                 setJobId(event.target.value);
                 setSponsorship(undefined);
@@ -161,7 +168,7 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
         </div>
         <div className={styles.scene}><Sky /></div>
       </aside>
-      <fieldset disabled={sending} className="grid min-w-0 content-center gap-4 p-5 sm:px-7 sm:py-6 lg:px-10">
+      <fieldset disabled={sending || preview} className="grid min-w-0 content-center gap-4 p-5 sm:px-7 sm:py-6 lg:px-10">
         <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Your application</h1>
         <div>
           <label htmlFor="resume" className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-3 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-blue-700 ${attachment
@@ -251,7 +258,7 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
         </button>
         <p className="flex items-center justify-center gap-1.5 text-center text-xs text-slate-600">
           <Icon name="shield" className="size-4 shrink-0" />
-          <span>Claude helps review applications. <a href="/privacy" target="_blank" className="text-blue-800 underline underline-offset-2">Privacy</a></span>
+          <span>Claude helps review applications. {preview ? "Privacy" : <a href="/privacy" target="_blank" className="text-blue-800 underline underline-offset-2">Privacy</a>}</span>
         </p>
       </fieldset>
     </form>

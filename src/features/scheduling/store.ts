@@ -86,6 +86,8 @@ export interface Interview {
   requests: TimeRequest[];
   attention: string | null;
   attention_at: Date | null;
+  /** See `TOLD`. */
+  told: string[];
 }
 
 export interface Slot {
@@ -96,12 +98,23 @@ export interface Slot {
   hold_event_id: string | null;
 }
 
+/**
+ * The ids of requests for an adjustment that an email to this interviewer quoted, and that really went out.
+ * Only a recruiter who interviews gets the words (`adjustmentLines`), so for anyone else this stays empty.
+ * Needs `i` = interviews and `v` = its interviewer.
+ */
+export const TOLD = `array(
+  select r->>'id' from jsonb_array_elements(i.requests) r
+  where r->'reading'->>'kind' = 'accommodation' and exists (
+    select 1 from messages m where m.application_id = i.application_id and m.recipient = v.email and m.status = 'sent'
+      and m.dedupe_key ~ '^(approve|remind|soon):' and position('“' || (r->>'text') || '”' in m.body) > 0)) as told`;
+
 const SELECT = `
   select i.id, i.application_id, a.status as application_status, i.round, i.status, i.candidate_token,
          i.interviewer_token, c.full_name as candidate_name, c.email as candidate_email, i.candidate_timezone,
          j.title as job_title, i.interviewer_id, v.name as interviewer_name, v.email as interviewer_email,
          v.timezone as interviewer_timezone, v.calendar_id, i.offered_at, i.nudge_sent_at, i.flagged_at,
-         i.calendar_event_id, i.meet_link, i.candidate_rsvp, i.rsvp_checked_at, i.requests, i.attention, i.attention_at
+         i.calendar_event_id, i.meet_link, i.candidate_rsvp, i.rsvp_checked_at, i.requests, i.attention, i.attention_at, ${TOLD}
   from interviews i
   join applications a on a.id = i.application_id
   join candidates c on c.id = a.candidate_id
@@ -146,11 +159,13 @@ export async function saveRequests(t: Db, interviewId: string, requests: TimeReq
   await t.query("update interviews set requests = $2 where id = $1", [interviewId, JSON.stringify(requests)]);
 }
 
-/** Tells a recruiter once that a question to the interviewer needs help. It stays away once handled. */
+/** Tells a recruiter once that a question to the interviewer needs help. It stays away once handled, or when they answered in the meantime. */
 export async function flagQuestion(db: Db, interviewId: string, requestId: string, attention: string) {
   await db.tx(async (t) => {
     const i = await lockInterview(t, interviewId);
-    if (!["awaiting_interviewer", "confirmed"].includes(i.status) || i.attention || i.requests.find((r) => r.id === requestId)?.flagged) return;
+    if (!["awaiting_interviewer", "confirmed"].includes(i.status) || openNotices(i).length) return;
+    const { question } = questionOf(i);
+    if (question?.id !== requestId || question.flagged || !(await slotsOf(t, i.id)).some((s) => s.status === "awaiting_interviewer")) return;
     await saveRequests(t, i.id, i.requests.map((r) => (r.id === requestId ? { ...r, flagged: true } : r)));
     await needPerson(t, i.id, attention);
   });
@@ -206,17 +221,29 @@ export function questionOf(i: Pick<Interview, "requests">): { question?: TimeReq
 export const askedWith = (i: Interview) => questionOf(i).question?.text || null;
 
 /** Requests such as captions or a break, in the candidate's words. Only when Claude was sure: otherwise a recruiter reads the note first. */
-export const adjustmentsOf = (i: Pick<Interview, "requests">) =>
-  i.requests.filter((r) => r.from === "candidate" && r.text && r.reading?.kind === "accommodation" && r.reading.confidence === "high" && !r.reading.problem).map((r) => r.text);
+const isAdjustment = (r: TimeRequest) =>
+  Boolean(r.from === "candidate" && r.text && r.reading?.kind === "accommodation" && r.reading.confidence === "high" && !r.reading.problem);
+export const adjustmentsOf = (i: Pick<Interview, "requests">) => i.requests.filter(isAdjustment).map((r) => r.text);
 
 /** Times the interviewer said no to. They are still free on the calendar, so they must be left out. */
 export const refusedTimes = (requests: TimeRequest[]) =>
   requests.filter((r, n) => r.proposed.length && (r.refused_at || requests.slice(n + 1).find((next) => next.from !== "recruiter" && !next.with_booking)?.from === "interviewer"))
     .flatMap((r) => r.proposed);
 
+type Noticed = Pick<Interview, "status" | "attention" | "requests" | "told">;
+
+/** An adjustment that needs nobody any more: the recruiter holds this interview, has the words by email, and the interview is booked. */
+export const isSettled = (i: Noticed, r: TimeRequest) => i.status === "confirmed" && i.told.includes(r.id) && isAdjustment(r);
+
+/** Messages that a recruiter still has to answer. */
+export const openMessages = (i: Noticed) => i.requests.filter((r) => r.needs_person && !isSettled(i, r));
+
 /** Everything a recruiter has to look at: the current notice and every unanswered message. */
-export const openNotices = (i: Interview) =>
-  [...new Set([i.attention, ...i.requests.map((r) => r.needs_person)])].filter((notice): notice is string => Boolean(notice));
+export function openNotices(i: Noticed): string[] {
+  // The saved notice can be the one of a message that is settled by now.
+  const old = i.requests.some((r) => r.needs_person === i.attention && isSettled(i, r));
+  return [...new Set([old ? null : i.attention, ...openMessages(i).map((r) => r.needs_person)])].filter((notice): notice is string => Boolean(notice));
+}
 
 export async function releaseSlots(t: Db, interviewId: string, statuses: Slot["status"][], except?: string) {
   await t.query(

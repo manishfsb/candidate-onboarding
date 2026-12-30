@@ -1,6 +1,9 @@
 import Link from "next/link";
-import { jobSections } from "@/features/portal/job-sections";
+import { ApplicationForm } from "@/features/portal/application-form";
+import { JobPost } from "@/features/portal/job-post";
+import { Icon as PortalIcon } from "@/features/portal/job-ui";
 import { findJob } from "@/features/portal/jobs";
+import portal from "@/features/portal/portal.module.css";
 import { describeRecord } from "@/features/dashboard/ai-record";
 import { config } from "@/lib/config";
 import { getDb } from "@/lib/db";
@@ -9,6 +12,8 @@ import { CandidateBoard } from "@/features/dashboard/board";
 import { Icon, JobIcon } from "@/features/dashboard/icons";
 import { jobRounds, ROUND_NAMES } from "@/features/dashboard/job-rounds";
 import { JobRoundsForm } from "@/features/dashboard/job-rounds-form";
+import j from "@/features/dashboard/job-form.module.css";
+import { RefreshOnReturn } from "@/features/dashboard/relative-time";
 import s from "@/features/dashboard/workspace.module.css";
 
 const tabs = [
@@ -22,8 +27,8 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
   const tab = job && (params.tab === "post" || params.tab === "apply" || params.tab === "rounds") ? params.tab : "board";
   const url = job ? `/admin/candidates?role=${job.id}` : "/admin/candidates";
   const total = job?.applications ?? roles.reduce((sum, role) => sum + role.applications, 0);
-  const posting = tab === "post" && job ? await findJob(job.slug) : null;
-  const [saved] = posting ? await (await getDb()).query<{ ai_fields: unknown }>("select ai_fields from jobs where id = $1", [posting.id]) : [];
+  const posting = (tab === "post" || tab === "apply") && job ? await findJob(job.slug) : null;
+  const [saved] = tab === "post" && posting ? await (await getDb()).query<{ ai_fields: unknown }>("select ai_fields from jobs where id = $1", [posting.id]) : [];
   const record = describeRecord(saved?.ai_fields);
   const rounds = tab === "rounds" && job ? await jobRounds(await getDb(), job.id) : null;
 
@@ -50,27 +55,18 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
           aria-current={key === tab ? "page" : undefined}><Icon name={icon} size={16}/>{label}</Link>)}
       </nav>}
     </header>
+    {/* People can apply or be scored while this page is open in another tab. */}
+    {tab === "board" && <RefreshOnReturn/>}
     {tab === "board" && <CandidateBoard key={url} {...{ rows, filters, hasCandidates, url }} />}
-    {posting && <article className={s.document}>
-      <h2>About the role</h2><p>{posting.summary}</p>
-      {jobSections(posting).map((section, i) => <section key={i}>
-        {section.heading && <h2>{section.heading}</h2>}
-        {section.paragraphs?.map((p, j) => <p key={j}>{p}</p>)}
-        {section.bullets && <ul>{section.bullets.map((item, j) => <li key={j}>{item}</li>)}</ul>}
-      </section>)}
-      {record && <div className={s.meta}><Icon name="spark" size={14}/>{record}</div>}
-    </article>}
+    {/* The same components as on the careers page, so these tabs always show what candidates see. */}
+    {tab === "post" && posting && <div className={j.site}>
+      <JobPost key={posting.id} job={posting} apply={<Link className={portal.button} href={`${url}&tab=apply`}>Apply now <PortalIcon name="arrow"/></Link>}/>
+      {record && <div className={`${s.meta} ${j.record}`}><Icon name="spark" size={14}/>{record}</div>}
+    </div>}
     {rounds && job && <JobRoundsForm key={job.id} jobId={job.id} {...rounds} names={ROUND_NAMES}/>}
-    {tab === "apply" && job && <section className={s.document}>
-      <h2>Application preview</h2>
-      <fieldset disabled className={s.fields}>
-        <label>Role<input value={job.title} readOnly /></label>
-        <label>Full name<input placeholder="Your name"/></label>
-        <label>Email address<input placeholder="name@example.com"/></label>
-        <label>LinkedIn profile URL or username<input placeholder="https://www.linkedin.com/in/your-name"/></label>
-        <label>Portfolio URL or GitHub username (optional)<input placeholder="https://your-site.com or your-username"/></label>
-        <label>Resume<input placeholder={`PDF or DOCX · Up to ${config.resume.maxBytes / 1024 / 1024} MB`}/></label>
-      </fieldset>
-    </section>}
+    {tab === "apply" && posting && <div className={j.site}>
+      <p className={`${s.meta} ${j.previewNote}`}><Icon name="form" size={14}/>Application preview</p>
+      <ApplicationForm key={posting.id} preview jobs={[posting]} initialId={posting.id} maxBytes={config.resume.maxBytes}/>
+    </div>}
   </>;
 }

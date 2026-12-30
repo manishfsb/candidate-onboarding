@@ -37,6 +37,8 @@
 .bar > .notice:not(:empty) { flex-basis: 100%; }
 /* The width and text size that the careers page has outside the dashboard. */
 .site { max-width: 64rem; margin: 24px auto; padding: 2rem 1rem; border-radius: 16px; background: white; color: #1c1c1a; font-size: 1rem; line-height: 1.5; letter-spacing: normal; }
+.record { max-width: 57rem; margin: 16px auto 0; }
+.previewNote { justify-content: center; margin-bottom: 16px; }
 .inert { cursor: default; }
 .inert:hover { background: var(--blue); }
 .part { position: relative; }

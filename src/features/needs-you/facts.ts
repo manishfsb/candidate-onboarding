@@ -6,7 +6,7 @@ import type { StepName } from "@/features/interview/steps";
 import { maxTries } from "@/features/interview/steps";
 import type { LetterTerms } from "@/features/offer/letter";
 import type { TermsRequest } from "@/features/offer/service";
-import type { TimeRequest } from "@/features/scheduling/store";
+import { TOLD, type TimeRequest } from "@/features/scheduling/store";
 import type { Db } from "@/lib/db";
 import type { OnboardingCheck, Status } from "@/lib/status";
 import { limits } from "./config";
@@ -43,6 +43,8 @@ export interface InterviewFacts {
   id: string;
   application_id: string;
   round: number;
+  /** Requests for an adjustment that the interviewer has read about by email. */
+  told: string[];
   status: "awaiting_candidate" | "awaiting_interviewer" | "confirmed" | "completed" | "cancelled";
   interviewer: string;
   created_at: Date;
@@ -117,7 +119,7 @@ export async function loadFacts(db: Db, now: Date): Promise<Facts[]> {
   const [interviews, steps, offers, onboarding, checks, unsent] = await Promise.all([
     db.query<Omit<InterviewFacts, "broken">>(
       `select i.id, i.application_id, i.round, i.status, v.name as interviewer, i.created_at, i.offered_at, i.nudge_sent_at, i.candidate_rsvp,
-              i.attention, i.attention_at, i.requests, i.not_held_at, i.decision_summary, s.starts_at, s.ends_at,
+              i.attention, i.attention_at, i.requests, ${TOLD}, i.not_held_at, i.decision_summary, s.starts_at, s.ends_at,
               exists (select 1 from interview_slots m where m.interview_id = i.id and m.status = 'awaiting_interviewer') as move_open,
               f.recommendation, f.strong, f.created_at as feedback_at, f.bias_check is not null as checked, f.settled_at,
               (select done_at from interview_steps where interview_id = i.id and step = 'remind') as reminded_at

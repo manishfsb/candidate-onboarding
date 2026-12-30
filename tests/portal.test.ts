@@ -25,6 +25,8 @@ import { startScreening } from "@/lib/start-screening";
 import { seedDemo } from "./helpers/demo";
 
 const after = vi.hoisted(() => vi.fn<(work: () => Promise<void>) => void>());
+// The job board loads its data again when someone comes back to it, which needs a router.
+vi.mock("next/navigation", async (original) => ({ ...(await original<object>()), useRouter: () => ({ refresh() {} }) }));
 vi.mock("next/server", () => ({ after }));
 vi.mock("@/lib/adapters/storage", () => ({ saveFile: vi.fn(), prepareStorage: vi.fn() }));
 vi.mock("@/lib/start-screening", () => ({ startScreening: vi.fn() }));

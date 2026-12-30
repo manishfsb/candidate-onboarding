@@ -18,7 +18,7 @@ const now = new Date("2026-12-28T15:00:00Z"); // 10:00 in New York
 const ago = (hours: number) => new Date(now.getTime() - hours * 3_600_000);
 
 const interview = (over: Partial<InterviewFacts> = {}): InterviewFacts => ({
-  id: "i1", application_id: "a1", round: 1, status: "completed", interviewer: "Rachel Stone", created_at: ago(200), offered_at: ago(190), nudge_sent_at: null,
+  id: "i1", application_id: "a1", round: 1, told: [], status: "completed", interviewer: "Rachel Stone", created_at: ago(200), offered_at: ago(190), nudge_sent_at: null,
   candidate_rsvp: "accepted", attention: null, attention_at: null, requests: [], not_held_at: null, decision_summary: null, starts_at: ago(100), ends_at: ago(99),
   move_open: false, recommendation: "hire", strong: false, feedback_at: ago(98), checked: true, settled_at: ago(98), reminded_at: null, broken: [], ...over,
 });
@@ -64,6 +64,27 @@ describe("who is on the list", () => {
     expect(kinds({ interviews: [interview(soon)] })).toEqual([]);
     // The last one says it already.
     expect(kinds({ interviews: [interview({ ...soon, candidate_rsvp: "declined", attention: "Ethan Parker declined the calendar invite. Suggested: ask why.", attention_at: ago(1) })] })).toEqual(["you:notice"]);
+  });
+
+  it("drops a request for an adjustment once the recruiter's own interview is booked", () => {
+    const text = "Ethan Parker needs an adjustment for the interview. Suggested: agree with them what to arrange before the interview.";
+    type Message = InterviewFacts["requests"][number];
+    const note = (over: object = {}, reading: object = {}) => ({
+      id: "r1", from: "candidate", at: ago(5).toISOString(), text: "I am hard of hearing", done: true, proposed: [], needs_person: text,
+      reading: { kind: "accommodation", confidence: "high", problem: null, quote: "hard of hearing", limits: null, ...reading }, ...over,
+    }) as unknown as Message;
+    const booked = { ...noFeedback, interviewer: "Dana Ellis", told: ["r1"], starts_at: ago(-30), ends_at: ago(-31), attention: text, attention_at: ago(1) };
+    const needs = (over: Partial<InterviewFacts>) => findNeeds(person({ interviews: [interview({ ...booked, requests: [note()], ...over })] }), now);
+    const list = (over: Partial<InterviewFacts>) => needs(over).map((n) => n.kind);
+    expect(list({})).toEqual([]);
+    // Not booked yet, or no email that went out has the words.
+    expect(list({ status: "awaiting_interviewer", starts_at: null, ends_at: null })).toContain("notice");
+    expect(list({ told: [] })).toEqual(["notice"]);
+    // Another message with the same notice stays, with its own waiting time.
+    expect(needs({ requests: [note({ id: "r0", at: ago(50).toISOString() }, { confidence: "low" }), note()] })).toMatchObject([{ kind: "notice", since: ago(50) }]);
+    // Anything else stays.
+    expect(list({ requests: [note({ needs_person: "Ethan Parker asked a question." }, { kind: "question" })], attention: null })).toEqual(["notice"]);
+    expect(list({ attention: "Ethan Parker declined the calendar invite." })).toEqual(["notice"]);
   });
 
   it("shows a scheduling notice at once, with its suggestion apart", () => {
@@ -148,8 +169,16 @@ describe("who is on the list", () => {
     expect(kinds({ status: "applied", screening_state: "failed", screening_error: "The resume has no readable text", stage_since: ago(1) })).toEqual(["you:screening_failed"]);
     expect(kinds({ status: "applied", screening_state: "pending", screening_started_at: null, stage_since: ago(0.5) })).toEqual([]);
     expect(kinds({ status: "applied", screening_state: "running", screening_started_at: ago(2) })).toEqual(["you:screening_failed"]);
-    expect(kinds({ status: "screened", stage_since: ago(5), unsent: [{ kind: "application-confirmation", channel: "email", status: "failed", subject: "Thank you", attempted_at: ago(5) }] })).toEqual(["you:message_failed"]);
+    expect(kinds({ status: "screened", stage_since: ago(5), unsent: [{ kind: "application-confirmation", channel: "email", status: "failed", subject: "Thank you", attempted_at: ago(5) }] })).toEqual(["you:message_failed", "you:below_threshold"]);
     expect(kinds({ interviews: [interview({ broken: ["summary", "ask"] })] })).toEqual(["you:round_on_hold", "you:step_failed"]);
+  });
+
+  it("lists someone below the threshold right after the screening, and counts them with the others", () => {
+    const screened = (id: string, hours: number) => person({ id, status: "screened", score: 58, stage_since: ago(hours) });
+    expect(findNeeds(screened("new", 0.01), now)).toMatchObject([{ kind: "below_threshold", group: "you", text: "Scored 58, below the 60 needed. Nobody has decided yet." }]);
+    const list = [110, 109, 108, 107, 0.01].map((hours, n): Waiting => ({
+      id: `p${n}`, name: `Person ${n}`, phone: null, job: "Any", stage: "Screened", stageSince: ago(hours), needs: findNeeds(screened(`p${n}`, hours), now) as Waiting["needs"] }));
+    expect(foldRows(list)).toMatchObject([{ text: "5 people are in Screened, and nobody has decided yet." }]);
   });
 
   it("asks at once for a person when a resume was held, whatever the score", () => {

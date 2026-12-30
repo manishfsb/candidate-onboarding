@@ -1,6 +1,6 @@
 import { actionLabel, withoutIds } from "@/features/interview/summary";
 import { deadlines, longDate, offerConfig } from "@/features/offer/config";
-import { interviewType, NO_ANSWER, RETRYING } from "@/features/scheduling/store";
+import { interviewType, NO_ANSWER, openMessages, openNotices, RETRYING } from "@/features/scheduling/store";
 import { ONBOARDING_CHECKS } from "@/lib/status";
 import { limits } from "./config";
 import type { Facts, InterviewFacts } from "./facts";
@@ -60,7 +60,8 @@ export function findNeeds(p: Facts, now: Date): Need[] {
     text: `${p.score !== null && p.threshold !== null ? `Scored ${p.score}, ${p.score < p.threshold ? "below" : "enough for"} the ${p.threshold} needed. ` : ""}Not decided by the app, because ${p.held}.`,
     suggestion: "Read the resume yourself, then shortlist or reject.",
   });
-  else if (p.status === "screened" && waited(p.stage_since)) add({
+  // Listed at once, so the list has the same people as the board. The app has done its part, and only a person can decide.
+  else if (p.status === "screened") add({
     kind: "below_threshold", group: "you", since: p.stage_since,
     text: p.score === null ? "Nobody has decided about this application." : `Scored ${p.score}${p.threshold !== null && p.score < p.threshold ? `, below the ${p.threshold} needed` : ""}. Nobody has decided yet.`,
     suggestion: "Read the evidence, then shortlist or reject.",
@@ -243,12 +244,13 @@ export function findNeeds(p: Facts, now: Date): Need[] {
   }
 }
 
-/** The current notice and every message that nobody has answered. */
+/** The current notice and every message that nobody has answered, each with its time. */
 function noticesOf(i: InterviewFacts): { text: string; at: Date }[] {
-  const found = new Map<string, Date>();
-  for (const r of i.requests) if (r.needs_person) found.set(r.needs_person, new Date(r.at));
-  if (i.attention && !found.has(i.attention)) found.set(i.attention, i.attention_at ?? i.created_at);
-  return [...found].map(([text, at]) => ({ text, at }));
+  const open = openMessages(i);
+  return openNotices(i).map((text) => {
+    const message = open.findLast((r) => r.needs_person === text);
+    return { text, at: message ? new Date(message.at) : i.attention_at ?? i.created_at };
+  });
 }
 
 /** What Claude's decision summary suggested. A sample summary counts for nothing. */

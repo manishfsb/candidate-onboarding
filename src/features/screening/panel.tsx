@@ -62,7 +62,7 @@ export async function ScreeningPanel({ applicationId, readOnly }: { applicationI
     "select result from research_profiles where application_id = $1 order by id desc limit 1", [applicationId]);
   return (
     <section className={s.card}>
-      <h2>AI resume screening {screening?.is_mock && <MockLabel />}</h2>
+      <h2>AI résumé screening {screening?.is_mock && <MockLabel />}</h2>
       {screening ? (
         <Screening row={screening} brief={resumeBrief(research?.result)} />
       ) : (

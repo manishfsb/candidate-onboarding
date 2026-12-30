@@ -13,7 +13,7 @@ import { MAX_MESSAGE } from "./reading";
 import { isPlaced } from "./events";
 import type { OpenTimes } from "./open-times";
 import { PERSON_WILL_ANSWER } from "./requests";
-import { interviewType, offerOf, RETRYING, type Interview, type Slot } from "./store";
+import { interviewType, isSettled, offerOf, RETRYING, type Interview, type Slot } from "./store";
 import s from "./scheduling.module.css";
 
 const BOX = {
@@ -54,7 +54,9 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
   const working = i.requests.some((r) => !r.done && !r.with_booking);
   const messages = i.requests.filter((r) => r.from === "candidate" && r.text);
   /** The message a recruiter has to answer, or will once it is read. */
-  const forRecruiter = messages.findLast((r) => r.needs_person || (!r.done && r.with_booking));
+  const forRecruiter = messages.findLast((r) => (r.needs_person && !isSettled(i, r)) || (!r.done && r.with_booking));
+  /** What the interviewer was told to prepare, once nobody has to answer it any more. */
+  const passedOn = messages.findLast((r) => r.needs_person && isSettled(i, r));
   const open = ["shortlisted", "in_interview"].includes(i.application_status) && !["cancelled", "completed"].includes(i.status);
 
   if (i.application_status === "withdrawn")
@@ -154,12 +156,13 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
             <Sent text={forRecruiter.text} byRecruiter />
           ) : unread ? (
             <p role="status">We are reading your message.</p>
-          ) : (
+          ) : <>
+            {passedOn && <p>{i.interviewer_name} has your message: <q>{passedOn.text}</q></p>}
             <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Send to the recruiter" title="Something else?"
               hint="A recruiter will read this. Your interview stays booked until they reply."
               placeholder="For example: I need live captions." required
               fallbackZone={zone} maxLength={MAX_MESSAGE} />
-          )}
+          </>}
         </div>
         <Leave />
       </div>

@@ -27,9 +27,10 @@ import { approveTime, askForTime, declineTimes, bookByPhone, giveUpTime, keepBoo
 import { heldDays } from "@/features/scheduling/held-days";
 import { looksAgain } from "@/features/scheduling/progress";
 import { settle } from "@/features/scheduling/settle";
-import { findInterview, interviewsOf, needPerson, slotsOf, type Interview } from "@/features/scheduling/store";
+import { findInterview, flagQuestion, interviewsOf, needPerson, slotsOf, type Interview } from "@/features/scheduling/store";
 import { sentFor, stepsOf } from "@/features/scheduling/timeline";
 import { currentName, OTHER_US_ZONES, ROLE_ZONES, zoneLabel, zonePlace, zoneShort } from "@/features/scheduling/zones";
+import { ADMIN } from "@/features/signin/people";
 import postings from "@/lib/db/fixtures/niural-jobs.json";
 import { newSession, SESSION_COOKIE } from "@/lib/auth";
 import { migrate, openLocal, type Db } from "@/lib/db";
@@ -3188,6 +3189,90 @@ describe("when plans change", () => {
       expect((await mails("approve:%"))[0].body).toMatch(/Please prepare:[\s\S]*hard of hearing/);
       expect(await review(i)).toMatch(/Please prepare:[\s\S]*hard of hearing/);
       expect((await current(3)).attention).toMatch(/needs an adjustment/);
+    });
+
+    describe("when Dana, the recruiter, interviews", () => {
+      const byDana = async (recruitingInbox = true) => {
+        if (recruitingInbox) await db.query("update interviewers set email = 'recruiting@example.com' where id = $1", [ADMIN.id]);
+        await db.query("delete from job_interviewers where job_id = (select job_id from applications where id = $1)", [app(3)]);
+        await db.query("insert into job_interviewers (job_id, round, interviewer_id) select job_id, 1, $2 from applications where id = $1", [app(3), ADMIN.id]);
+        const i = await offered();
+        expect(i.interviewer_name).toBe("Dana Ellis");
+        return i;
+      };
+      const home = async () => findNeeds((await loadFacts(db, new Date())).find((p) => p.id === app(3))!, new Date()).filter((n) => n.kind === "notice").map((n) => n.text);
+
+      it("is settled by the booking on every page, and their next message is not", async () => {
+        const i = await byDana();
+        claudeSays({ kind: "accommodation", quote: "hard of hearing" });
+        await send(i, undefined, NY, "I'm a bit hard of hearing");
+        await settle(i.id);
+        expect((await mails("approve:%"))[0].body).toMatch(/Please prepare:[\s\S]*hard of hearing/);
+        expect(await home()).toHaveLength(1);
+        await approveTime(db, i.interviewer_token, (await active(i, "awaiting_interviewer"))[0].id);
+        await settle(i.id);
+        expect(await home()).toEqual([]);
+        expect(await scheduling(3)).toContain("hard of hearing");
+        expect(await scheduling(3)).not.toContain("Needs you");
+        // The candidate is not left waiting for a reply, and can write again.
+        expect(await page()).toMatch(/Dana Ellis has your message: <q>I&#x27;m a bit hard of hearing<\/q>[\s\S]*Something else\?/);
+        expect(await page()).not.toContain("A recruiter will read your message");
+        claudeSays({ kind: "question", quote: "who" });
+        await asks(i, "Who else will join?");
+        expect(await home()).toEqual([expect.stringMatching(/wrote after the interview was booked/)]);
+        expect(await page()).toContain("A recruiter will read your message");
+      });
+
+      it("is settled too when they wrote when they can meet", async () => {
+        const i = await byDana();
+        claudeSays({ kind: "accommodation", quote: "captions" });
+        await asks(i, "I need \"live\" captions & a break");
+        claudeSays({ quote: "that day", ok: [w({ from: day(8), to: day(8) })] });
+        await asks(i, "that day please");
+        await approveTime(db, i.interviewer_token, (await active(i, "awaiting_interviewer"))[0].id);
+        await settle(i.id);
+        expect(await home()).toEqual([]);
+      });
+
+      it.each([["had only the general sentence", false, true], ["was never sent", true, false]])("stays open when the email to Dana %s", async (_, recruitingInbox, emailed) => {
+        const i = await byDana(recruitingInbox);
+        claudeSays({ kind: "accommodation", quote: "interpreter" });
+        await send(i, undefined, NY, "I need an interpreter");
+        if (emailed) await settle(i.id);
+        expect((await mails("approve:%")).map(({ body }) => /recruiting team will tell you/.test(body))).toEqual(emailed ? [true] : []);
+        await approveTime(db, i.interviewer_token, (await active(i, "awaiting_interviewer"))[0].id);
+        await settle(i.id);
+        expect(await home()).toEqual([expect.stringMatching(/needs an adjustment/)]);
+        expect(await page()).toContain("A recruiter will read your message");
+        expect(await page()).not.toContain("has your message");
+      });
+
+      it("stays open when it is written while a booking is being moved, and a silent interviewer is still reported", async () => {
+        const i = await byDana();
+        claudeSays({ kind: "accommodation", quote: "captions" });
+        await send(i, undefined, NY, "I need captions");
+        await settle(i.id);
+        const [first] = await active(i, "awaiting_interviewer");
+        await approveTime(db, i.interviewer_token, first.id);
+        await settle(i.id);
+        // Nothing waits for an answer, so a warning that comes too late is dropped.
+        await flagQuestion(db, i.id, (await current(3)).requests.findLast((r) => r.picked)!.id, "Dana Ellis has not answered.");
+        expect(await home()).toEqual([]);
+
+        const { later } = await openTimes(db, await current(3));
+        await moveTime(db, i.candidate_token, later[0].start.toISOString(), NY);
+        await settle(i.id);
+        await flagQuestion(db, i.id, (await current(3)).requests.findLast((r) => r.invite)!.id, "Dana Ellis has not answered.");
+        expect(await home()).toEqual(["Dana Ellis has not answered."]);
+        await markHandled(i.id);
+
+        await keepBooked(db, i.candidate_token, (await active(i, "awaiting_interviewer"))[0].id);
+        await settle(i.id);
+        claudeSays({ kind: "accommodation", quote: "interpreter" });
+        await moveTime(db, i.candidate_token, later[1].start.toISOString(), NY, "I need an interpreter");
+        await settle(i.id);
+        expect(await home()).toEqual([expect.stringMatching(/needs an adjustment/)]);
+      });
     });
 
     it("tells any other interviewer only that something has to be arranged, also in the first round", async () => {
