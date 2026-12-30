@@ -91,14 +91,17 @@ function docx(document = '<w:document xmlns:w="http://schemas.openxmlformats.org
   return Buffer.concat([...parts, ...directory, end]);
 }
 
-function post(changes: Record<string, string | File | null> = {}, headers?: HeadersInit) {
+function post(changes: Record<string, string | string[] | File | null> = {}, headers?: HeadersInit) {
   const body = new FormData();
   const data = {
     fullName: " Taylor Example ", email: " Taylor.Example@EXAMPLE.com ",
     linkedin: "https://www.linkedin.com/in/taylor-example", portfolio: "",
-    jobId: operator, resume: file(), ...changes,
+    jobId: operator, resume: file(), requiresSponsorship: "no", ...changes,
   };
-  for (const [key, value] of Object.entries(data)) if (value !== null) body.set(key, value);
+  for (const [key, value] of Object.entries(data)) {
+    if (Array.isArray(value)) value.forEach((item) => body.append(key, item));
+    else if (value !== null) body.set(key, value);
+  }
   return POST(new Request("http://localhost/api/applications", { method: "POST", body, headers }));
 }
 
@@ -211,6 +214,16 @@ describe("public pages", () => {
     expect(html).not.toContain("00000000-0000-4000-8000-000000000014");
     expect(html).toContain("Product Designer - Nepal");
     expect(html).toContain('accept=".pdf,.docx"');
+    expect(html).toContain("Autofill from resume");
+    expect(html).not.toContain("View role description");
+    expect(html).toContain('href="/careers"');
+    expect(html).not.toContain("Demo application");
+    expect(html).toContain("Will you now or in the future require sponsorship?");
+    expect(html).not.toContain("H-1B");
+    expect(html.match(/<input[^>]*name="requiresSponsorship"[^>]*>/g)).toHaveLength(2);
+    expect(html).not.toContain("checked=");
+    const us = renderToStaticMarkup(await ApplyPage(pageProps("ai-product-operator-new-york-city")));
+    expect(us).toContain("H-1B and O-1");
   });
 
   it("handles paused and unknown job links", async () => {
@@ -235,6 +248,21 @@ describe("public pages", () => {
 });
 
 describe("server validation", () => {
+  it("rejects conflicting answers to the sponsorship question", async () => {
+    const response = await post({ requiresSponsorship: ["yes", "no"] });
+    expect(response.status).toBe(422);
+    expect((await response.json()).errors.requiresSponsorship).toMatch(/Yes or No/);
+    expect(saveFile).not.toHaveBeenCalled();
+  });
+
+  it.each([null, "", "false", "unsure"])("requires an explicit yes or no for sponsorship, received %s", async (requiresSponsorship) => {
+    const response = await post({ requiresSponsorship });
+    expect(response.status).toBe(422);
+    expect((await response.json()).errors.requiresSponsorship).toMatch(/Yes or No/);
+    expect(saveFile).not.toHaveBeenCalled();
+    expect(after).not.toHaveBeenCalled();
+  });
+
   it("returns all missing fields together and allows an omitted portfolio", async () => {
     const response = await post({ fullName: " ", email: null, jobId: null, portfolio: null, linkedin: null, resume: null });
     expect(response.status).toBe(422);
@@ -428,7 +456,7 @@ describe("application submission", () => {
   });
 
   it("saves a PDF, history and one confirmation, then schedules screening after the response", async () => {
-    const response = await post({ portfolio: null });
+    const response = await post({ portfolio: null, requiresSponsorship: "yes" });
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ title: "AI Product Operator" });
     const [row] = await db.query<{ id: string; resume_path: string }>(
@@ -436,7 +464,7 @@ describe("application submission", () => {
        where c.email = 'taylor.example@example.com' and a.job_id = $1`, [operator],
     );
     expect(row).toMatchObject({
-      full_name: "Taylor Example", status: "applied", screening_state: "pending",
+      full_name: "Taylor Example", status: "applied", screening_state: "pending", requires_sponsorship: true,
       linkedin_url: "https://www.linkedin.com/in/taylor-example", portfolio_url: null, phone: null,
       resume_path: `${row.id}/resume.pdf`, resume_filename: "resume.pdf", resume_mime: "application/pdf",
     });
@@ -463,12 +491,12 @@ describe("application submission", () => {
     });
     expect(response.status).toBe(201);
     const rows = await db.query(
-      `select c.full_name, a.job_id, a.resume_mime, a.portfolio_url, a.phone from candidates c
+      `select c.full_name, a.job_id, a.resume_mime, a.portfolio_url, a.phone, a.requires_sponsorship from candidates c
        join applications a on a.candidate_id = c.id where c.email = 'maya.torres@example.com' order by a.job_id`,
     );
     expect(rows).toMatchObject([
-      { full_name: "Maya Torres", job_id: legacyOperator },
-      { full_name: "Maya Torres", job_id: engineer, resume_mime: docxMime, portfolio_url: "https://github.com/example", phone: "+977 980-555-0142" },
+      { full_name: "Maya Torres", job_id: legacyOperator, requires_sponsorship: null },
+      { full_name: "Maya Torres", job_id: engineer, resume_mime: docxMime, portfolio_url: "https://github.com/example", phone: "+977 980-555-0142", requires_sponsorship: false },
     ]);
     expect(saveFile).toHaveBeenCalledWith(expect.stringMatching(/^[a-f0-9-]+\/resume\.docx$/), bytes, docxMime);
   });
@@ -476,7 +504,7 @@ describe("application submission", () => {
   it("gives identical public receipts for concurrent applications and never repeats side effects on retry", async () => {
     const email = "race@example.com";
     const responses = await Promise.all([post({ email }), post({ email: email.toUpperCase() })]);
-    const retry = await post({ email });
+    const retry = await post({ email, requiresSponsorship: "yes" });
     for (const response of [...responses, retry]) {
       expect(response.status).toBe(201);
       expect(await response.json()).toEqual({ title: "AI Product Operator" });
@@ -487,9 +515,9 @@ describe("application submission", () => {
     expect(startScreening).toHaveBeenCalledOnce();
     expect(await db.query("select * from messages where recipient = $1", [email])).toHaveLength(1);
     expect(await db.query(
-      `select a.id from applications a join candidates c on c.id = a.candidate_id
+      `select a.requires_sponsorship from applications a join candidates c on c.id = a.candidate_id
        join status_history h on h.application_id = a.id where c.email = $1`, [email],
-    )).toHaveLength(1);
+    )).toEqual([{ requires_sponsorship: false }]);
   });
 
   it("rolls back a storage failure including candidate and initial history", async () => {
