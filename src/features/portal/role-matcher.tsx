@@ -6,7 +6,7 @@ import { MockLabel } from "@/components/panel";
 import { Icon, JobInfo, TeamIcon } from "./job-ui";
 import styles from "./portal.module.css";
 import { placeName, placesOf } from "./places";
-import { choosePlace, chooseResume, useResumeSession } from "./resume-session";
+import { choosePlace, chooseResume, findMatches, useResumeSession } from "./resume-session";
 import { portalDisplay } from "./display-config";
 import type { Fit, RoleMatch } from "./role-matches";
 
@@ -74,10 +74,10 @@ function MatchPane({ matches }: { matches: RoleMatch[] }) {
         </div>
         <h4 className="-mb-2 text-sm text-slate-600">What this role asks for, and how you meet it</h4>
         <ul key={job.id} className="space-y-3 text-sm wrap-anywhere">
-          {reasons.map(({ asks, text, evidence }, index) => (
+          {reasons.map(({ asks, evidence }, index) => (
             <li key={index} className="flex gap-2">
               <Icon name="confirmed" className="mt-0.5 size-4 shrink-0 text-emerald-700" />
-              <div><p className="font-semibold">{asks}</p><p className="mt-0.5">{text}</p><Evidence facts={evidence} /></div>
+              <div><p className="font-semibold">{asks}</p><Evidence facts={evidence} /></div>
             </li>
           ))}
           {gap && <li className="flex gap-2 text-slate-600">
@@ -96,7 +96,8 @@ function MatchPane({ matches }: { matches: RoleMatch[] }) {
 
 /** `locations` = the location of every open role, as its post says it. */
 export function RoleMatcher({ maxBytes, locations }: { maxBytes: number; locations: string[] }) {
-  const { file, result, error, reading, place, applied = [] } = useResumeSession();
+  const { file, results, error, matchError, reading, comparing, place, applied = [] } = useResumeSession();
+  const result = results?.[place ?? ""];
   const places = [...new Set(locations.flatMap(placesOf))].sort();
   const openRoles = place ? locations.filter((location) => placesOf(location).includes(place)).length : locations.length;
   const roles = `${openRoles === 1 ? "our open role" : `all ${openRoles} open roles`}${place ? ` in ${placeName(place)}` : ""}`;
@@ -108,7 +109,7 @@ export function RoleMatcher({ maxBytes, locations }: { maxBytes: number; locatio
     <label className={`relative flex w-fit items-center gap-2 text-sm text-slate-700 ${ready ? "sm:ml-auto" : "mt-4"}`}>
       <Icon name="pin" className="pointer-events-none absolute left-3 size-4 text-slate-500" />
       <span className="sr-only">Where do you want to work?</span>
-      <select value={place ?? ""} onChange={(event) => void choosePlace(event.target.value || undefined, maxBytes)}
+      <select value={place ?? ""} onChange={(event) => void choosePlace(event.target.value || undefined)}
         className="min-h-11 cursor-pointer appearance-none rounded-xl border border-slate-300 bg-white py-2 pr-9 pl-9 font-medium hover:border-slate-500">
         <option value="">Any location</option>
         {places.map((name) => <option key={name}>{name}</option>)}
@@ -122,7 +123,7 @@ export function RoleMatcher({ maxBytes, locations }: { maxBytes: number; locatio
         <div>
           <h2 id="match-title" className="flex items-center gap-2 text-xl font-bold tracking-tight sm:text-2xl">
             {ready && <Icon name="star" className="size-6 text-blue-700" />}
-            {result ? "Your matches" : ready ? "Your résumé" : "Match your résumé to open roles"}
+            {result || comparing ? "Your matches" : ready ? "Your résumé" : "Match your résumé to open roles"}
             {result?.isMock && <MockLabel />}
           </h2>
           {!ready && <p className="mt-1 text-sm text-slate-600">
@@ -151,27 +152,32 @@ export function RoleMatcher({ maxBytes, locations }: { maxBytes: number; locatio
             <span className="text-xs font-normal text-slate-600">PDF or DOCX · Up to {limit}</span>
           </>}
         </label>
+        {ready && !reading && (
+          <p className="flex items-center gap-1.5 text-xs text-slate-600">
+            <Icon name="confirmed" className="size-4 shrink-0 text-emerald-700" /> Ready for any role in this tab
+          </p>
+        )}
       </div>
       <div role="status" className="px-5 text-sm text-slate-700 sm:px-6">
-        {reading && <div className="pb-5">
-          <p>{reading === "matches" ? "Comparing your résumé with open roles…" : "Reading your résumé…"}</p>
+        {(reading || comparing) && <div className="pb-5">
+          <p>{reading ? "Reading your résumé…" : `Comparing your résumé with ${roles}…`}</p>
           <div aria-hidden="true" className={styles.loading} />
         </div>}
-        {file && !reading && !result && (
+        {file && !reading && !comparing && !result && (
           <button type="button" className="mb-3 min-h-10 cursor-pointer font-semibold text-blue-800 hover:underline"
-            onClick={() => void chooseResume(file, "matches", maxBytes)}>Find matches with this résumé</button>
+            onClick={() => void findMatches(maxBytes)}>Find matches with this résumé</button>
         )}
-        {error && <p className="pb-4 text-red-800">{error}</p>}
+        {(error ?? matchError) && <p className="pb-4 text-red-800">{error ?? matchError}</p>}
         {result && (!matches.length
           ? <p className="pb-4">{result.matches.length ? "You’ve applied to all your matches." : `No close matches${place ? ` in ${placeName(place)}` : ""} right now.`} You can still apply to any role below.</p>
           : <p className="sr-only">{matches.length} suggested {matches.length === 1 ? "role" : "roles"}, best match first.</p>)}
       </div>
       {matches.length > 0 && <MatchPane key={matches.map(({ job }) => job.id).join()} matches={matches} />}
       <div className={`flex flex-wrap items-center justify-between gap-x-3 px-4 py-2 text-xs text-slate-600 sm:px-6 sm:text-sm ${matches.length ? "" : "border-t border-slate-200"}`}>
-        <span className="flex min-h-9 items-center gap-2">
-          <Icon name={ready && !reading ? "confirmed" : "shield"} className="size-4 shrink-0 text-emerald-700" />
-          {ready && !reading ? "Résumé ready for any role in this tab" : "Résumé not saved until you submit"}
-        </span>
+        {(!ready || reading) && <span className="flex min-h-9 items-center gap-2">
+          <Icon name="shield" className="size-4 shrink-0 text-emerald-700" />
+          Résumé not saved until you submit
+        </span>}
         <details className="group open:w-full">
           <summary className="flex min-h-10 w-fit cursor-pointer items-center gap-1.5 font-medium hover:text-blue-800">
             <Icon name="info" /> How it works <Icon name="down" className="size-4 group-open:rotate-180" />
