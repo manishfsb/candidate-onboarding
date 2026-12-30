@@ -20,6 +20,8 @@ const inputs = [
   { name: "portfolio", label: "Portfolio or GitHub", type: "text", placeholder: "Website or username", optional: true },
 ] as const;
 
+const LOGO = "text-2xl font-bold tracking-tighter text-blue-700 sm:text-3xl";
+
 type Props = {
   jobs: Listing[]; initialId: string; maxBytes: number;
   /** For the dashboard: everything can be read, and nothing can be filled in or sent. */
@@ -142,7 +144,8 @@ export function ApplicationForm({ jobs, initialId, maxBytes, preview = false }: 
       <label hidden>Leave this field blank<input type="text" name="companyFax" tabIndex={-1} autoComplete="off" /></label>
       <aside className={styles.rolePanel}>
         <div className="relative z-10 max-sm:pr-[24%]">
-          <Link href="/careers" aria-label="Niural careers" className="text-2xl font-bold tracking-tighter text-blue-700 sm:text-3xl">Niural</Link>
+          {/* In the dashboard's preview, no link leads away from the dashboard. */}
+          {preview ? <span className={LOGO}>Niural</span> : <Link href="/careers" aria-label="Niural careers" className={LOGO}>Niural</Link>}
           <label htmlFor="jobId" className="mt-9 block text-sm text-slate-600 max-sm:sr-only">Applying for</label>
           <div className="relative mt-2 flex items-start justify-between gap-3 rounded-lg focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-blue-700">
             <h2 className="min-w-0 text-xl leading-tight font-bold tracking-tight text-balance wrap-anywhere sm:text-3xl">{job.title}</h2>
@@ -255,7 +258,7 @@ export function ApplicationForm({ jobs, initialId, maxBytes, preview = false }: 
         </button>
         <p className="flex items-center justify-center gap-1.5 text-center text-xs text-slate-600">
           <Icon name="shield" className="size-4 shrink-0" />
-          <span>Claude helps review applications. <a href="/privacy" target="_blank" className="text-blue-800 underline underline-offset-2">Privacy</a></span>
+          <span>Claude helps review applications. {preview ? "Privacy" : <a href="/privacy" target="_blank" className="text-blue-800 underline underline-offset-2">Privacy</a>}</span>
         </p>
       </fieldset>
     </form>

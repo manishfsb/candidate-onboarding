@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { ADMIN } from "@/features/signin/people";
 import type { Db } from "@/lib/db";
 import type { Status } from "@/lib/status";
 import type { Reading } from "./reading";
@@ -87,6 +86,8 @@ export interface Interview {
   requests: TimeRequest[];
   attention: string | null;
   attention_at: Date | null;
+  /** See `TOLD`. */
+  told: string[];
 }
 
 export interface Slot {
@@ -97,12 +98,23 @@ export interface Slot {
   hold_event_id: string | null;
 }
 
+/**
+ * The ids of requests for an adjustment that an email to this interviewer quoted, and that really went out.
+ * Only a recruiter who interviews gets the words (`adjustmentLines`), so for anyone else this stays empty.
+ * Needs `i` = interviews and `v` = its interviewer.
+ */
+export const TOLD = `array(
+  select r->>'id' from jsonb_array_elements(i.requests) r
+  where r->'reading'->>'kind' = 'accommodation' and exists (
+    select 1 from messages m where m.application_id = i.application_id and m.recipient = v.email and m.status = 'sent'
+      and m.dedupe_key ~ '^(approve|remind|soon):' and position('“' || (r->>'text') || '”' in m.body) > 0)) as told`;
+
 const SELECT = `
   select i.id, i.application_id, a.status as application_status, i.round, i.status, i.candidate_token,
          i.interviewer_token, c.full_name as candidate_name, c.email as candidate_email, i.candidate_timezone,
          j.title as job_title, i.interviewer_id, v.name as interviewer_name, v.email as interviewer_email,
          v.timezone as interviewer_timezone, v.calendar_id, i.offered_at, i.nudge_sent_at, i.flagged_at,
-         i.calendar_event_id, i.meet_link, i.candidate_rsvp, i.rsvp_checked_at, i.requests, i.attention, i.attention_at
+         i.calendar_event_id, i.meet_link, i.candidate_rsvp, i.rsvp_checked_at, i.requests, i.attention, i.attention_at, ${TOLD}
   from interviews i
   join applications a on a.id = i.application_id
   join candidates c on c.id = a.candidate_id
@@ -218,16 +230,10 @@ export const refusedTimes = (requests: TimeRequest[]) =>
   requests.filter((r, n) => r.proposed.length && (r.refused_at || requests.slice(n + 1).find((next) => next.from !== "recruiter" && !next.with_booking)?.from === "interviewer"))
     .flatMap((r) => r.proposed);
 
-type Noticed = Pick<Interview, "interviewer_id" | "status" | "attention" | "requests">;
+type Noticed = Pick<Interview, "status" | "attention" | "requests" | "told">;
 
-/**
- * An adjustment that needs nobody any more. The recruiter runs this interview, was asked about times after the
- * message, with its words in the email, and the interview is booked. A message sent while a booking is being moved
- * stays open, because a calendar invite does not show it. Any other interviewer still has to be told what to arrange.
- */
-export const isSettled = (i: Noticed, r: TimeRequest) =>
-  i.interviewer_id === ADMIN.id && i.status === "confirmed" && isAdjustment(r)
-  && i.requests.slice(i.requests.indexOf(r) + 1).some((later) => later.picked);
+/** An adjustment that needs nobody any more: the recruiter holds this interview, has the words by email, and the interview is booked. */
+export const isSettled = (i: Noticed, r: TimeRequest) => i.status === "confirmed" && i.told.includes(r.id) && isAdjustment(r);
 
 /** Messages that a recruiter still has to answer. */
 export const openMessages = (i: Noticed) => i.requests.filter((r) => r.needs_person && !isSettled(i, r));

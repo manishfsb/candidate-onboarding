@@ -9,7 +9,6 @@ import { foldRows, needsYou, type Waiting } from "@/features/needs-you";
 import { digestText, problemWith, sendDigest, whereToStart } from "@/features/needs-you/digest";
 import type { Facts, InterviewFacts } from "@/features/needs-you/facts";
 import { findNeeds, type Need } from "@/features/needs-you/rules";
-import { ADMIN } from "@/features/signin/people";
 import * as ai from "@/lib/adapters/ai";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import { STATUSES } from "@/lib/status";
@@ -19,7 +18,7 @@ const now = new Date("2026-12-28T15:00:00Z"); // 10:00 in New York
 const ago = (hours: number) => new Date(now.getTime() - hours * 3_600_000);
 
 const interview = (over: Partial<InterviewFacts> = {}): InterviewFacts => ({
-  id: "i1", application_id: "a1", round: 1, interviewer_id: "v1", status: "completed", interviewer: "Rachel Stone", created_at: ago(200), offered_at: ago(190), nudge_sent_at: null,
+  id: "i1", application_id: "a1", round: 1, told: [], status: "completed", interviewer: "Rachel Stone", created_at: ago(200), offered_at: ago(190), nudge_sent_at: null,
   candidate_rsvp: "accepted", attention: null, attention_at: null, requests: [], not_held_at: null, decision_summary: null, starts_at: ago(100), ends_at: ago(99),
   move_open: false, recommendation: "hire", strong: false, feedback_at: ago(98), checked: true, settled_at: ago(98), reminded_at: null, broken: [], ...over,
 });
@@ -74,21 +73,17 @@ describe("who is on the list", () => {
       id: "r1", from: "candidate", at: ago(5).toISOString(), text: "I am hard of hearing", done: true, proposed: [], needs_person: text,
       reading: { kind: "accommodation", confidence: "high", problem: null, quote: "hard of hearing", limits: null, ...reading }, ...over,
     }) as unknown as Message;
-    const pick = { id: "p1", from: "candidate", at: ago(4).toISOString(), text: "", done: true, picked: true, proposed: [ago(-30).toISOString()], reading: null } as unknown as Message;
-    const booked = { ...noFeedback, interviewer: "Dana Ellis", interviewer_id: ADMIN.id, starts_at: ago(-30), ends_at: ago(-31), attention: text, attention_at: ago(1) };
-    const needs = (over: Partial<InterviewFacts>) => findNeeds(person({ interviews: [interview({ ...booked, requests: [note(), pick], ...over })] }), now);
+    const booked = { ...noFeedback, interviewer: "Dana Ellis", told: ["r1"], starts_at: ago(-30), ends_at: ago(-31), attention: text, attention_at: ago(1) };
+    const needs = (over: Partial<InterviewFacts>) => findNeeds(person({ interviews: [interview({ ...booked, requests: [note()], ...over })] }), now);
     const list = (over: Partial<InterviewFacts>) => needs(over).map((n) => n.kind);
     expect(list({})).toEqual([]);
-    // Not booked yet, or someone else interviews and only knows that something has to be arranged, also in the first round.
+    // Not booked yet, or no email that went out has the words.
     expect(list({ status: "awaiting_interviewer", starts_at: null, ends_at: null })).toContain("notice");
-    expect(list({ interviewer_id: "v1" })).toEqual(["notice"]);
-    // Written after the times were sent, so the email with the times did not have it.
-    expect(list({ requests: [pick, note()] })).toEqual(["notice"]);
-    // Claude was not sure, so the email did not have it either. It keeps its own waiting time next to a newer, settled message.
-    expect(list({ requests: [note({}, { confidence: "low" }), pick] })).toEqual(["notice"]);
-    expect(needs({ requests: [note({ at: ago(50).toISOString() }, { confidence: "low" }), note({ id: "r2" }), pick] })).toMatchObject([{ kind: "notice", since: ago(50) }]);
+    expect(list({ told: [] })).toEqual(["notice"]);
+    // Another message with the same notice stays, with its own waiting time.
+    expect(needs({ requests: [note({ id: "r0", at: ago(50).toISOString() }, { confidence: "low" }), note()] })).toMatchObject([{ kind: "notice", since: ago(50) }]);
     // Anything else stays.
-    expect(list({ requests: [note({ needs_person: "Ethan Parker asked a question." }, { kind: "question" }), pick], attention: null })).toEqual(["notice"]);
+    expect(list({ requests: [note({ needs_person: "Ethan Parker asked a question." }, { kind: "question" })], attention: null })).toEqual(["notice"]);
     expect(list({ attention: "Ethan Parker declined the calendar invite." })).toEqual(["notice"]);
   });
 

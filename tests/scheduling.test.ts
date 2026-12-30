@@ -3192,8 +3192,8 @@ describe("when plans change", () => {
     });
 
     describe("when Dana, the recruiter, interviews", () => {
-      const byDana = async () => {
-        await db.query("update interviewers set email = 'recruiting@example.com' where id = $1", [ADMIN.id]);
+      const byDana = async (recruitingInbox = true) => {
+        if (recruitingInbox) await db.query("update interviewers set email = 'recruiting@example.com' where id = $1", [ADMIN.id]);
         await db.query("delete from job_interviewers where job_id = (select job_id from applications where id = $1)", [app(3)]);
         await db.query("insert into job_interviewers (job_id, round, interviewer_id) select job_id, 1, $2 from applications where id = $1", [app(3), ADMIN.id]);
         const i = await offered();
@@ -3221,6 +3221,30 @@ describe("when plans change", () => {
         await asks(i, "Who else will join?");
         expect(await home()).toEqual([expect.stringMatching(/wrote after the interview was booked/)]);
         expect(await page()).toContain("A recruiter will read your message");
+      });
+
+      it("is settled too when they wrote when they can meet", async () => {
+        const i = await byDana();
+        claudeSays({ kind: "accommodation", quote: "captions" });
+        await asks(i, "I need \"live\" captions & a break");
+        claudeSays({ quote: "that day", ok: [w({ from: day(8), to: day(8) })] });
+        await asks(i, "that day please");
+        await approveTime(db, i.interviewer_token, (await active(i, "awaiting_interviewer"))[0].id);
+        await settle(i.id);
+        expect(await home()).toEqual([]);
+      });
+
+      it.each([["had only the general sentence", false, true], ["was never sent", true, false]])("stays open when the email to Dana %s", async (_, recruitingInbox, emailed) => {
+        const i = await byDana(recruitingInbox);
+        claudeSays({ kind: "accommodation", quote: "interpreter" });
+        await send(i, undefined, NY, "I need an interpreter");
+        if (emailed) await settle(i.id);
+        expect((await mails("approve:%")).map(({ body }) => /recruiting team will tell you/.test(body))).toEqual(emailed ? [true] : []);
+        await approveTime(db, i.interviewer_token, (await active(i, "awaiting_interviewer"))[0].id);
+        await settle(i.id);
+        expect(await home()).toEqual([expect.stringMatching(/needs an adjustment/)]);
+        expect(await page()).toContain("A recruiter will read your message");
+        expect(await page()).not.toContain("has your message");
       });
 
       it("stays open when it is written while a booking is being moved, and a silent interviewer is still reported", async () => {

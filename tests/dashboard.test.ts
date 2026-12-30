@@ -288,6 +288,7 @@ describe("dashboard navigation", () => {
     for (const text of ["Your application", "Autofill from resume", "Phone number", "require sponsorship"]) expect(preview).toContain(text);
     // Everything can be read, also by a screen reader. Nothing can be filled in or sent.
     expect(preview).not.toContain("inert");
+    expect(preview.slice(preview.indexOf("<form")).split("</form>")[0]).not.toContain("<a ");
     expect(preview).toMatch(/<select[^>]*disabled=""/);
     expect(preview).toMatch(/<fieldset disabled=""[^>]*>[\s\S]*Submit application[\s\S]*<\/fieldset>/);
   });
