@@ -1420,6 +1420,13 @@ describe("identity checks", () => {
         expect(found).toMatchObject({ confidence: "high", url: "https://github.com/quietcoder", match_reason: expect.stringMatching(/did not link it/) });
       });
 
+      it("finds nobody when GitHub credits a placeholder or several accounts", async () => {
+        for (const logins of [["invalid-email-address"], ["helper[bot]"], ["quietcoder", "someoneelse"]]) {
+          const { github: found } = await run((mine) => ({ link: null, found: logins.map((login) => commit(mine, login)) }));
+          expect(found).toMatchObject({ confidence: "no_match", url: null });
+        }
+      });
+
       it("prefers the account with the email to a stranger's account on the resume", async () => {
         const { github: found } = await run((mine) => ({ found: [commit(mine, "quietcoder")], profiles: [profile("github", github)], name: "Sam Rivera" }));
         expect(found).toMatchObject({ url: "https://github.com/quietcoder", match_reason: expect.stringMatching(/linked a different one/), findings: ["2 public projects.", "Latest: ledger (Go)."] });

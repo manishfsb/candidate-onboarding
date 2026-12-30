@@ -60,9 +60,18 @@ interface Commit {
 /** Newest projects whose commits are read, one request each. GitHub allows 60 an hour. */
 const READ_COMMITS_OF = 3;
 
-/** Whose commits these are, if they were made with this email. Anyone can type an email into a commit, so the account counts too. */
-const accountOf = (commits: Commit[], email: string) =>
-  commits.find((c) => c.author?.login && c.commit?.author?.email?.trim().toLowerCase() === email.trim().toLowerCase())?.author?.login ?? null;
+/** Names that GitHub gives to commits without a real owner. */
+const NOBODY = /^(?:invalid-email-address|ghost|web-flow)$|\[bot\]$/i;
+
+/**
+ * Whose commits these are, if they were made with this email. Anyone can type an email into a commit, so
+ * GitHub must also credit an account with it. Null when it credits several, because then it is not clear.
+ */
+function accountOf(commits: Commit[], email: string): string | null {
+  const same = commits.filter((c) => c.commit?.author?.email?.trim().toLowerCase() === email.trim().toLowerCase());
+  const logins = new Set(same.flatMap(({ author }) => (author?.login && !NOBODY.test(author.login) ? [author.login.toLowerCase()] : [])));
+  return logins.size === 1 ? [...logins][0] : null;
+}
 
 // Errors are logged by status only, because the address of a search contains the email.
 const failed = (error: unknown) =>
@@ -80,7 +89,7 @@ export async function hasEmail(account: GithubAccount, email: string): Promise<b
         if (error instanceof HttpError && error.status === 409) return []; // an empty project
         throw error;
       });
-      if (accountOf(commits, email)?.toLowerCase() === login.toLowerCase()) return true;
+      if (accountOf(commits, email) === login.toLowerCase()) return true;
     }
   } catch (error) {
     failed(error);
