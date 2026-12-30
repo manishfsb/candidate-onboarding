@@ -105,8 +105,10 @@ function requireEnough(times: TimeRange[], { soon, later }: OpenTimes) {
 }
 
 function requireFree(times: TimeRange[], { soon, later }: OpenTimes, zone: string) {
-  const gone = times.find((time) => !canStart([...soon, ...later], time.start));
-  if (gone) throw new ScheduleError(`${formatTime(gone.start, zone)} is no longer available. Please choose another time.`);
+  const gone = times.filter((time) => !canStart([...soon, ...later], time.start)).map((time) => formatTime(time.start, zone));
+  if (gone.length === 1) throw new ScheduleError(`${gone[0]} is no longer available. Please choose another time.`);
+  // All of them, because all of them leave the choice on the page.
+  if (gone.length) throw new ScheduleError(`${gone.slice(0, -1).join("; ")} and ${gone.at(-1)} are no longer available. Please choose other times.`);
 }
 
 async function reserve(t: Db, i: Interview, times: TimeRange[], status: "held" | "awaiting_interviewer", zone: string) {

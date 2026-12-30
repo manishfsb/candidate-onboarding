@@ -107,6 +107,8 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
   children?: React.ReactNode;
 }) {
   const [state, submit, pending] = useActionState(action, {});
+  /** The answer they acted on by changing their choice, so its error is old news. */
+  const [handled, setHandled] = useState<FormState | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   /** They tried to choose more than `most`. */
@@ -142,6 +144,8 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
   // The page is read again after an error, and a time that is gone then leaves the choice.
   const chosen = picked.filter((at) => holder(at, all)).sort();
   const single = most === 1;
+  const error = !pending && state !== handled ? state.error : undefined;
+  const count = chosen.length < least && !single && <><strong>{chosen.length} of {least} chosen.</strong> {chosen.length ? `Choose ${least - chosen.length} more.` : `Choose ${least === most ? least : `${least} to ${most}`} times in the calendar.`}</>;
   const touches = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) < minutes * 60_000;
   const firstName = other.name.split(" ")[0];
   const isSuggested = (at: string) => suggested.some((time) => time.start === at);
@@ -151,6 +155,7 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
   const toggle = (at: string) => {
     const others = single ? [] : chosen.filter((time) => time !== at && !touches(time, at));
     const next = chosen.includes(at) ? chosen.filter((time) => time !== at) : [...others, at];
+    setHandled(state);
     setFull(next.length > most);
     if (next.length <= most) setPicked(next);
   };
@@ -385,16 +390,16 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
           </ul>
         )}
         <p aria-live="polite">
-          {state.error && !pending ? <span role="alert" className={s.footError}>{state.error}</span>
+          {error ? <><span role="alert" className={s.footError}>{error}</span> {count}</>
             : full ? <span className={s.footError}>You can choose at most {most} times. Remove one first.</span>
             : !chosen.length && openBlock ? "Now choose when it starts."
             : single ? (chosen.length ? `${other.name} has to confirm it. Your current time stays booked until then.` : "Choose a free block in the calendar, then a start time.")
-            : chosen.length < least ? <><strong>{chosen.length} of {least} chosen.</strong> {chosen.length ? `Choose ${least - chosen.length} more.` : `Choose ${least === most ? least : `${least} to ${most}`} times in the calendar.`}</>
+            : count ? count
             : mode === "offer" ? `${firstName} chooses one of these, and it is booked at once.` : `${other.name} confirms one of these, and you get the invite.`}
         </p>
-        <button type="button" className={s.secondary} disabled={(!chosen.length && !openBlock) || pending} onClick={() => { setOpen(null); setPicked([]); setFull(false); }}>Clear</button>
+        <button type="button" className={s.secondary} disabled={(!chosen.length && !openBlock) || pending} onClick={() => { setOpen(null); setPicked([]); setFull(false); setHandled(state); }}>Clear</button>
         <button type="submit" className={s.primary} disabled={chosen.length < least || pending}>
-          {pending ? "Sending..." : single ? `Ask ${firstName} to confirm` : `Send ${chosen.length > 1 ? `${chosen.length} times` : chosen.length ? "this time" : "times"} to ${firstName}`}
+          {pending ? "Sending..." : single ? `Ask ${firstName} to confirm` : `Send ${chosen.length < least ? "times" : chosen.length > 1 ? `${chosen.length} times` : "this time"} to ${firstName}`}
         </button>
       </form>
     </div>

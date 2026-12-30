@@ -2531,6 +2531,17 @@ describe("several times from the candidate, then from the interviewer", () => {
     expect(await active(b)).not.toEqual([]);
   });
 
+  it("names every time that someone else took, not only the first", async () => {
+    const [a, b] = [await offered(3), await offered(4)];
+    await send(a);
+    const theirs = isos(await active(a, "awaiting_interviewer"));
+    const own = await choice(b);
+    const named = (count: number) => theirs.slice(0, count).map((at) => formatTime(new Date(at), NY));
+    await expect(sendTimes(db, b.candidate_token, [...theirs.slice(0, 2), own[0]], NY)).rejects.toThrow(`${named(2).join(" and ")} are no longer available. Please choose other times.`);
+    await expect(sendTimes(db, b.candidate_token, [theirs[0], ...own.slice(0, 2)], NY)).rejects.toThrow(`${named(1)[0]} is no longer available. Please choose another time.`);
+    expect(await active(b, "awaiting_interviewer")).toEqual([]);
+  });
+
   it("shows each step to the recruiter", async () => {
     const { i } = await offeredBack();
     const now = await current(3);
