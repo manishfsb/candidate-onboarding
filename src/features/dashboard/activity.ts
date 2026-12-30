@@ -1,6 +1,7 @@
 import { getDb } from "@/lib/db";
-import type { Status } from "@/lib/status";
+import { STATUS_LABELS, type Status } from "@/lib/status";
 import { HISTORY_DAYS } from "./events";
+import { boardStage, visitName } from "./stages";
 
 export interface UpcomingEvent { id: string; title: string; full_name: string; round: number; starts_at: Date; ends_at: Date }
 
@@ -57,22 +58,35 @@ export async function calendarEvents() {
   );
 }
 
-/** The latest status changes, the newest first. */
+/** "invited": the first email with interview times went out. It is no status change, so it comes from the sent emails. */
+export type NewsKind = Status | "invited";
+
+const CHANGES = `
+  select application_id, to_status as kind, null::int as round, created_at, id as seq from status_history
+  union all
+  select m.application_id, 'invited', i.round, m.sent_at, 0
+  from messages m join interview_slots s on m.dedupe_key = 'offer:' || s.id join interviews i on i.id = s.interview_id
+  where m.status = 'sent' and i.application_id = m.application_id`;
+
+export const newsLabel = ({ status, round }: { status: NewsKind; round: number | null }) =>
+  status === "invited" ? `Invited to ${visitName({ stage: boardStage("in_interview", round), round: round ?? 1 })}` : STATUS_LABELS[status];
+
+/** The latest status changes and interview invitations, the newest first. */
 export const HISTORY = 100;
 
 export async function activity() {
   const db = await getDb();
-  return db.query<{ id: string; title: string; full_name: string; to_status: Status; created_at: Date }>(
-    `select a.id, j.title, c.full_name, h.to_status, h.created_at
-     from status_history h join applications a on a.id = h.application_id
+  return db.query<{ id: string; title: string; full_name: string; status: NewsKind; round: number | null; created_at: Date }>(
+    `select a.id, j.title, c.full_name, h.kind as status, h.round, h.created_at
+     from (${CHANGES}) h join applications a on a.id = h.application_id
      join candidates c on c.id = a.candidate_id join jobs j on j.id = a.job_id
-     order by h.created_at desc, h.id desc limit $1`,
+     order by h.created_at desc, h.seq desc limit $1`,
     [HISTORY],
   );
 }
 
 /** One line of "Recent activity": a person, or several people with the same news about the same job on one day. */
-export interface News { jobId: string; title: string; status: Status; at: Date; count: number; person?: { id: string; name: string } }
+export interface News { jobId: string; title: string; status: NewsKind; round: number | null; at: Date; count: number; person?: { id: string; name: string } }
 
 /** From this many people on, the same news becomes one line. Applications always do. */
 const FOLD_FROM = 4;
@@ -82,25 +96,26 @@ const DAY_ZONE = "America/New_York";
 
 /**
  * The homepage's summary. Someone who was screened and shortlisted on the same day shows once, with the latest news.
+ * Applications and invitations have their own line, so they never replace a status.
  */
 export async function recentActivity(): Promise<News[]> {
   const db = await getDb();
-  const groups = await db.query<{ job_id: string; title: string; to_status: Status; at: Date; count: number; people: { id: string; name: string; at: string }[] }>(
-    `with latest as (
-       select distinct on (h.application_id, (h.created_at at time zone $1)::date, h.to_status = 'applied')
-              h.application_id, h.to_status, h.created_at, (h.created_at at time zone $1)::date as day
-       from status_history h
-       order by h.application_id, (h.created_at at time zone $1)::date, h.to_status = 'applied', h.created_at desc, h.id desc)
-     select a.job_id, j.title, l.to_status, max(l.created_at) as at, count(*)::int as count,
+  const groups = await db.query<{ job_id: string; title: string; kind: NewsKind; round: number | null; at: Date; count: number; people: { id: string; name: string; at: string }[] }>(
+    `with changes as (select *, (created_at at time zone $1)::date as day,
+                             case when kind in ('applied', 'invited') then kind end as own_line from (${CHANGES}) c),
+     latest as (
+       select distinct on (application_id, day, own_line) * from changes
+       order by application_id, day, own_line, created_at desc, seq desc)
+     select a.job_id, j.title, l.kind, l.round, max(l.created_at) as at, count(*)::int as count,
             json_agg(json_build_object('id', a.id, 'name', c.full_name, 'at', l.created_at) order by l.created_at desc, a.id) as people
      from latest l join applications a on a.id = l.application_id
      join candidates c on c.id = a.candidate_id join jobs j on j.id = a.job_id
-     group by a.job_id, j.title, l.to_status, l.day order by at desc, a.job_id, l.to_status limit 30`,
+     group by a.job_id, j.title, l.kind, l.round, l.day order by at desc, a.job_id, l.kind limit 30`,
     [DAY_ZONE],
   );
-  return groups.flatMap(({ job_id: jobId, title, to_status: status, at, count, people }): News[] =>
+  return groups.flatMap(({ job_id: jobId, title, kind: status, round, at, count, people }): News[] =>
     count > 1 && (status === "applied" || count >= FOLD_FROM)
-      ? [{ jobId, title, status, at, count }]
-      : people.map((p) => ({ jobId, title, status, at: new Date(p.at), count: 1, person: { id: p.id, name: p.name } })),
+      ? [{ jobId, title, status, round, at, count }]
+      : people.map((p) => ({ jobId, title, status, round, at: new Date(p.at), count: 1, person: { id: p.id, name: p.name } })),
   ).sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, LINES);
 }
