@@ -37,7 +37,7 @@ export function ResumeButton({ applicationId, isPdf, stage }: {
     <Icon name="external" size={16}/>{isPdf ? "Open the PDF" : "Download the Word file"}
   </a>;
   return <Overlay name="resume" tall title="Résumé" onOpen={open}
-    line={<>AI resume screening is under <a href={`#${stage.target}`}>{stage.name}</a>.</>}
+    line={<>AI résumé screening is under <a href={`#${stage.target}`}>{stage.name}</a>.</>}
     button={<><Icon name="post"/>Résumé</>}
     actions={<a href={file} target="_blank" rel="noopener noreferrer"
       aria-label={isPdf ? "Open the original in a new tab" : "Download the original Word file"}

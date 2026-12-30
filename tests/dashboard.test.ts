@@ -1071,7 +1071,7 @@ describe("profile", () => {
   it("says above the resume where the AI screening is, and links to that stage", async () => {
     for (const [n, stage] of [[201, "Applied"], [202, "Screened"], [203, "Shortlisted"], [207, "Shortlisted"]] as const) {
       const html = await profile(n);
-      const target = new RegExp(`AI resume screening is under <a href="#(stage-\\d+)">${stage}</a>`).exec(html)?.[1];
+      const target = new RegExp(`AI résumé screening is under <a href="#(stage-\\d+)">${stage}</a>`).exec(html)?.[1];
       expect(html).toMatch(new RegExp(`id="${target}"[^>]*aria-label="${stage} details"`));
     }
   });

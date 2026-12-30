@@ -62,7 +62,7 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
     </div>}
     {rounds && job && <JobRoundsForm key={job.id} jobId={job.id} {...rounds} names={ROUND_NAMES}/>}
     {tab === "apply" && posting && <div className={j.site}>
-      <p className={`${s.meta} ${j.previewNote}`}><Icon name="form" size={14}/>Application preview. Candidates fill it in on the careers page.</p>
+      <p className={`${s.meta} ${j.previewNote}`}><Icon name="form" size={14}/>Application preview</p>
       <div inert><ApplicationForm key={posting.id} jobs={[posting]} initialId={posting.id} maxBytes={config.resume.maxBytes}/></div>
     </div>}
   </>;
