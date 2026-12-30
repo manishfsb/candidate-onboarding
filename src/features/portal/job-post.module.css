@@ -110,14 +110,9 @@
 .highlights h3 { margin-bottom: .25rem; letter-spacing: -.02em; }
 .highlights p { font-size: .94rem; line-height: 1.48; }
 
-.footer {
-  margin-top: 1.6rem;
-  padding-top: .8rem;
-  border-top: 1px solid #e2e8f0;
-  position: relative;
-}
-.duties > * + * { margin-top: .85rem; }
-.body summary, .footer > a {
+.duties { margin-top: 1.25rem; }
+.duties h2 { font-size: 1.15rem; }
+.body summary, .source {
   display: flex;
   align-items: center;
   width: fit-content;
@@ -130,9 +125,15 @@
 .body summary { color: var(--blue); }
 .body summary::-webkit-details-marker { display: none; }
 .body details[open] summary svg { transform: rotate(180deg); }
-.footer > a { position: absolute; right: 0; top: .8rem; color: #53647e; font-size: .82rem; }
-.body summary:hover, .footer a:hover { text-decoration: underline; }
-.footer h2 { font-size: 1.2rem; }
+.source { margin: 1rem 0 0 auto; color: #53647e; font-size: .82rem; }
+.body summary:hover, .source:hover { text-decoration: underline; }
+
+/* Only share a row when the other panels are hidden and both controls fit. */
+@media screen and (scripting: enabled) {
+  @container (width > 26rem) {
+    .panel:not([hidden]):has(.duties:not([open])) ~ .source { margin-top: -2.5rem; }
+  }
+}
 
 @media print, (scripting: none) {
   .tabs { display: none; }
@@ -160,8 +161,11 @@
   .tabs button { font-size: .82rem; min-height: 3.1rem; }
 }
 
+@container (max-width: 26rem) {
+  .source { margin: .25rem 0 0; }
+}
+
 @container (max-width: 22rem) {
   .tabs button { font-size: .75rem; }
-  .footer > a { position: static; }
   .actions > :first-child { padding-inline: .75rem; gap: .4rem; font-size: .82rem; }
 }
