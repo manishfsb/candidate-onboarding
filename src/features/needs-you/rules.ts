@@ -60,7 +60,8 @@ export function findNeeds(p: Facts, now: Date): Need[] {
     text: `${p.score !== null && p.threshold !== null ? `Scored ${p.score}, ${p.score < p.threshold ? "below" : "enough for"} the ${p.threshold} needed. ` : ""}Not decided by the app, because ${p.held}.`,
     suggestion: "Read the resume yourself, then shortlist or reject.",
   });
-  else if (p.status === "screened" && waited(p.stage_since)) add({
+  // Listed at once, so the list has the same people as the board. The app has done its part, and only a person can decide.
+  else if (p.status === "screened") add({
     kind: "below_threshold", group: "you", since: p.stage_since,
     text: p.score === null ? "Nobody has decided about this application." : `Scored ${p.score}${p.threshold !== null && p.score < p.threshold ? `, below the ${p.threshold} needed` : ""}. Nobody has decided yet.`,
     suggestion: "Read the evidence, then shortlist or reject.",

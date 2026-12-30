@@ -168,8 +168,16 @@ describe("who is on the list", () => {
     expect(kinds({ status: "applied", screening_state: "failed", screening_error: "The resume has no readable text", stage_since: ago(1) })).toEqual(["you:screening_failed"]);
     expect(kinds({ status: "applied", screening_state: "pending", screening_started_at: null, stage_since: ago(0.5) })).toEqual([]);
     expect(kinds({ status: "applied", screening_state: "running", screening_started_at: ago(2) })).toEqual(["you:screening_failed"]);
-    expect(kinds({ status: "screened", stage_since: ago(5), unsent: [{ kind: "application-confirmation", channel: "email", status: "failed", subject: "Thank you", attempted_at: ago(5) }] })).toEqual(["you:message_failed"]);
+    expect(kinds({ status: "screened", stage_since: ago(5), unsent: [{ kind: "application-confirmation", channel: "email", status: "failed", subject: "Thank you", attempted_at: ago(5) }] })).toEqual(["you:message_failed", "you:below_threshold"]);
     expect(kinds({ interviews: [interview({ broken: ["summary", "ask"] })] })).toEqual(["you:round_on_hold", "you:step_failed"]);
+  });
+
+  it("lists someone below the threshold right after the screening, and counts them with the others", () => {
+    const screened = (id: string, hours: number) => person({ id, status: "screened", score: 58, stage_since: ago(hours) });
+    expect(findNeeds(screened("new", 0.01), now)).toMatchObject([{ kind: "below_threshold", group: "you", text: "Scored 58, below the 60 needed. Nobody has decided yet." }]);
+    const list = [110, 109, 108, 107, 0.01].map((hours, n): Waiting => ({
+      id: `p${n}`, name: `Person ${n}`, phone: null, job: "Any", stage: "Screened", stageSince: ago(hours), needs: findNeeds(screened(`p${n}`, hours), now) as Waiting["needs"] }));
+    expect(foldRows(list)).toMatchObject([{ text: "5 people are in Screened, and nobody has decided yet." }]);
   });
 
   it("asks at once for a person when a resume was held, whatever the score", () => {

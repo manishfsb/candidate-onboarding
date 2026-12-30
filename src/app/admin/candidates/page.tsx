@@ -13,6 +13,7 @@ import { Icon, JobIcon } from "@/features/dashboard/icons";
 import { jobRounds, ROUND_NAMES } from "@/features/dashboard/job-rounds";
 import { JobRoundsForm } from "@/features/dashboard/job-rounds-form";
 import j from "@/features/dashboard/job-form.module.css";
+import { RefreshOnReturn } from "@/features/dashboard/relative-time";
 import s from "@/features/dashboard/workspace.module.css";
 
 const tabs = [
@@ -54,6 +55,8 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
           aria-current={key === tab ? "page" : undefined}><Icon name={icon} size={16}/>{label}</Link>)}
       </nav>}
     </header>
+    {/* People can apply or be scored while this page is open in another tab. */}
+    {tab === "board" && <RefreshOnReturn/>}
     {tab === "board" && <CandidateBoard key={url} {...{ rows, filters, hasCandidates, url }} />}
     {/* The same components as on the careers page, so these tabs always show what candidates see. */}
     {tab === "post" && posting && <div className={j.site}>
