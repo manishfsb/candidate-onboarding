@@ -925,23 +925,26 @@ describe("stage details", () => {
     expect(current).not.toContain("not booked yet");
   });
 
-  it("puts the background under Applied, and the screening and research under Shortlisted", async () => {
+  it("puts the background under Applied, the screening under Shortlisted, and the research next to the résumé", async () => {
     const html = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), ...slots }));
     const [shortlisted, applied] = [panels(html).find(({ hidden }) => !hidden)!, panels(html).at(-1)!];
     expect([shortlisted.name, shortlisted.hidden, applied.name, applied.hidden]).toEqual(["Shortlisted", false, "Applied", true]);
-    expect(shortlisted.text).toMatch(/SCREENING[\s\S]*RESEARCH/);
+    expect(shortlisted.text).toContain("SCREENING");
+    expect(html.match(/RESEARCH/g)).toHaveLength(1);
+    const contacts = html.slice(html.indexOf('aria-label="Candidate contact links"'), html.indexOf("Hiring stages"));
+    expect(contacts).toMatch(/Résumé[\s\S]*RESEARCH/);
     expect(shortlisted.text).not.toContain("Background");
     expect(applied.text).toContain("Background");
     expect(applied.text).toContain("Cobalt Payments");
     expect(applied.text).not.toMatch(/SCREENING|RESEARCH/);
   });
 
-  it("never loses the background, the screening or the research, whatever the stage", async () => {
+  it("never loses the background or the screening, whatever the stage", async () => {
     const { rows } = await listCandidates();
     for (const row of rows) {
       const html = renderToStaticMarkup(await ProfilePanel({ applicationId: row.id, ...slots }));
       const names = panels(html).map(({ name }) => name);
-      const holders = panels(html).filter(({ text }) => text.includes("SCREENING") && text.includes("RESEARCH")).map(({ name }) => name);
+      const holders = panels(html).filter(({ text }) => text.includes("SCREENING")).map(({ name }) => name);
       const own = names.filter(name => name === "Screened" || name === "Shortlisted");
       expect(holders).toEqual(own.length ? own : ["Applied"]);
       expect(panels(html).filter(({ text }) => text.includes("Background")).map(({ name }) => name)).toEqual(["Applied"]);

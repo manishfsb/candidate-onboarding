@@ -142,8 +142,8 @@ const samePage = (a: URL, b: URL | null) => {
 const SECTIONS = { agrees: "✓", differs: "differs", not_visible: "hidden" };
 
 /** The candidate's profiles. Each icon also says what online research found out about it. */
-function ContactLinks({ profile, applicationId, screenedAt }: {
-  profile: Profile; applicationId: string; screenedAt: { name: string; target: string };
+function ContactLinks({ profile, applicationId, screenedAt, research }: {
+  profile: Profile; applicationId: string; screenedAt: { name: string; target: string }; research: React.ReactNode;
 }) {
   const linkedin = webLink(profile.linkedin_url);
   const portfolio = webLink(profile.portfolio_url);
@@ -165,6 +165,7 @@ function ContactLinks({ profile, applicationId, screenedAt }: {
     {/* Private details stay behind their buttons. */}
     {profile.phone && <a href={callLink(profile.phone)}><Icon name="phone"/>Call</a>}
     <ResumeButton key={applicationId} applicationId={applicationId} isPdf={profile.resume_mime === "application/pdf"} stage={screenedAt}/>
+    {research}
     {sources.map(({ name, platform, submitted, accepts }) => {
       const results = researched?.filter(item => item.platform === platform) ?? [];
       const match = results.find(isConfirmed);
@@ -208,8 +209,7 @@ function ContactLinks({ profile, applicationId, screenedAt }: {
 }
 
 /** The parts of the profile that belong to each stage, in the order of the visits. */
-function stageContents(visits: StageVisit[], profile: Profile, unbooked: boolean, { screening, research, interviews, summary, scheduling, offer, onboarding }: Omit<Slots, "applicationId">): StageContent[] {
-  const review = <>{screening}{research}</>;
+function stageContents(visits: StageVisit[], profile: Profile, unbooked: boolean, { screening, interviews, summary, scheduling, offer, onboarding }: Omit<Slots, "applicationId" | "research">): StageContent[] {
   const current = currentIndex(visits);
   // A first interview that is being arranged has its own stage above the current one. Otherwise the current one arranges it.
   const arranging = visits[0].upcoming ? 0 : current;
@@ -241,8 +241,8 @@ function stageContents(visits: StageVisit[], profile: Profile, unbooked: boolean
       // Until a time is booked, arranging it matters more than the questions.
       own: (own || now || past.length > 0) && <>{unbooked && now}{own}{!unbooked && now}{past}</>,
       // Until there is a stage for the screening, its progress and its errors belong to Applied.
-      cards: visit.stage === "applied" ? <>{!wasScreened && review}<Background profile={profile}/></>
-        : visit.stage === "screened" || visit.stage === "shortlisted" ? review
+      cards: visit.stage === "applied" ? <>{!wasScreened && screening}<Background profile={profile}/></>
+        : visit.stage === "screened" || visit.stage === "shortlisted" ? screening
         // Every interview is finished, but not everyone said a strong yes, so there is no Offer stage yet.
         : (summary && index === lastRound) || letter ? <>{index === lastRound && summary?.card}{letter && <section><h2>Offer letter</h2>{letter}</section>}</> : undefined,
     };
@@ -253,7 +253,7 @@ interface Slots {
   applicationId: string;
   /** Phase 2B's score and explanation. */
   screening?: React.ReactNode;
-  /** Phase 2C's findings and supporting sources. */
+  /** Phase 2C's icon, which opens the findings and their sources. */
   research?: React.ReactNode;
   /** Phase 4's feedback and notes for each interview round. */
   interviews?: Record<number, React.ReactNode>;
@@ -319,9 +319,9 @@ export async function ProfilePanel({ applicationId, screening, research, intervi
         ? "less than a day ago" : `${profile.applied_days} ${profile.applied_days === 1 ? "day" : "days"} ago`}
     </time>
     <ContactLinks profile={profile} applicationId={applicationId}
-      screenedAt={{ name: profileStages[visits[holder].stage], target: `stage-${visits.length - holder}` }}/>
+      screenedAt={{ name: profileStages[visits[holder].stage], target: `stage-${visits.length - holder}` }} research={research}/>
     <StatusForm key={applicationId} applicationId={applicationId} status={profile.status}/>
     <HiringStages key={`stages-${applicationId}`} visits={visits}
-      contents={stageContents(visits, profile, rounds.some(({ status }) => status.startsWith("awaiting")), { screening, research, interviews, summary, scheduling, offer, onboarding })}/>
+      contents={stageContents(visits, profile, rounds.some(({ status }) => status.startsWith("awaiting")), { screening, interviews, summary, scheduling, offer, onboarding })}/>
   </>;
 }

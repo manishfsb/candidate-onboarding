@@ -4,9 +4,9 @@ import { refresh } from "next/cache";
 import { after } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { startScreening } from "@/lib/start-screening";
-import { beginResearch } from "./research";
+import { beginResearch, refreshGithub } from "./research";
 
-// Both are safe to click twice: work that is running or finished is skipped, and failures are saved.
+// All are safe to click twice: work that is running or finished is skipped, and failures are saved.
 
 export async function screenNow(applicationId: string) {
   await requireAdmin();
@@ -18,6 +18,13 @@ export async function researchNow(applicationId: string) {
   await requireAdmin();
   const research = await beginResearch(checkId(applicationId));
   if (research) after(research);
+  refresh();
+}
+
+/** Reads only GitHub, without a web search. It takes a few seconds, so the click waits for it. */
+export async function githubNow(applicationId: string) {
+  await requireAdmin();
+  await refreshGithub(checkId(applicationId));
   refresh();
 }
 

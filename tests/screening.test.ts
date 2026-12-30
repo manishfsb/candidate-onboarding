@@ -1377,6 +1377,8 @@ describe("identity checks", () => {
           urls.push(url);
           if (url.includes("/search/commits")) return reply(typeof found === "number" ? found : { items: found });
           if (url.includes("/commits")) return reply(commits);
+          if (url.includes("/search/issues")) return Response.json({ total_count: 0, items: [] });
+          if (url.endsWith("/readme")) return reply(404);
           if (url.includes("/repos")) return Response.json([{ name: "ledger", language: "Go", stargazers_count: 0, fork: false }]);
           return Response.json(account(url.split("/").at(-1)!, name));
         });
@@ -1438,7 +1440,7 @@ describe("identity checks", () => {
         const refused = await run(() => ({ commits: 403, found: 403, profiles: [profile("github", github)] }));
         expect(refused.github.confidence).toBe("low");
         const logged = JSON.stringify(vi.mocked(console.error).mock.calls);
-        expect(logged).toContain("GitHub email check failed: 403");
+        expect(logged).toContain("GitHub lookup failed");
         expect(logged).not.toMatch(/@example\.com|%40/);
       });
     });
@@ -1507,7 +1509,7 @@ describe("identity checks", () => {
       const id = await newApplication();
       vi.stubEnv("ANTHROPIC_API_KEY", "test");
       const fetch = vi.fn(async (url: string) =>
-        Response.json(
+        /readme|search|oembed/.test(url) ? new Response("", { status: 404 }) : Response.json(
           url.includes("/repos")
             ? [{ name: "ledger", description: null, language: "Go", stargazers_count: 2, fork: false }]
             : { html_url: github, name: "Owl", company: "@Fernhill Labs", location: null, bio: null, blog: "", twitter_username: "quietbuilder", public_repos: 1 },
@@ -1594,7 +1596,7 @@ describe("panel", () => {
     // Text for an AI stops the automatic shortlist, so research starts only when a person asks.
     await researchApplication(id);
     const html = await panel(id);
-    for (const text of ["90", "One. Two. Three?", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "Found on LinkedIn", "Leads operations", "since 2022", `href="${url}"`, "UTC"])
+    for (const text of ["90", "One. Two. Three?", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "LinkedIn", "Open profile", "1 difference from the resume", "Leads operations", "since 2022", `href="${url}"`, "UTC"])
       expect(html).toContain(text);
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("Mocked");
@@ -1629,6 +1631,7 @@ describe("panel", () => {
     expect(html).toContain("One. Two.");
     expect(html).toContain("Nothing confirmed online.");
     expect(html).not.toMatch(/No match|Not confirmed|LinkedIn|GitHub|Nothing fits/);
+    expect(html).toContain("Nothing confirmed online</small>");
   });
 
   it("offers to screen a candidate who has no score", async () => {
@@ -1636,5 +1639,31 @@ describe("panel", () => {
     expect(html).toContain("Not screened yet.");
     expect(html).toContain("Screen now");
     expect(html).not.toContain("Online research");
+  });
+
+  it("says on the icon how far research is, and opens it for a retry", async () => {
+    const id = await shortlisted();
+    const icon = async () => {
+      const html = renderToStaticMarkup(await ResearchPanel({ applicationId: id }));
+      return { status: /Online research<small>([^<]*)/.exec(html)![1], html };
+    };
+    const save = (over: object, is_mock = false) => db.query("insert into research_profiles (application_id, result, model, is_mock) values ($1, $2, 'test', $3)",
+      [id, JSON.stringify({ profiles: [noMatch("linkedin")], discrepancies: [], brief: "One.", ...over }), is_mock]);
+    expect(await icon()).toMatchObject({ status: "Not researched yet", html: expect.stringContaining("Research now") });
+    await save({ state: "running" });
+    expect(await icon()).toMatchObject({ status: "Running", html: expect.not.stringContaining("<form") });
+    await save({ state: "failed", error: "Claude is busy." });
+    expect(await icon()).toMatchObject({ status: "Failed. Open to try again", html: expect.stringMatching(/Claude is busy\.[\s\S]*Try again<\/span>/) });
+    await save({});
+    expect((await icon()).status).toBe("Nothing confirmed online");
+    const found = { ...noMatch("github"), url: "https://github.com/sam-example", confidence: "high" };
+    await save({ profiles: [noMatch("linkedin"), found] });
+    const { status, html } = await icon();
+    expect(status).toBe("Found on GitHub");
+    expect(html).toMatch(/data-tone="good"[\s\S]*LinkedIn: <\/span>Nothing confirmed/);
+    // Mocked research is never shown with the green check of a real one.
+    await save({ profiles: [found] }, true);
+    expect((await icon()).html).toMatch(/<small>Mocked<\/small>/);
+    expect((await icon()).html).not.toContain('data-tone="good"');
   });
 });

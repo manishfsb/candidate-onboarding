@@ -42,9 +42,25 @@ Research starts by itself when a candidate is shortlisted, by AI or by a person.
 2. **Search.** Claude uses web search and page reading to look for LinkedIn, X, and GitHub or portfolio pages, and compares them with the resume.
 3. **Report.** A second request turns the notes into profiles and discrepancies.
 4. **Check.** Code removes any profile whose link was not found, opened or given by the candidate. A link that only the candidate gave stays "Not confirmed". A GitHub account is confirmed by the email on the application (high) or by an employer from the resume. A matching name alone confirms nothing. LinkedIn is judged only by its Experience and Education sections, each backed by a quote from the notes: both agree = high, one = medium, none = low. If only the school agrees and the jobs are all different, it stays low, because it may be someone else. LinkedIn posts and activity are thrown away, because other people often wrote them. A discrepancy is kept only if its source is a confirmed profile.
-5. **Brief.** A third request writes 2 to 4 sentences from the resume only. It never sees the web results. Code adds the sentence that says what was confirmed online and how many differences were found.
+5. **GitHub projects.** For a confirmed GitHub account only, `projects.ts` reads up to 5 projects with stars, forks, languages and dates, the README of up to 3, and merged pull requests in other people's projects. Code compares stars, forks, the first year and the language with the resume. A language counts as different only after GitHub listed all languages of the project. One short request asks Claude if each README fits what the resume says: agrees, differs or unclear. The answer counts only with a quote that code finds in the README. For up to 2 projects that the resume names, the same request also gets up to 4 source files, chosen by code: named like the claim first, then starting points such as `main`, then the longest. The quote must be in the file, sign for sign, and the page shows the line from the file. A few files show little of a project, so "could not tell" is a normal answer.
+6. **Brief.** A third request writes 2 to 4 sentences from the resume only. It never sees the web results. Code adds the sentence that says what was confirmed online and how many differences were found.
+
+The findings open from the search icon next to "Résumé" on the profile, or from the profile's address ending in `#research`. The icon shows if research is running, failed, found something, found differences or confirmed nothing.
 
 "No match" is a normal result. A matching name alone is never enough, and a handle that looks nothing like the name is never held against a candidate.
+
+### GitHub
+
+- It uses GitHub's free API and no web search. One candidate takes about 9 to 11 requests, and at most 13. Source files come from GitHub's file server and do not count. Without a token GitHub allows 60 an hour from one address, and servers can share an address with others. `GITHUB_TOKEN` is optional and raises this to 5,000.
+- After the limit it asks nothing more. The panel says when to try again, and "Read GitHub again" completes the research without a new web search. The same button adds projects to research from before this existed. Only one person at a time can start it. A new reading replaces the differences of the earlier one, and a reading that fails removes nothing.
+- If GitHub could not say who owns an account during the research, the second try confirms it by rules only: its public commits carry the email on the application, it names an employer from the resume, or it names the candidate and links to a confirmed profile. The same name alone is not enough.
+- The number of merged changes is complete. The projects listed next to it come from the first 100.
+- A project is matched to the resume by its full name. Claude may also pair them, but then a difference is not reported, because the pair can be wrong.
+- A copied project (fork) is shown as a copy and never compared. A copy that was uploaded again cannot be recognized.
+- The candidate writes both the resume and the README, so "agrees" is not proof. The panel shows the README's words, not "verified".
+- A README with instructions for an AI is not compared, and the panel says so.
+- A private, renamed or missing project is not a difference.
+- `npm run eval:github` checks the comparison against the real model with 10 invented READMEs and 4 invented code files.
 
 ## Why research never decides
 
@@ -93,6 +109,8 @@ Every request uses `claudeModel` in `src/lib/config.ts`, now Claude Haiku 5.5 be
 ## Mocks
 
 With no `ANTHROPIC_API_KEY`, scores come from simple word matching and research reports "no match" everywhere. Both are labelled "Mocked". Adding the key switches to the real versions with no code change.
+
+A few sample and demo people get invented LinkedIn, X and GitHub profiles instead (`invented.ts`): a match, a difference or nothing found. They are built from the person's own resume, have no links, and say "Mocked" and "None of it is real". Their differences never reach the interview questions or the decision summary. `npm run demo:profiles` lists who they are for, and changes nothing without `--write` and names. Real research is covered and not deleted, and `--undo` shows it again.
 
 ## Future improvements
 
