@@ -1,4 +1,4 @@
-import { unstable_doesMiddlewareMatch as proxyRunsOn } from "next/experimental/testing/server";
+import { unstable_doesMiddlewareMatch as proxyRunsOn, unstable_getResponseFromNextConfig as redirectOf } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,7 @@ import { ADMIN } from "@/features/signin/people";
 import { config as settings } from "@/lib/config";
 import { dashboardPath, isAdmin, isCronRequest, newSession, requireAdmin, SESSION_COOKIE } from "@/lib/auth";
 import { config, proxy } from "@/proxy";
+import nextConfig from "../next.config";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/admin", useSearchParams: () => new URLSearchParams(),
@@ -186,5 +187,25 @@ describe("timed jobs", () => {
     expect(isCronRequest(job("Bearer job-secret"))).toBe(true);
     expect(isCronRequest(job("Bearer wrong"))).toBe(false);
     expect(isCronRequest(job(basic))).toBe(false);
+  });
+});
+
+describe("the address for applicants", () => {
+  const open = async (url: string) => (await redirectOf({ url, nextConfig })).headers.get("location");
+  const careers = "https://niural-careers-demo.vercel.app";
+  const main = "https://candidate-onboarding-tau.vercel.app";
+
+  it.each(["/", "/admin", "/admin/candidates/1", "/login", "/my-interviews"])("opens the careers page instead of %s", async (path) => {
+    expect(await open(careers + path)).toBe(`${careers}/careers`);
+  });
+
+  it.each(["/careers", "/jobs/designer", "/jobs/designer/apply", "/privacy"])("leaves %s alone", async (path) => {
+    expect(await open(careers + path)).toBeNull();
+  });
+
+  it("changes nothing on the main address", async () => {
+    expect(await open(`${main}/`)).toBe(`${main}/admin`);
+    expect(await open(`${main}/admin`)).toBeNull();
+    expect(await open(`${main}/login`)).toBeNull();
   });
 });
