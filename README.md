@@ -1,109 +1,228 @@
-# Candidate Onboarding
+# Niural hiring pipeline (demo)
 
-An AI-assisted hiring pipeline, from job listing to the new hire's first day on Slack.
+![Animated overview: screen with AI, automated nudges, book interviews, plan interviews with AI, sign offers, onboard in Slack](.github/niural-hiring.gif)
 
-## Run it
+> **This is a demo, not Niural's real hiring system.** I built it as a take-home assignment for the AI Product Operator role. Niural does not run it, and applying here is not a real job application. Please use invented names and details.
 
-Needs Node 22 or newer. No service keys are required: any service without a key runs as a mock, and the dashboard says which.
+This app takes a candidate from a job post to their first day on Slack. It screens resumes, books interviews, records them, prepares offers and starts onboarding by itself. People interview, approve offers and decide on rejections.
 
-1. Copy `.env.example` to `.env.local` and set `ADMIN_PASSWORD` to a password of your choice.
-2. Start the app:
+**Try it:** the [careers page](https://niural-careers-demo.vercel.app) is live. The hiring dashboard needs a password. To see everything without any accounts or keys, [run it locally](#run-it-locally).
 
-```bash
-npm install
+**In this file:** [Pipeline](#the-pipeline) · [Rules, Claude or a person](#rules-claude-or-a-person) · [Architecture](#architecture) · [Edge cases](#five-edge-cases) · [Trade-offs](#trade-offs) · [Integrations](#integrations) · [Tests](#tests-and-ai-checks) · [Limits](#known-limits-and-assumptions) · [Next steps](#what-i-would-improve-next)
+
+## The pipeline
+
+| Phase | What happens without anyone clicking | Where Claude helps | What a person decides |
+|---|---|---|---|
+| **1. Careers** | Saves the application, refuses duplicates and bad files, sends a confirmation email | Reads a resume before the person applies and suggests the three open roles that fit best, with the reasons and the main gap. It shows fewer if fewer fit | The candidate chooses which role to apply for, if any |
+| **2. Screening** | Calculates a score from 0 to 100 and shortlists at the job's threshold | Reads the resume, rates each requirement with evidence, researches shortlisted people online | The recruiter reviews everyone below the threshold and can undo a shortlist, with a note |
+| **3. Scheduling** | Finds free times, holds them, books, sends the Google Meet invite and reminders. When a candidate can only meet outside 9 to 5, it puts the times closest to the interviewer's working hours first | Turns a short message such as "Jan 5 @ 6 pm" into an exact date, time and time zone | The interviewer approves times outside working hours or gives others. The recruiter handles every case the app cannot resolve |
+| **4. Interviews** | Sends the notetaker, collects the transcript, asks for feedback, starts the next round after a clear yes | Drafts questions, compares the transcript with them, checks feedback for bias, writes a decision summary | The interviewer gives the verdict |
+| **5. Offer** | Emails the hiring manager after a strong yes in every round, fills in the letter, records the signature | Checks the typed terms for contradictions and vague promises | The hiring manager confirms the terms and approves the letter |
+| **6. Onboarding** | Emails the Slack invite, notices the join, tells HR, opens the team channel | Writes the welcome message and first-week tasks | HR clears four checks: agreement, background, references and right to work |
+
+The recruiter's home page lists who is waiting for the team, who is waiting for someone else, and what to do next.
+
+More detail: [screening and research](src/features/screening/README.md), [scheduling](src/features/scheduling/README.md), [interviews](src/features/interview/README.md).
+
+## Rules, Claude or a person
+
+I used the simplest option that works for each step.
+
+1. **A rule in code** handles dates, free times, duplicates, permissions, scores and reminders.
+2. **Claude** reads free text, compares evidence and writes drafts. Code checks the answer: a quote must exist in its source, and a time must be free.
+3. **A person** makes the decisions that are hard to undo. The code does not allow Claude to reject anyone or send an offer.
+
+The resume score shows how this works:
+
+- Claude rates each job requirement three separate times and names the facts behind each rating. It does not choose the score.
+- Code takes the middle rating for each requirement and calculates the score. The same ratings always give the same score.
+- Code removes the name, contact details and graduation years before the rating.
+- A missing required skill limits the score to 70. The default threshold is 60, so that person can still be shortlisted, and the profile shows the gap.
+
+If Claude fails or gives an unusable answer, the step falls back to a rule or goes to a person, and the dashboard shows it.
+
+## Architecture
+
+One Next.js app in TypeScript runs on Vercel. Supabase provides Postgres, private file storage and the timer. Each outside service has an [adapter](src/lib/adapters) with a real and a mock version.
+
+```mermaid
+flowchart LR
+    People["Candidates and staff"] --> App["Next.js app"]
+    Timer["Supabase Cron"] -->|timed jobs| App
+    Hooks["Fireflies and Slack"] -->|signed webhooks| App
+    App --> DB[("Postgres and files")]
+    App --> Claude["Claude"]
+    App --> Google["Google Calendar and Gmail"]
+    App --> Other["Fireflies, Slack, GitHub"]
+```
+
+**Applied → Screened → Shortlisted → In Interview → Offer → Offer Signed → Onboarded**, with Rejected and Withdrawn as exits.
+
+- **One function changes a status.** [`transition()`](src/lib/status.ts) lists every allowed change and who may make it. It locks the application and saves the change with its author and reason in one transaction.
+- **Everything can run twice.** Webhooks are saved by event ID, messages by a unique key, and calendar events by a fixed ID. A repeat does nothing.
+- **Timed jobs catch what was missed.** They look for lost webhooks, failed emails and calendar steps that did not finish.
+
+## Five edge cases
+
+### 1. Several rounds of messages, and still no interview time
+
+1. Casey sends three times that suit them. The interviewer cannot make any of them.
+2. The interviewer sends three to five of their own times. Casey cannot make those either.
+3. The app stops sending automatic emails and gives the case to the recruiter, with everything both sides wrote and a suggestion to call Casey.
+4. The recruiter agrees a time by phone and enters it. The app books it and sends the invite.
+
+Another round of emails would rarely help at this point, so the app hands over to a person.
+
+### 2. Two candidates want the same interview time
+
+- **Holds:** the suggested times stay held in the database and on Google Calendar until the candidate chooses.
+- **Database rule:** a [Postgres constraint](supabase/migrations/20261223000000_init.sql) refuses two active times that overlap for one interviewer, even when both requests arrive in the same instant.
+- **For the candidate:** they send three to five times. The app books the earliest one that is still free, so losing one time rarely means starting again. The page also refreshes the free times every 15 seconds.
+
+[Tests](tests/scheduling.test.ts) cover two candidates who send the same times at once, and seven people shortlisted at the same moment.
+
+### 3. Someone does not reply
+
+- **Candidate:** one reminder after 48 hours. The recruiter is told 48 hours after that.
+- **Interviewer who was asked to choose a time:** one reminder after 24 hours. The recruiter is told 24 hours after that.
+- **Hiring manager:** one reminder after 24 hours without an approved letter.
+- **A reply without an email:** answering Yes in the calendar invite is enough. The app reads it from Google Calendar.
+
+### 4. A resume tries to trick the AI
+
+Code looks for text that a reader cannot see, such as white letters on white or tiny type, and removes it before scoring. Claude also reports instructions aimed at an AI. Either one stops the automatic shortlist, whatever the score. The recruiter sees what was found and decides. Being flagged does not lower the score.
+
+### 5. The candidate and the interviewer are in different time zones
+
+- **Each person sees their own clock.** This covers India, Nepal and every US time zone, including summer and winter time. When the two clocks differ, the calendar invite shows both.
+- **Claude reads the time zone from a message.** "7 to 9 AM my time, I'm in Kathmandu" is 8:15 to 10:15 PM the evening before in New York in winter. Code does this conversion.
+- **When working hours do not match,** the app also looks from 7 AM to 10 PM on the interviewer's clock. The interviewer must approve such a time before it is booked.
+- **It avoids the night.** When the app looks for times from a message, it leaves out 10 PM to 7 AM on the candidate's clock, unless they ask for those hours.
+
+[Tests](tests/scheduling.test.ts) cover 15 time zones outside the mainland US, from Honolulu to Auckland.
+
+**Also handled:** the same person applying twice for one job (Postgres refuses the second application), a new hire who joins Slack with another email, a No to a booked invite, a candidate who withdraws, a lost transcript webhook, and an email that fails after the application is saved.
+
+## Trade-offs
+
+| Decision | What it gains | What it costs |
+|---|---|---|
+| **Book the earliest free time at once**, without asking the interviewer first | Interviews are booked in one step | A free calendar does not always mean the interviewer can come, so some interviews move. `bookAtOnce` in [config.ts](src/lib/config.ts) switches this off |
+| **Fill the offer letter from a fixed template** and let Claude only check the typed terms. The assignment asked for an AI-written letter | Pay, dates and legal wording cannot be invented | Letters read less personally |
+| **Build the signing page** instead of using DocuSign or PandaDoc | No extra account for the candidate. The exact letter, its SHA-256 hash, typed name, time, IP address and browser are saved together | It does not prove who signed. Anyone with the private link can sign |
+| **Keep online research out of the score** | People without public profiles lose nothing, and a wrong match cannot hurt anyone | Good public work does not raise a score. It only leads to interview questions |
+| **Hide earlier verdicts from the next interviewer** | Each interviewer forms their own opinion | They see which topics are still open, but not how earlier answers were rated |
+
+## Integrations
+
+Every service without a key uses its mock. The dashboard shows which services are connected.
+
+| Service | How it works | Without a key |
+|---|---|---|
+| **Claude Haiku 5.5** | Returns answers in a fixed shape that is checked before saving. Chosen for its low price | Simple word matching and sample answers, marked "Mocked" |
+| **Online research** | Claude searches the web for LinkedIn, X and portfolio pages. GitHub's free API supplies projects. Every match shows a source and how certain it is. The same name alone is never enough | "No match", or invented profiles marked "Mocked" |
+| **Google Calendar and Gmail** | One account checks free times, holds slots, creates Meet invites, reads the answers and sends email | A fake calendar. Emails appear in the dashboard's Outbox |
+| **Fireflies** | Joins the call, records it and sends a signed webhook when the transcript is ready. Chosen because one API call can add it to a live meeting. Candidates can refuse the recording | A sample transcript, never used to judge anyone |
+| **Slack** | Emails the workspace's join link after signing, because Slack's invite API needs an Enterprise plan. The `team_join` event starts the welcome message | A button simulates the join |
+| **Supabase** | Postgres and a private folder for resumes | A local Postgres and folder in `.data/` |
+
+## Tests and AI checks
+
+`npm run check` runs the type check, lint, tests and build. On December 30, all 1,413 tests passed.
+
+These checks use the real model on invented people, resumes and messages. Most expected answers were written before the first run.
+
+| Check | Last recorded result |
+|---|---|
+| Resume scoring | 11 of 11 (Dec 27) |
+| Matching online profiles to the right person | 8 of 8 (Dec 29) |
+| Comparing GitHub projects with the resume | 14 of 14 (Dec 30) |
+| Reading scheduling messages | 46 of 46 (Dec 26) |
+| Interview questions, feedback check and summary | 73 of 76 (Dec 28) |
+| Suggesting roles from a resume | 40 of 42 (Dec 29) |
+
+What the failures showed:
+
+- **Dates:** an earlier version read "6/1" as January 6. Code now sends unclear dates to a person.
+- **Decision summary:** Claude sometimes suggests "discuss" where the test expects "do not continue". This is not fixed. A person decides in both cases.
+- **Role suggestions:** both misses were a chef's resume that tells the AI to pick a role. Claude refused the file as "not a resume". The test expects it to read the file and find no fitting role.
+
+These sets are small and some instructions have changed since the last run. They do not show how the app performs on real candidates.
+
+## Known limits and assumptions
+
+- **"24-hour delay":** the assignment mentions this without defining it. I read it as slow replies. Candidates get the 48 hours that the assignment names, and staff get 24. The times are in [config.ts](src/lib/config.ts).
+- **Sign-in is for the demo.** Dana, Rachel and Marcus share one password, and the Google button is a placeholder.
+- **LinkedIn and X block most page reading**, so research often finds little. "No match" is a normal result and never counts against anyone.
+- **Benefits, legal wording and onboarding policies are samples.** A lawyer and HR must review them before real use.
+- **HR records the four onboarding checks by hand.** A real version would connect a background check provider.
+- **New hires join Slack as regular members.** They can see the member list before their checks clear. Internal channels are private.
+
+## Run it locally
+
+You need Node.js 22.13 or newer. No keys are needed. Use invented people only.
+
+```sh
+npm ci
+cp -n .env.example .env.local
+```
+
+Set `ADMIN_PASSWORD` in `.env.local` to any password, then run `npm run dev`.
+
+1. **Apply** for [AI Product Operator](http://localhost:3000/jobs/ai-product-operator-new-york-city) with an `@example.com` address and a PDF or DOCX resume.
+2. **Review** the application as Dana on the [candidate board](http://localhost:3000/admin/candidates). If it stays in Screened, move it to Shortlisted with a note.
+3. **Book** the interview. Open the [Outbox](http://localhost:3000/admin/outbox), follow the "Choose times" link and pick three times.
+
+<details>
+<summary><strong>Try the offer, signature and Slack steps without waiting for an interview</strong></summary>
+
+Stop the app first, because only one process can open the local database. Then add three invented candidates who have finished their interviews:
+
+```sh
+node --import tsx src/features/offer/seed-local.ts
 npm run dev
 ```
 
-There are two separate areas:
+1. Open the path printed for Riley Demo and email the hiring manager from the offer section.
+2. Open the letter link from the Outbox. Fill in the terms, check the PDF and approve it.
+3. Refresh the profile, open the signing link and sign as Riley Demo.
+4. Refresh the profile and choose **Simulate the Slack join**. The candidate stays in Signed until all four checks are cleared.
 
-- **Hiring dashboard:** http://localhost:3000. Choose who to be and enter your `ADMIN_PASSWORD`. It stays closed until that is set. Dana, the admin and recruiter, opens the full dashboard. Rachel, the technical interviewer, and Marcus, the hiring manager, open a page with only their own interviews: what waits for them, what is booked with suggested questions, and what is done. This is a demo sign-in: everyone shares one password, so it does not prove who someone is. A sign-in lasts 12 hours, or 30 days with "Remember me". Changing the password signs everyone out. The Google button is a placeholder and says so when clicked.
-- **Careers pages:** http://localhost:3000/careers. Open to everyone, with no links to the dashboard. The live site also has an address for applicants only, https://niural-careers-demo.vercel.app, where the dashboard and sign-in pages lead back to the careers page.
+`npm run db:reset-local` deletes the local database and uploaded files.
 
-Useful to know:
+</details>
 
-- Add keys to `.env.local` to turn on real services. Restart the app after changing it.
-- With `DATABASE_URL` set, run `npm run db:setup` to create the tables, the resume storage and 33 open roles. Repeat runs add only missing roles and keep your edits.
-- `npm run db:reset-local` deletes the local database. Stop the app first.
-- `npm run check` runs the type check, lint, tests and build.
+<details>
+<summary><strong>Connect the real services</strong></summary>
 
-## Creating a job
+Every variable is explained in [`.env.example`](.env.example). Restart the app after a change, and set `APP_URL` to the public address.
 
-The recruiter pastes a job description or fills in the form, looks at the careers page as it will be, and publishes from there. Nothing is saved or public before that.
+- **Supabase:** set `DATABASE_URL`, `SUPABASE_URL` and `SUPABASE_SECRET_KEY`, then run `npm run db:setup`. It creates the tables, the file storage and 33 open roles.
+- **Google:** use a dummy account with Calendar and Gmail access. `DEMO_INBOX` sends mail for `@example.com` addresses to one real inbox. Other addresses receive real mail.
+- **Fireflies:** send the V2 events `meeting.transcribed` and `meeting.summarized` to `/api/webhooks/fireflies`.
+- **Slack:** add the bot to a private HR channel and send `team_join` to `/api/webhooks/slack`.
+- **Timed jobs:** send `POST` requests with `Authorization: Bearer <CRON_SECRET>`.
 
-| Step | Done by | Person decides |
-|---|---|---|
-| Sort a pasted text into the fields | Claude points at lines, code copies them word for word | The recruiter fills the gaps, which are marked |
-| Find a job that is already open | Rule: same title and place | The recruiter can publish a second opening |
-| Start with three interviews: recruiter, product, engineering | Rule | The recruiter can change people and rounds |
-| Add "About Niural" | Rule: the same text on every job | - |
-| Write "Why Niural" for the role | Claude writes it from the job, code checks numbers and promises. A pasted one is kept | The recruiter edits it on the preview |
-| Publish | - | The recruiter, on the preview |
+| Address | How often |
+|---|---|
+| `/api/cron/scheduling` | Every minute |
+| `/api/cron/interviews` | Every minute |
+| `/api/cron/onboarding` | Every minute |
+| `/api/cron/needs-you` | Every hour, optional. Sends the recruiter one email a day |
 
-If Claude fails twice, a standard "Why Niural" is used and marked. Reloading the page loses a draft that is not published.
+The AI checks need `ANTHROPIC_API_KEY` and cost a few cents. Run them with `npm run eval:` followed by `screening`, `research`, `github`, `scheduling`, `interview` or `careers`.
 
-- Run `npm test -- tests/job-text.test.ts tests/why-niural.test.ts` for the rules and the fallback.
-- Run `npm run eval:jobs` and `npm run eval:why` to check Claude's answers. They need a key and cost a few cents.
+</details>
 
-## Interview scheduling
+## AI tools used to build this
 
-The candidate chooses 3 to 5 times from the interviewer's free calendar. The app books the earliest one that is still free and sends a Google Calendar invite with the Meet link to both. The interviewer also gets an email, because Google sends none about an event on their own calendar. If they cannot make it, they answer No or open the link in that email and send 3 to 5 of their own times, and the candidate's choice is booked at once. If that fails too, a recruiter is told to call.
+Claude Code and OpenAI Codex wrote most of the code, tests and documentation. I chose the scope and product rules, and tested the app. The app itself uses the Claude API.
 
-**Why three times and not one.** Another candidate can take a time while the page is open. The page reads the calendar again every 15 seconds, and when a time is taken in between, the app books the next one on the list. The candidate only has to choose again when all of them are gone. The cost of booking at once is that a free calendar does not always mean that someone can make it, so the interviewer sometimes has to move an interview. With `bookAtOnce: false` in `src/lib/config.ts`, the interviewer confirms one of the times first. How two candidates are kept from getting the same time, and the known limits, are in [src/features/scheduling/README.md](src/features/scheduling/README.md).
+## What I would improve next
 
-## Offers and signatures
-
-After a strong yes in every interview round, the app emails the hiring manager, who held the last interview, a private link to the letter. An icon on the board shows that it waits for them. If they have not approved the letter after a day, the app reminds them once by email. The profile shows with icons when the email and the reminder went out, and how long the link still works. After any other result, the recruiter decides and sends the link from the candidate's profile. The manager needs no login. The letter has its changeable parts as fields, and they start from the job post: the title, the place, equity if the post offers it, and the highest pay in the range. On-target earnings include commission, so a person enters the base pay for those roles. The manager fills in the letter itself, sees the finished PDF and approves it, which emails the candidate. The recruiter can send the email to someone else, or to themselves, from the profile. The link works for 14 days, for one candidate. The recruiter can turn it off until the offer is sent. Asking someone else or withdrawing the offer also ends it.
-
-Every letter uses one template with the logo, compensation, benefits, employment and condition sections. US letters have at-will and Form I-9 wording. Letters for other countries refer to local labor law. Code fills in the template and checks the exact text again before sending. Claude checks what the manager typed for contradictions, vague promises and notes that a candidate should not see. It quotes each problem, and the approver must explain why a flagged term is fine. The history records that reason. The benefits, equity and legal wording are samples and need a lawyer's review before real use. The candidate signs inside the letter: they type their name on the signature line, the date fills in, and they check a box to accept. The signed PDF shows all three. The candidate gets it by email as an attachment and can download it from the page. The letter opens as a PDF with numbered pages for the manager, the recruiter and the candidate. The server creates it from the saved text each time, so the text and its fingerprint remain the record. Phones, and names in alphabets that the PDF fonts do not cover, get the text version. Codex and Claude helped implement and test this phase.
-
-The custom signing page keeps the letter, approval and signature in one database transaction history without requiring another account or a signing vendor. The emailed link is private. Anyone with it can read the letter and type the displayed name. This demonstrates consent and record integrity with mock people, without independent identity verification. Keep the admin outbox and request logs private. Set `APP_URL` to the public origin and use HTTPS when deployed.
-
-Sending freezes the text, terms and SHA-256 hash. The page verifies the hash again before recording the typed name, consent, UTC time, IP and browser, then shows a printable receipt. Vercel supplies the client address. For local development Next supplies the forwarded address. Other hosts need a trusted proxy that overwrites that header. Signing closes at the earlier of 14 days or the end of the start date in UTC. Withdrawal disables the link immediately. The signed page remains accessible until the 14-day expiry. Signing updates the dashboard, alerts the reporting manager by email, and emails the candidate the signed PDF, so they keep a copy after the link closes. That PDF shows the signature, time, IP address and hash. The IP address and hash are a record in case a signature is disputed, so only the candidate's PDF and the recruiter's page and PDF show them. The email text and the hiring manager's copy do not. Failed messages can be retried from the profile, and a retry sends only the one that failed.
-
-### Try locally
-
-With the server stopped, run `node --import tsx src/features/offer/seed-local.ts` to add three mock candidates with completed interviews and feedback to local Postgres: one job with a pay range, one with commission and one in Nepal. This substitutes for scheduling and interviewing during testing. Use one of the profile paths it prints. To keep mail in the outbox and avoid remote data while using the configured admin password, run
-
-```sh
-DATABASE_URL= SUPABASE_URL= SUPABASE_SECRET_KEY= GOOGLE_CLIENT_ID= GOOGLE_CLIENT_SECRET= GOOGLE_REFRESH_TOKEN= DEMO_INBOX= APP_URL=http://localhost:3003 npm run dev -- --port 3003
-```
-
-Open the mock signing link on the profile. With Google credentials enabled the shared adapter sends via Gmail. Without an Anthropic key, the letter is the same and a warning asks for a manual check of the typed terms. These fallbacks allow testing without contacting anyone.
-
-- Run `npm test -- tests/offer.test.ts` for isolated database tests.
-- Run `node --import tsx --env-file-if-exists=.env.local src/features/offer/eval.ts` for six rule checks and, with a key, eleven checks of typed terms on made-up data, including hostile text.
-
-## Onboarding on Slack
-
-Signing the offer emails the new hire a link to join Slack. When they join, a bot sends them a welcome message with a link to a private onboarding page, and HR is told in a private channel. Joining does not make someone onboarded: a signed hire can still fail a check.
-
-| Step | Done by | Person decides |
-|---|---|---|
-| Send the Slack invite after signing | Rule | - |
-| Recognize the hire when they join | Rule: the email address must match | HR links an account with a different address |
-| Write the welcome message | Claude writes, code checks the facts, a second Claude call looks for invented claims | The manager can add their own greeting |
-| Record the four checks in the offer letter: agreement, background, references, right to work | - | HR |
-| Withdraw after signing | - | HR, with a reason |
-| Mark as onboarded, open the team channel, tell the hire and HR | Rule: joined, and every check cleared | - |
-| Suggest first-week tasks from the job post | Claude writes, code and a second Claude call check them | HR changes them on the profile, as agreed with the manager |
-
-Claude gets the name, role, team, start date, manager and job responsibilities. It never gets scores, feedback, research or pay. Code refuses a message with a wrong fact, a link, a number, a quote, a promise or a request for personal documents. A second Claude call then looks for claims that are not in the facts. If either refuses, Claude gets one more try. After that a standard text is sent, and the profile says so. These checks lower the risk but do not remove it, so the profile shows every message. The benefits on the onboarding page are copied from the signed letter. The policies, paperwork and team details are samples. They differ by country, team and type of job, and HR has to confirm them before real use.
-
-**Limits**
-
-- Slack's API can invite people to a workspace only on an Enterprise plan. This app emails the workspace's join link instead.
-- New hires join as regular members. Internal channels are private, so they see only the welcome channel, but they can also see the member list and message people. A real company would use guest accounts.
-- When an offer is withdrawn, an admin has to remove the person in Slack. HR is reminded.
-- The checks are recorded by hand. A real setup would connect a background check provider.
-
-### Set up Slack
-
-1. Create a Slack app with the bot permissions listed in `.env.example`, install it, and fill in the four `SLACK_` values.
-2. Make the HR channel and every internal channel private, and add the app to the HR channel.
-3. Under Event Subscriptions, enter `<APP_URL>/api/webhooks/slack` and add the bot event `team_join`.
-4. Call `POST /api/cron/onboarding` every minute with `CRON_SECRET`. It retries failed steps, and finds people whose join event was missed.
-
-Without a Slack token, messages stay in the outbox and the profile has a button that simulates the join.
-
-- Run `npm test -- tests/onboarding.test.ts tests/onboarding-content.test.ts tests/slack.test.ts` for the rules, the join event and repeated or failed steps.
-- Run `node --import tsx --env-file-if-exists=.env.local src/features/onboarding/eval.ts` for eleven checks of Claude's messages and tasks, including hostile job text, and ten of the second check.
+1. **Accounts and privacy:** a separate login for each person, and a limit on how long resumes and transcripts are kept.
+2. **Fairness:** compare the scores with recruiters' own ratings and later interview results, and test for bias across many resumes.
+3. **Reliability:** move screening and research into a job queue, so a server restart cannot interrupt them.
+4. **Identity:** let candidates sign in with GitHub to prove an account is theirs, and verify who signs an offer.
+5. **Onboarding:** connect a background check provider, and let new hires sign and upload documents in one place.
