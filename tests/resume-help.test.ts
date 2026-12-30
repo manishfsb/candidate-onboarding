@@ -146,7 +146,7 @@ describe("filling in the form", () => {
 
 describe("matching roles", () => {
   const facts = { Y1: "2 years of work in total, from the job dates", R1: "Analyst at Brightwater (2 years)", S1: "Lists the skill: SQL" };
-  const match = (role: number, evidence: string[], fit: Fit = "strong") => ({ role, fit, gap: null, reasons: [{ text: "You did this work.", evidence }] });
+  const match = (role: number, evidence: string[], fit: Fit = "strong") => ({ role, fit, gap: null, reasons: [{ asks: "D1", text: "You did this work.", evidence }] });
 
   it("compares the closest ten roles in full, without the name or contact details", async () => {
     const response = await findMatches(upload(pdf));
@@ -193,8 +193,25 @@ describe("matching roles", () => {
   it("drops a reason with a number that is in neither the resume nor the role", async () => {
     const [job] = (await openJobDetails()).map((row) => ({ ...row, experience_level: "Any", summary: "Pays 1,200 people." }));
     const texts = ["You managed a team of 20 engineers.", "Your 2 years at Brightwater fit a role that pays 1200 people."];
-    const answer = { matches: [{ role: 1, fit: "strong" as const, gap: null, reasons: texts.map((text) => ({ text, evidence: ["R1"] })) }] };
+    const answer = { matches: [{ role: 1, fit: "strong" as const, gap: null, reasons: texts.map((text, i) => ({ asks: `D${i + 1}`, text, evidence: ["R1"] })) }] };
     expect(checkMatches(answer, [job], facts, 2)[0].reasons.map((reason) => reason.text)).toEqual([texts[1]]);
+  });
+
+  it("shows the role's own line for each reason, once, and drops lines the role does not have", async () => {
+    const [job] = (await openJobDetails()).map((row) => ({ ...row, experience_level: "Any", responsibilities: ["Run payroll", "Write reports"], requirements: ["SQL"] }));
+    const reason = (asks: string) => ({ asks, text: `About ${asks[0]}.`, evidence: ["R1"] });
+    const lines = (...asks: string[]) => checkMatches({ matches: [{ role: 1, fit: "good", gap: null, reasons: asks.map(reason) }] }, [job], facts, 2)[0]?.reasons.map((r) => r.asks);
+    expect(lines("D2", "Q1")).toEqual(["Write reports", "SQL"]);
+    expect(lines("D9", "Q1", "Q1")).toEqual(["SQL"]);
+    expect(lines("Run payroll", "constructor")).toBeUndefined();
+  });
+
+  it("does not tick a line about years when the job dates are too short for it", async () => {
+    const [job] = (await openJobDetails()).map((row) => ({ ...row, experience_level: "6+ years", responsibilities: ["Run payroll"], requirements: ["6+ years of payroll experience"] }));
+    const reasons = ["Q1", "D1"].map((asks) => ({ asks, text: "You ran payroll.", evidence: ["R1"] }));
+    const asked = (years: number) => checkMatches({ matches: [{ role: 1, fit: "good", gap: null, reasons }] }, [job], facts, years)[0].reasons.map((r) => r.asks);
+    expect(asked(2)).toEqual(["Run payroll"]);
+    expect(asked(7)).toEqual(["6+ years of payroll experience", "Run payroll"]);
   });
 
   it("lowers a role that asks for more years than the job dates show", async () => {

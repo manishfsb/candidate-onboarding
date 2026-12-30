@@ -30,12 +30,12 @@ function FitLabel({ fit }: { fit: Fit }) {
 }
 
 function Evidence({ facts }: { facts: string[] }) {
-  const text = facts.join("; ");
-  if (text.length <= portalDisplay.evidenceChars) return <p className="mt-0.5 text-slate-600"><span className="sr-only">From your resume: </span>{text}</p>;
   return (
     <details className="mt-1 text-slate-600">
       <summary className="w-fit cursor-pointer text-blue-800 hover:underline">Resume evidence</summary>
-      <p className="mt-1">{text}</p>
+      <ul className="mt-1 list-disc space-y-1 pl-5 marker:text-blue-600">
+        {facts.map((fact) => <li key={fact}>{fact}</li>)}
+      </ul>
     </details>
   );
 }
@@ -71,11 +71,12 @@ function MatchPane({ matches }: { matches: RoleMatch[] }) {
             <JobInfo job={job} />
           </div>
         </div>
+        <h4 className="-mb-2 text-sm text-slate-600">Why it fits: what this role asks for, and how you meet it</h4>
         <ul key={job.id} className="space-y-3 text-sm wrap-anywhere">
-          {reasons.map(({ text, evidence }, index) => (
+          {reasons.map(({ asks, text, evidence }, index) => (
             <li key={index} className="flex gap-2">
               <Icon name="confirmed" className="mt-0.5 size-4 shrink-0 text-emerald-700" />
-              <div><p className="font-semibold">{text}</p><Evidence facts={evidence} /></div>
+              <div><p className="font-semibold">{asks}</p><p className="mt-0.5">{text}</p><Evidence facts={evidence} /></div>
             </li>
           ))}
           {gap && <li className="flex gap-2 text-slate-600">
