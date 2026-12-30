@@ -865,7 +865,7 @@ describe("stage details", () => {
     expect(seen).toHaveLength(1);
     return seen[0].text;
   };
-  const slots = { screening: "SCREENING", research: "RESEARCH" };
+  const slots = { screening: "SCREENING" };
 
   it("opens on the current stage, with the decision above the stages", async () => {
     const html = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), ...slots, scheduling: { now: "ARRANGE", past: {} } }));
@@ -925,23 +925,24 @@ describe("stage details", () => {
     expect(current).not.toContain("not booked yet");
   });
 
-  it("puts the background under Applied, and the screening and research under Shortlisted", async () => {
+  it("puts the background under Applied, the screening under Shortlisted, and no section for the research", async () => {
     const html = renderToStaticMarkup(await ProfilePanel({ applicationId: id(203), ...slots }));
     const [shortlisted, applied] = [panels(html).find(({ hidden }) => !hidden)!, panels(html).at(-1)!];
     expect([shortlisted.name, shortlisted.hidden, applied.name, applied.hidden]).toEqual(["Shortlisted", false, "Applied", true]);
-    expect(shortlisted.text).toMatch(/SCREENING[\s\S]*RESEARCH/);
+    expect(shortlisted.text).toContain("SCREENING");
+    expect(html).not.toContain("Online research");
     expect(shortlisted.text).not.toContain("Background");
     expect(applied.text).toContain("Background");
     expect(applied.text).toContain("Cobalt Payments");
-    expect(applied.text).not.toMatch(/SCREENING|RESEARCH/);
+    expect(applied.text).not.toContain("SCREENING");
   });
 
-  it("never loses the background, the screening or the research, whatever the stage", async () => {
+  it("never loses the background or the screening, whatever the stage", async () => {
     const { rows } = await listCandidates();
     for (const row of rows) {
       const html = renderToStaticMarkup(await ProfilePanel({ applicationId: row.id, ...slots }));
       const names = panels(html).map(({ name }) => name);
-      const holders = panels(html).filter(({ text }) => text.includes("SCREENING") && text.includes("RESEARCH")).map(({ name }) => name);
+      const holders = panels(html).filter(({ text }) => text.includes("SCREENING")).map(({ name }) => name);
       const own = names.filter(name => name === "Screened" || name === "Shortlisted");
       expect(holders).toEqual(own.length ? own : ["Applied"]);
       expect(panels(html).filter(({ text }) => text.includes("Background")).map(({ name }) => name)).toEqual(["Applied"]);
@@ -1211,16 +1212,22 @@ describe("profile", () => {
     expect(await icon("LinkedIn")).toMatch(/data-confirmed="true".*Confirmed · high confidence.*Same employers and school\./);
     expect(await icon("GitHub")).toMatch(/href="https:\/\/github.com\/priya".*data-confirmed="false".*Not confirmed.*could not be opened/);
     const x = await icon("X");
-    expect(x).toMatch(/aria-disabled="true".*No match found.*Only other people were found\./);
+    expect(x).toMatch(/aria-disabled="true".*Nothing public found.*Only other people were found\./);
     expect(x).not.toMatch(/href|data-confirmed/);
 
     await save([{ ...result("linkedin", "medium", "https://linkedin.com/in/priya", "Same school."), sections: { experience: "not_visible", education: "agrees" } }]);
     expect(await icon("LinkedIn")).toMatch(/Experience hidden · Education ✓/);
 
+    // One of their projects is on the same account.
+    await db.query("update applications set portfolio_url = 'https://github.com/Priya/ledger' where id = $1", [id(203)]);
+    await save([result("github", "high", "https://github.com/priya", "Same email.")]);
+    expect(await icon("GitHub")).toMatch(/data-confirmed="true".*Confirmed · high confidence/);
+
     // Found online only: a confirmed account becomes a link, and a weak match does not.
     await save([result("x", "medium", "https://x.com/priya", "Links to the same site."), result("linkedin", "high", "https://linkedin.com/in/other", "Fits the resume.")]);
     expect(await icon("X")).toMatch(/href="https:\/\/x.com\/priya".*data-confirmed="true".*found online/);
-    expect(await icon("LinkedIn")).toMatch(/in\/Priya\/".*data-confirmed="false".*Research confirmed a different address/);
+    // The icon opens the page that its findings are about, and names the other one.
+    expect(await icon("LinkedIn")).toMatch(/href="https:\/\/linkedin.com\/in\/other".*data-confirmed="false".*confirmed another page than the candidate gave.*The candidate gave linkedin.com\/in\/Priya/);
     await save([result("x", "low", "https://x.com/someone", "Same name only.")]);
     expect(await icon("X")).toMatch(/aria-disabled="true".*Not confirmed.*Same name only\./);
     // Running or failed research says nothing yet.

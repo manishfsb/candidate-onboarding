@@ -37,6 +37,7 @@ import { migrate, openLocal, type Db } from "@/lib/db";
 import { transition } from "@/lib/status";
 import { seedDemo } from "./helpers/demo";
 
+vi.mock("next/server", async (original) => ({ ...(await original<object>()), after: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), refresh: vi.fn() }));
 vi.mock("@/features/screening/auto-refresh", () => ({ AutoRefresh: () => "[refreshing]" }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));

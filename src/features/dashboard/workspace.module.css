@@ -23,7 +23,7 @@
 .shell :is(button,a) { transition: background .15s, border-color .15s, box-shadow .15s; }
 .content { min-width: 0; flex: 1; }
 /* The shared candidate route supplies the name and role above ProfilePanel. */
-.content:has(> h1) {
+.content:has(> :is(h1, [data-name])) {
   display: grid;
   grid-template-columns: 74px fit-content(55%) minmax(0, 1fr) auto;
   align-content: start;
@@ -32,15 +32,14 @@
   margin-inline: auto;
   padding: 0 var(--pad) var(--pad);
 }
-.content > h1 {
-  grid-area: 2 / 2 / 3 / 4;
-  align-self: end;
+.content > :is(h1, [data-name]) { grid-area: 2 / 2 / 3 / 4; align-self: end; }
+.content > h1, .content > [data-name] > h1 {
   font-size: clamp(24px, 2.3vw, 32px);
   line-height: 1.2;
   font-weight: 700;
   letter-spacing: -.04em;
 }
-.content > h1 + p {
+.content > :is(h1, [data-name]) + p {
   grid-area: 3 / 2;
   display: flex;
   align-items: baseline;
@@ -49,7 +48,7 @@
   margin: 5px 0 0;
   color: var(--sub);
 }
-.content > h1 + p::before {
+.content > :is(h1, [data-name]) + p::before {
   content: "";
   flex: none;
   width: 9px;
@@ -57,21 +56,21 @@
   border-radius: 50%;
   background: #16a37d;
 }
-.content:has(> h1) > section {
+.content:has(> :is(h1, [data-name])) > section {
   grid-column: 1 / -1;
   padding: 20px 24px;
   border-color: var(--line);
   background: white;
 }
-.content:has(> h1) > section:first-of-type { border-radius: 16px 16px 0 0; border-top: 0; }
-.content:has(> h1) > section:last-child { border-radius: 0 0 16px 16px; }
-.content:has(> h1) > section:first-of-type:last-child { border-radius: 16px; }
+.content:has(> :is(h1, [data-name])) > section:first-of-type { border-radius: 16px 16px 0 0; border-top: 0; }
+.content:has(> :is(h1, [data-name])) > section:last-child { border-radius: 0 0 16px 16px; }
+.content:has(> :is(h1, [data-name])) > section:first-of-type:last-child { border-radius: 16px; }
 @media(max-width: 600px) {
-  .content:has(> h1) { grid-template-columns: 58px minmax(0,1fr); column-gap: 12px; }
-  .content > h1 + p { font-size: 13px; }
+  .content:has(> :is(h1, [data-name])) { grid-template-columns: 58px minmax(0,1fr); column-gap: 12px; }
+  .content > :is(h1, [data-name]) + p { font-size: 13px; }
 }
 @media(max-width: 780px) {
-  .content:has(> h1) > section { padding: 16px; }
+  .content:has(> :is(h1, [data-name])) > section { padding: 16px; }
 }
 .inline, .meta, .tools, .pager, .filters, .greeting, .tabs, .jobHeader, .event, .switcher {
   display: flex; align-items: center; gap: 10px;

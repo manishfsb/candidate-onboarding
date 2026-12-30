@@ -2,10 +2,11 @@
  * Brings saved scores up to date after a job, the threshold or the points change. Makes no Claude calls.
  * Safe to run more than once.
  *   npm run scores:recalculate
- * To also research everyone who is shortlisted and has no research yet, for about 5 cents each:
+ * On the live site, the timed check then researches everyone this shortlists, for about 5 cents each.
+ * To research everyone who is shortlisted and has no research yet, however long ago:
  *   npm run scores:recalculate -- --research
  */
-import { runResearch, STUCK_AFTER_MINUTES } from "@/features/screening/research";
+import { missedResearch, runResearch, STUCK_AFTER_MINUTES } from "@/features/screening/research";
 import { recalculate } from "@/features/screening/recalculate";
 import { getDb } from "@/lib/db";
 
@@ -24,6 +25,8 @@ async function main() {
     console.log(`${title}: ${name}, ${before} to ${await score(id)}, ${outcome}`);
   }
 
+  // Read first, so someone the timed check takes in between is not counted as left out.
+  const soon = new Set(await missedResearch(db));
   const waiting = await db.query<{ id: string; name: string }>(
     `select a.id, c.full_name as name from applications a join candidates c on c.id = a.candidate_id
      left join lateral (select result->>'state' as state, created_at from research_profiles
@@ -34,9 +37,11 @@ async function main() {
      order by c.full_name`,
     [STUCK_AFTER_MINUTES],
   );
-  if (!waiting.length) return;
+  if (!waiting.length && !soon.size) return;
   if (!process.argv.includes("--research")) {
-    console.log(`${waiting.length} shortlisted without research. Add "-- --research" to research them.`);
+    const others = waiting.filter(({ id }) => !soon.has(id)).length;
+    if (soon.size) console.log(`${soon.size} shortlisted lately without research. The timed check on the live site researches them by itself, for about 5 cents each.`);
+    if (others) console.log(`${others} more shortlisted without research. Nothing happens to them. Add "-- --research" to research everyone listed here now, for about 5 cents each.`);
     return;
   }
   // A few at a time, to stay within the search limits.

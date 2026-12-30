@@ -49,13 +49,45 @@
 .mark[data-level=none] { background: #ffe9eb; color: #8c1c2c; }
 .proof { margin: 0 0 10px 27px; color: var(--sub); font-size: 13px; line-height: 1.5; }
 .proof p + p, .proof ul { margin-top: 6px; }
-.findings { margin-top: 18px; border-top: 1px solid #ecf0f6; padding-top: 16px; }
-.found a, .conflicts a { color: var(--blue); font-size: 13px; font-weight: 500; text-decoration: underline; }
-.differs, .found { margin-top: 16px; }
-.conflicts { margin-top: 8px; }
-.conflicts > li { margin-top: 8px; border-radius: 9px; padding: 10px 12px; background: #fff6e0; line-height: 1.55; }
-.conflicts > li[data-severity=major] { background: #ffeef0; }
-.button { border: 1px solid var(--line); border-radius: 9px; padding: 9px 14px; font-size: 13px; font-weight: 600; background: white; }
+/* Online research: the info icon next to the name, and what it opens. */
+.info { flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: var(--sub); anchor-name: --research; }
+.info:hover { color: var(--blue); background: #e4ebfa; }
+.info[data-tone=ask] { color: #b96a10; }
+.info[data-tone=bad] { color: #c2384e; }
+.summary { position: fixed; width: min(440px, calc(100vw - 32px)); max-height: 80vh; overflow: auto; border: 1px solid var(--line); border-radius: 13px; padding: 15px 18px 17px; color: var(--ink); background: white; box-shadow: 0 16px 44px #15295630; font-size: 14px; line-height: 1.6; }
+/* Older browsers show it in the middle of the page. */
+@supports (position-area: bottom) {
+  .summary { position-anchor: --research; position-area: bottom span-right; position-try-fallbacks: flip-inline, --below; margin: 8px 0 0; }
+  @position-try --below { position-area: bottom; justify-self: anchor-center; }
+}
+.summary > p + p { margin-top: 8px; }
+.summary form { margin-top: 14px; }
+.summary a { color: var(--blue); font-weight: 500; text-decoration: underline; }
+.summaryTitle { display: flex; align-items: center; gap: 8px; }
+.summaryTitle time { margin-left: auto; color: var(--sub); font-size: 12px; }
+.differences { margin-top: 10px; display: grid; gap: 6px; }
+.differences li { border-left: 3px solid #e0922f; padding-left: 10px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.sources { margin-top: 8px; font-size: 13px; }
+.details { margin-top: 10px; font-size: 13px; }
+.details summary { color: var(--blue); font-weight: 600; cursor: pointer; }
+.card { margin-top: 8px; border-radius: 10px; padding: 10px 13px 12px; color: white; background: #1a2740; }
+.card a { color: #b9cdff; }
+.shared { margin-top: 14px; border-radius: 10px; padding: 11px 13px; background: #f3f6fc; }
+.shared blockquote { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shared a { overflow-wrap: anywhere; }
+.shared .note { margin-top: 6px; }
+/* What was found on one site, on its dark card. */
+.fact, .ask, .repo { display: block; margin-top: 6px; color: #eef2fb; font-size: 12px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; }
+.ask { border-left: 3px solid #f0a548; padding-left: 8px; }
+.ask b { display: block; color: #ffc987; }
+.repo { border-top: 1px solid #ffffff24; padding-top: 6px; }
+.about { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 10px; }
+.about > span { display: inline-flex; align-items: center; gap: 3px; color: #c6d0e6; }
+.compared { display: flex; gap: 6px; margin-top: 2px; }
+.compared > svg { flex: none; margin-top: 3px; stroke-width: 3; }
+.compared[data-result=agrees] > svg { color: #5fd3a4; }
+.compared[data-result=differs] > svg { color: #f0a548; }
+.button { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 9px; padding: 9px 14px; font-size: 13px; font-weight: 600; background: white; }
 .button:hover { border-color: #abbeee; background: #edf3ff; }
 @media (max-width: 640px) {
   .columns, .ratings { grid-template-columns: 1fr; }

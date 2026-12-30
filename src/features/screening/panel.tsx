@@ -3,12 +3,15 @@ import { Icon } from "@/features/dashboard/icons";
 import { LocalTime } from "@/features/dashboard/local-time";
 import { getDb } from "@/lib/db";
 import { emailHider } from "@/lib/hide-emails";
-import { OUT, type Status } from "@/lib/status";
-import { researchNow, screenNow } from "./actions";
+import type { Status } from "@/lib/status";
+import { githubNow, researchNow, screenNow } from "./actions";
 import { AutoRefresh } from "./auto-refresh";
 import { experienceWarning } from "./experience";
-import { isConfirmed, resumeBrief, STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
+import { addedAccount, canReadGithub, mayResearch, resumeBrief, STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
+import { Evidence } from "./online-findings";
+import { differencesOf, onlineSummary } from "./online-summary";
 import { RunButton } from "./run-button";
+import { readSharedWork, type SharedWork } from "./shared-work";
 import { heldAtCap, isOptional, MAIN_WORK, MISSING_REQUIREMENT_CAP, pointsLost, scoreOf, shortName, waysToPass, type Level } from "./rubric";
 import { NO_SUMMARY, type StoredScreening } from "./score";
 import s from "./screening.module.css";
@@ -32,7 +35,6 @@ interface ResearchRow {
   created_at: Date;
 }
 
-const PLATFORMS = { linkedin: "LinkedIn", x: "X", github: "GitHub", portfolio: "Portfolio" };
 const LEVEL_LABELS: Record<Level, string> = {
   strong: "Clearly shown",
   solid: "Shown",
@@ -269,11 +271,14 @@ function Rows({ items, lost, reasons }: RowsProps) {
   );
 }
 
-/** Only what was found online. The brief about the resume is in the screening section. */
+type State = "none" | "running" | "stopped" | "failed" | "done";
+
+/** The info icon next to the name: a short, honest summary of the search. What was found on each site is on its own icon. */
 export async function ResearchPanel({ applicationId }: { applicationId: string }) {
   const db = await getDb();
-  const [application] = await db.query<{ screened: boolean; status: string }>(
-    `select status,
+  const [application] = await db.query<{ screened: boolean; status: string; shared_work: unknown; linkedin_url: string | null; portfolio_url: string | null; screening: StoredScreening | null }>(
+    `select status, shared_work, linkedin_url, portfolio_url,
+            (select result from screenings where application_id = a.id order by id desc limit 1) as screening,
             exists (select 1 from screenings where application_id = a.id) as screened
      from applications a where id = $1`,
     [applicationId],
@@ -283,64 +288,64 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
      from research_profiles where application_id = $1 order by id desc limit 1`,
     [applicationId, STUCK_AFTER_MINUTES],
   );
-  const allowed = application?.screened && !OUT.includes(application.status as Status);
-  if (!row && !allowed) return null;
-  const state = row?.result.state;
-  const running = state === "running" && !row?.stuck;
+  const allowed = application?.screened && mayResearch(application.status as Status);
+  const shared = readSharedWork(application?.shared_work);
+  if (!row && !application?.screened) return null;
+  const saved = row?.result.state;
+  const state: State = !row ? "none" : saved === "failed" ? "failed" : saved !== "running" ? "done" : row.stuck ? "stopped" : "running";
+  // A plain mock looked at nothing. Invented profiles play a search that found something or nothing.
+  const searched = state === "done" && (!row!.is_mock || Boolean(row!.result.invented));
+  const asks = searched ? differencesOf(row!.result).length : 0;
+  const id = `research-${applicationId}`;
+  // The same order as the icons: what the candidate typed comes before the resume.
+  const given = [application?.linkedin_url, application?.portfolio_url, ...(application?.screening?.links ?? [])].filter((url): url is string => Boolean(url));
   return (
-    <div className={`${s.card} ${s.findings}`}>
-      <h3>Online research {row?.is_mock && <MockLabel />}</h3>
-      {!row && (
-        <p className={s.text}>
-          Not researched yet.{application?.status !== "shortlisted" && " This starts by itself when the candidate is shortlisted."}
-        </p>
-      )}
-      {running && (
-        <p role="status" className={s.text}>
-          Checking LinkedIn, X, GitHub and portfolio pages. This can take a few minutes. <AutoRefresh />
-        </p>
-      )}
-      {state === "running" && !running && <p className={s.text}>Research stopped before it finished.</p>}
-      {state === "failed" && <Problem title="Research failed. The screening is not affected." detail={row?.result.error} />}
-      {row && !state && <Findings row={row} />}
-      {allowed && !running && (!row || state) && (
-        <form action={researchNow.bind(null, applicationId)}>
-          <RunButton label={row ? "Try again" : "Research now"} busy="Researching..." />
-        </form>
-      )}
-    </div>
+    <>
+      <button type="button" className={s.info} popoverTarget={id} aria-label="Online research" title="Online research"
+        data-tone={state === "failed" || state === "stopped" ? "bad" : asks ? "ask" : undefined}>
+        <Icon name={state === "running" ? "hourglass" : "info"} size={18} />
+      </button>
+      <div id={id} popover="auto" role="dialog" aria-label="Online research" className={s.summary}>
+        <p className={s.summaryTitle}><strong>Online research</strong>{row?.is_mock && <MockLabel />}{row && <LocalTime at={row.created_at} />}</p>
+        {state === "none" && (
+          <p>No online search has run yet.{!allowed && " It starts by itself when the candidate is shortlisted."}</p>
+        )}
+        {state === "running" && (
+          <p role="status">Checking LinkedIn, X, GitHub and portfolio pages. This can take a few minutes. <AutoRefresh /></p>
+        )}
+        {state === "stopped" && <p>Research stopped before it finished, so there are no findings to show. The score is not affected.</p>}
+        {state === "failed" && <p>Research did not finish, so there are no findings to show. The score is not affected. {emailHider([])(row?.result.error ?? "")}</p>}
+        {state === "done" && !searched && <p>No search was run, because this is a mock.</p>}
+        {searched && row!.result.invented && <p>Invented for the demo. None of it is real.</p>}
+        {searched && <p>{emailHider([])(onlineSummary(row!.result).join(" "))}</p>}
+        {searched && <Evidence result={row!.result} given={given} />}
+        {searched && row!.result.github?.problem?.until && <p>GitHub answers again at <LocalTime at={new Date(row!.result.github.problem.until)} />.</p>}
+        {shared && <FromCandidate work={shared} />}
+        {allowed && state === "done" && !row!.is_mock && (canReadGithub(row!.result) || addedAccount(row!.result, shared?.links)) && (
+          <form action={githubNow.bind(null, applicationId)}>
+            <RunButton icon={<Icon name="github" size={16} />} label={row!.result.github ? "Read GitHub again" : "Read GitHub projects"} busy="Reading GitHub..." />
+          </form>
+        )}
+        {allowed && state !== "running" && state !== "done" && (
+          <form action={researchNow.bind(null, applicationId)}>
+            <RunButton label={row ? "Try again" : "Research now"} busy="Researching..." />
+          </form>
+        )}
+      </div>
+    </>
   );
 }
 
-function Findings({ row }: { row: ResearchRow }) {
-  const { profiles, discrepancies } = row.result;
-  const confirmed = profiles.filter(isConfirmed);
+/** In the candidate's own words. Nobody has checked it, and Claude has not read the note. */
+function FromCandidate({ work }: { work: SharedWork }) {
+  const hide = emailHider([]);
   return (
-    <>
-      {!confirmed.length && (
-        <p className={s.text}>{row.is_mock ? "No search was run." : "Nothing confirmed online. The score is not affected."}</p>
-      )}
-      {discrepancies.length > 0 && (
-        <>
-          <h3 className={s.differs}>Differences from the resume</h3>
-          <ul className={s.conflicts}>
-            {discrepancies.map((d, i) => (
-              <li key={i} data-severity={d.severity}>
-                <strong>{d.severity === "major" ? "Major" : "Minor"}</strong>: the resume says “{d.resume_says}”, online says
-                “{d.online_says}”. <Source url={d.source_url} label="Source" />
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {confirmed.map((profile, i) => (
-        <div key={i} className={s.found}>
-          <h3>Found on {PLATFORMS[profile.platform]} <Source url={profile.url} label="Open profile" /></h3>
-          <Bullets items={profile.findings.length ? profile.findings : [profile.match_reason]} />
-        </div>
-      ))}
-      <p className={s.note}><LocalTime at={row.created_at} /></p>
-    </>
+    <section className={s.shared}>
+      <p><strong>From the candidate</strong></p>
+      {work.note && <blockquote>{hide(work.note)}</blockquote>}
+      {work.links.map((link) => <p key={link}><Source url={link} label={hide(link.replace(/^https?:\/\/(www\.)?|\/$/g, ""))} /></p>)}
+      <p className={s.note}><LocalTime at={new Date(work.at)} /></p>
+    </section>
   );
 }
 

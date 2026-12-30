@@ -16,6 +16,7 @@ const subject: Subject = {
   full_name: "Dana Whitlock",
   job_title: "AI Product Operator",
   requirements: ["Has shipped an AI workflow that people use", "Comfortable with SQL and APIs"],
+  email: null,
   linkedin_url: LINKEDIN,
   portfolio_url: null,
   screening: {

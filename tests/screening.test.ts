@@ -5,13 +5,15 @@ import { deflateSync } from "node:zlib";
 import Anthropic from "@anthropic-ai/sdk";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { beginResearch, researchApplication, screenApplication } from "@/features/screening";
+import { POST as cron } from "@/app/api/cron/scheduling/route";
+import { beginMissedResearch, beginResearch, researchApplication, screenApplication } from "@/features/screening";
+import { ProfilePanel } from "@/features/dashboard/panel";
 import { ResearchPanel, ScoreBlocks, ScreeningPanel } from "@/features/screening/panel";
 import { recalculate } from "@/features/screening/recalculate";
 import { loadFacts } from "@/features/needs-you/facts";
 import { findNeeds } from "@/features/needs-you/rules";
 import { asksForYears, experienceWarning, highestLevelForYears, measureExperience } from "@/features/screening/experience";
-import { BRIEF_SYSTEM, checkResearch, joinBrief, webUrl } from "@/features/screening/research";
+import { BRIEF_SYSTEM, checkResearch, joinBrief, missedResearch, webUrl, type StoredResearch } from "@/features/screening/research";
 import { parseResume } from "@/features/screening/resume";
 import { computeScore, criteriaFor, heldAtCap, MAIN_WORK, middleLevel, pointsLost, scoreOf, shortName, waysToPass, type Level } from "@/features/screening/rubric";
 import { extractFacts, factsForScoring, fingerprint, RATING_RUNS, pickSkills, relevantSkills, resumeLinks, scoreResume, SKILLS_SYSTEM, SUMMARY_SYSTEM, type Facts } from "@/features/screening/score";
@@ -26,6 +28,8 @@ import { seedDemo } from "./helpers/demo";
 import { simpleDocx, styled, WHITE_TEXT } from "./helpers/docx";
 import { drawnPdf, textAt } from "./helpers/pdf";
 
+const after = vi.hoisted(() => vi.fn());
+vi.mock("next/server", async (original) => ({ ...(await original<object>()), after }));
 // The running notice refreshes the page, which needs a router.
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 vi.mock("@/lib/adapters/ai", async (original) => {
@@ -964,17 +968,20 @@ describe("research", () => {
     expect(ResearchResult.parse(research[0].result).profiles.every((p) => p.confidence === "no_match")).toBe(true);
   });
 
-  it("runs for a candidate who is not shortlisted when a person asks, without changing the status", async () => {
+  it("waits until somebody is shortlisted, as the privacy page says, and then runs once", async () => {
     const id = await newApplication();
     answers(facts(), assessment(60));
     await startScreening(id);
-    expect(await panel(id)).toContain("Research now");
+    expect(await panel(id)).toContain("starts by itself when the candidate is shortlisted");
+    expect(await panel(id)).not.toContain("Research now");
+    expect(await beginResearch(id)).toBeNull();
+    await transition(db, { applicationId: id, to: "shortlisted", actor: human, reason: "Good portfolio" });
     const run = await beginResearch(id);
     expect(await panel(id)).toContain("Checking LinkedIn");
     expect(await beginResearch(id)).toBeNull(); // a second click
     answers(report());
     expect(await run!()).toBe("done");
-    expect(await stateOf(id)).toMatchObject({ status: "screened", research: [{}] });
+    expect(await stateOf(id)).toMatchObject({ status: "shortlisted", research: [{}] });
     expect(await beginResearch(id)).toBeNull();
   });
 
@@ -1020,12 +1027,12 @@ describe("research", () => {
     expect(failed.research[0].result.error).toMatch(/declined/);
     ResearchResult.parse(failed.research[0].result); // other phases can still read it
     const html = await panel(id);
-    expect(html).toContain("Research failed");
+    expect(html).toContain("Research did not finish");
     expect(html).toContain("The candidate fits.");
 
     answers(report());
     expect(await researchApplication(id)).toBe("done");
-    expect(await panel(id)).toMatch(/One\. Two\. Three\?<[\s\S]*Online research[\s\S]*No search was run\./);
+    expect(await panel(id)).toMatch(/One\. Two\. Three\?<[\s\S]*Online research[\s\S]*No search was run/);
   });
 
   it.each([1, 5])("refuses a brief of %i sentences", async (count) => {
@@ -1061,6 +1068,170 @@ describe("research", () => {
   });
 });
 
+describe("research that nobody started", () => {
+  /** Runs the check until nobody is left, so earlier tests and sample people are out of the way. */
+  const catchUp = async () => {
+    for (let runs = await beginMissedResearch(); runs.length; runs = await beginMissedResearch()) await Promise.all(runs.map((run) => run()));
+  };
+  const researchOf = async (id: string) => (await stateOf(id)).research.map(({ result }) => result.state ?? "done");
+  const age = (table: string, id: string, time: string) =>
+    db.query(`update ${table} set created_at = now() - $2::interval where application_id = $1`, [id, time]);
+  const running = (id: string) => db.query(
+    "insert into research_profiles (application_id, result, model) values ($1, $2, 'none')",
+    [id, JSON.stringify({ profiles: [], discrepancies: [], brief: "Running", state: "running" })],
+  );
+  beforeEach(async () => {
+    await db.query("update research_profiles set created_at = now() - interval '1 hour' where result->>'state' = 'running'");
+    await catchUp();
+  });
+
+  it("starts for someone a script moved to Shortlisted, once, even when two checks overlap", async () => {
+    const id = await shortlisted();
+    const runs = (await Promise.all([beginMissedResearch(), beginMissedResearch()])).flat();
+    expect(runs).toHaveLength(1);
+    expect(await panel(id)).toContain("Checking LinkedIn");
+    expect(await runs[0]()).toBe("done");
+    expect(await beginMissedResearch()).toEqual([]);
+    expect(await researchOf(id)).toEqual(["done"]);
+  });
+
+  it("starts from the timed job, which refuses a wrong secret", async () => {
+    const id = await shortlisted();
+    vi.stubEnv("CRON_SECRET", "test-secret");
+    const call = (secret: string) => cron(new Request("http://x", { method: "POST", headers: { authorization: `Bearer ${secret}` } }));
+    after.mockClear();
+    expect((await call("wrong")).status).toBe(401);
+    expect(after).not.toHaveBeenCalled();
+    for (const time of [0, 1]) {
+      expect((await call("test-secret")).status).toBe(200);
+      await after.mock.calls[time][0];
+      expect(await researchOf(id)).toEqual(["done"]);
+    }
+  });
+
+  it("does not hold up the scheduling while it looks for people", async () => {
+    vi.stubEnv("CRON_SECRET", "test-secret");
+    const store = globalThis as unknown as { __db: Promise<Db> };
+    let release = () => {};
+    const blocked = new Promise<void>((resolve) => (release = resolve));
+    // Only the research check opens a transaction here, because no interview is waiting.
+    store.__db = Promise.resolve({ query: async () => [], tx: async () => { await blocked; return []; } } as unknown as Db);
+    after.mockClear();
+    try {
+      const answer = await cron(new Request("http://x", { method: "POST", headers: { authorization: "Bearer test-secret" } }));
+      expect(answer.status).toBe(200);
+      release();
+      await after.mock.calls[0][0];
+    } finally {
+      release();
+      store.__db = Promise.resolve(db);
+    }
+  });
+
+  it.each(["withdrawn", "rejected", "screened"] as const)("sends nothing to Claude when someone is %s before it starts", async (to) => {
+    const id = await shortlisted();
+    const [run] = await beginMissedResearch();
+    await transition(db, { applicationId: id, to, actor: human, reason: "Changed" });
+    generateText.mockClear();
+    expect(await run()).toBe("skipped");
+    expect(generateText).not.toHaveBeenCalled();
+    expect(await researchOf(id)).toEqual([]);
+  });
+
+  it("leaves people alone who are not shortlisted, were shortlisted long ago, or moved on", async () => {
+    const screened = await newApplication();
+    answers(facts(), assessment(60));
+    await startScreening(screened);
+    const old = await shortlisted();
+    await age("status_history", old, "3 days");
+    const undone = await shortlisted();
+    await transition(db, { applicationId: undone, to: "screened", actor: human, reason: "Too early" });
+    const rejected = await shortlisted();
+    await transition(db, { applicationId: rejected, to: "rejected", actor: human, reason: "Role filled" });
+    expect(await beginMissedResearch()).toEqual([]);
+    for (const id of [screened, old, undone, rejected]) expect(await researchOf(id)).toEqual([]);
+  });
+
+  it("tries again once when the server stopped midway, and not while it is still running", async () => {
+    const id = await shortlisted();
+    await running(id);
+    expect(await beginMissedResearch()).toEqual([]);
+    await age("research_profiles", id, "11 minutes");
+    expect(await beginMissedResearch()).toHaveLength(1); // stops midway again
+    await age("research_profiles", id, "11 minutes");
+    expect(await beginMissedResearch()).toEqual([]);
+    expect(await panel(id)).toContain("Try again");
+  });
+
+  it("does not repeat research that failed, because each try costs money", async () => {
+    const id = await shortlisted();
+    generateText.mockRejectedValueOnce(new aiAdapter.AiError("Claude returned no usable answer (refusal)"));
+    expect(await researchApplication(id)).toBe("failed");
+    expect(await beginMissedResearch()).toEqual([]);
+  });
+
+  it("still runs for someone whose interview was booked before it starts", async () => {
+    const id = await shortlisted();
+    const [run] = await beginMissedResearch();
+    await transition(db, { applicationId: id, to: "in_interview", actor: { type: "system", name: "Scheduling" } });
+    expect(await run()).toBe("done");
+    expect(await researchOf(id)).toEqual(["done"]);
+  });
+
+  it("runs two at a time, also when checks overlap", async () => {
+    for (let n = 0; n < 3; n++) await shortlisted();
+    const runs = (await Promise.all([beginMissedResearch(), beginMissedResearch()])).flat();
+    expect(runs).toHaveLength(2);
+    expect(await beginMissedResearch()).toEqual([]);
+    await runs[0]();
+    expect(await beginMissedResearch()).toHaveLength(1);
+  });
+
+  it("does not claim someone whose research failed between looking and locking", async () => {
+    const id = await shortlisted();
+    const store = globalThis as unknown as { __db: Promise<Db> };
+    // Another run fails right after this one has chosen the person.
+    store.__db = Promise.resolve({ ...db, tx: (fn) => db.tx((t) => fn({ ...t, query: async <T>(sql: string, params?: unknown[]) => {
+      const rows = await t.query<T>(sql, params);
+      if (sql.includes("skip locked")) await t.query("insert into research_profiles (application_id, result, model) values ($1, $2, 'none')",
+        [id, JSON.stringify({ profiles: [], discrepancies: [], brief: "Failed", state: "failed" })]);
+      return rows;
+    } })) } as Db);
+    try {
+      expect(await beginMissedResearch()).toEqual([]);
+    } finally {
+      store.__db = Promise.resolve(db);
+    }
+    expect(await researchOf(id)).toEqual(["failed"]);
+  });
+
+  it("starts for someone the recalculation shortlisted", async () => {
+    const id = await newApplication();
+    answers(facts(), assessment(60));
+    await startScreening(id);
+    await db.query("update jobs set shortlist_threshold = 60 where id = $1", [JOB_ID]);
+    try {
+      expect(await recalculate(db, id)).toBe("shortlisted");
+    } finally {
+      await db.query("update jobs set shortlist_threshold = 75 where id = $1", [JOB_ID]);
+    }
+    expect(await missedResearch(db)).toEqual([id]);
+    expect(await beginMissedResearch()).toHaveLength(1);
+    expect(await missedResearch(db)).toEqual([]);
+  });
+
+  it("never throws when the database cannot be reached", async () => {
+    const store = globalThis as unknown as { __db: Promise<Db> };
+    const kept = store.__db;
+    store.__db = Promise.reject(new Error("offline"));
+    try {
+      expect(await beginMissedResearch()).toEqual([]);
+    } finally {
+      store.__db = kept;
+    }
+  });
+});
+
 describe("identity checks", () => {
   const LINKEDIN = "https://www.linkedin.com/in/sam-rivera-example";
   const profile = (platform: "linkedin" | "x" | "github" | "portfolio", url: string, confidence: "high" | "low" = "high") => ({
@@ -1076,6 +1247,18 @@ describe("identity checks", () => {
     const result = check([profile("linkedin", LINKEDIN)], { found: ["https://uk.linkedin.com/in/Sam-Rivera-Example/?trk=x"] });
     expect(result.profiles[0]).toMatchObject({ confidence: "high", url: LINKEDIN });
     expect(result.profiles.map((p) => p.platform)).toEqual(["linkedin", "x", "github"]);
+  });
+
+  it("keeps a website that the confirmed GitHub account names, also when another account names it", () => {
+    const [mine, other, site] = ["https://github.com/sam", "https://github.com/other", "https://sam.example.dev"];
+    const linked = [{ from: mine, to: site }, { from: other, to: site }];
+    const owned = { url: mine, reason: "Same email.", facts: [], confidence: "high" };
+    const links = { linked, owned, github: [{ url: mine, shows: "nothing" }] } as never;
+    expect(check([profile("portfolio", site)], links).profiles.find((p) => p.platform === "portfolio")).toMatchObject({ confidence: "high" });
+  });
+
+  it("never opens an address with a name or password in it", () => {
+    for (const url of ["https://linkedin.com@evil.example.com/in/sam", "https://a:b@sam.example.dev"]) expect(webUrl(url)).toBeNull();
   });
 
   it.each([
@@ -1188,10 +1371,120 @@ describe("identity checks", () => {
       expect(check([profile("github", github)], { found: [github], github: [{ url: github, shows: "nothing" }] } as never).profiles[2].confidence).toBe("low");
     });
 
-    it("never calls an account certain because of a name alone", () => {
+    it("does not confirm an account because of a name alone", () => {
       const shows = (what: string) =>
         check([profile("github", github)], { given: [github], found: [github], github: [{ url: github, shows: what }] } as never).profiles[2].confidence;
-      expect([shows("employer"), shows("name")]).toEqual(["high", "medium"]);
+      expect([shows("employer"), shows("name")]).toEqual(["high", "low"]);
+    });
+
+    describe("the email on the application", () => {
+      const account = (login: string, name: string | null = null) => ({ html_url: `https://github.com/${login}`, name, company: null, bio: null, blog: "", public_repos: 2 });
+      const commit = (email: string, login: string | null) => ({ commit: { author: { email } }, author: login && { login } });
+      type Answers = { commits?: object[] | number; found?: object[] | number; link?: string | null; profiles?: object[]; name?: string; broken?: string; gone?: string };
+      /** Runs research with an invented GitHub. `mine` is the applicant's email. */
+      const run = async (make: (mine: string) => Answers) => {
+        const id = await shortlisted();
+        const mine = `${id}@example.com`;
+        const { commits = [], found = [], link = github, profiles = [], name, broken, gone } = make(mine);
+        const reply = (answer: object | number) => (typeof answer === "number" ? new Response("no", { status: answer }) : Response.json(answer));
+        const urls: string[] = [];
+        vi.stubEnv("ANTHROPIC_API_KEY", "test");
+        vi.stubGlobal("fetch", async (url: string) => {
+          urls.push(url);
+          if (broken && url.endsWith(`/users/${broken}`)) return reply(503);
+          if (gone && url.endsWith(`/users/${gone}`)) return reply(404);
+          if (url.includes("/search/commits")) return reply(typeof found === "number" ? found : { items: found });
+          if (url.includes("/commits")) return reply(commits);
+          if (url.includes("/search/issues")) return Response.json({ total_count: 0, items: [] });
+          if (url.endsWith("/readme")) return reply(404);
+          if (url.includes("/repos")) return Response.json([{ name: "ledger", language: "Go", stargazers_count: 0, fork: false }]);
+          return Response.json(account(url.split("/").at(-1)!, name));
+        });
+        await db.query("update applications set portfolio_url = $2 where id = $1", [id, link]);
+        generateText.mockClear().mockResolvedValueOnce({ data: "notes", model: "claude-test", isMock: false, sources: [] });
+        generateObject.mockClear();
+        answers(report({ profiles }));
+        try {
+          expect(await researchApplication(id)).toBe("done");
+        } finally {
+          vi.unstubAllGlobals();
+        }
+        const { result } = (await stateOf(id)).research[0];
+        const sent = JSON.stringify([generateText.mock.calls, generateObject.mock.calls.map(([input]) => input.prompt)]);
+        // Claude and the saved result never contain the email.
+        expect(sent + JSON.stringify(result)).not.toContain(mine);
+        return { github: result.profiles.find((p) => p.platform === "github")!, problem: (result as StoredResearch).github?.problem, report: (result as StoredResearch).github, searched: urls.some((url) => url.includes("/search/")), urls, mine };
+      };
+
+      it("confirms an account without a name, and does not send the email to GitHub", async () => {
+        const { github: found, urls, mine } = await run((mine) => ({ commits: [commit("other@example.com", "nightowl42"), commit(mine.toUpperCase(), "NightOwl42")] }));
+        expect(found).toMatchObject({ confidence: "high", url: github, match_reason: expect.stringMatching(/email on the application/), findings: ["2 public projects.", "Latest: ledger (Go)."] });
+        expect(decodeURIComponent(urls.join())).not.toContain(mine);
+      });
+
+      it("keeps what Claude found about the account, also when Claude was unsure", async () => {
+        const { github: found } = await run((mine) => ({ commits: [commit(mine, "nightowl42")], profiles: [{ ...profile("github", `${github}/ledger`, "low"), findings: ["Built a ledger"] }] }));
+        expect(found).toMatchObject({ confidence: "high", url: github, findings: ["Built a ledger"] });
+      });
+
+      it("does not trust a typed email that GitHub ties to nobody, or to somebody else", async () => {
+        for (const login of [null, "stranger"]) {
+          const { github: found } = await run((mine) => ({ commits: [commit(mine, login)], profiles: [profile("github", github)] }));
+          expect(found.confidence).toBe("low");
+        }
+      });
+
+      it("searches by email when no link was given", async () => {
+        const { github: found, searched } = await run((mine) => ({ link: null, found: [commit(mine, null), commit(mine, "quietcoder")] }));
+        expect(searched).toBe(true);
+        expect(found).toMatchObject({ confidence: "high", url: "https://github.com/quietcoder", match_reason: expect.stringMatching(/did not link it/) });
+      });
+
+      it("finds nobody when GitHub credits a placeholder or several accounts", async () => {
+        for (const logins of [["invalid-email-address"], ["helper[bot]"], ["quietcoder", "someoneelse"]]) {
+          const { github: found } = await run((mine) => ({ link: null, found: logins.map((login) => commit(mine, login)) }));
+          expect(found).toMatchObject({ confidence: "no_match", url: null });
+        }
+      });
+
+      it("prefers the account with the email to a stranger's account on the resume", async () => {
+        const { github: found } = await run((mine) => ({ found: [commit(mine, "quietcoder")], profiles: [profile("github", github)], name: "Sam Rivera" }));
+        expect(found).toMatchObject({ url: "https://github.com/quietcoder", match_reason: expect.stringMatching(/linked a different one/), findings: ["2 public projects.", "Latest: ledger (Go)."] });
+      });
+
+      it("finds nobody when the email is hidden, and goes on when GitHub refuses, without logging the email", async () => {
+        const hidden = await run(() => ({ commits: [commit("1+nightowl42@users.noreply.github.com", "nightowl42")], profiles: [profile("github", github)], name: "Sam Rivera" }));
+        expect(hidden.github).toMatchObject({ confidence: "low", match_reason: expect.stringMatching(/Only the name/) });
+        const refused = await run(() => ({ commits: 403, found: 403, profiles: [profile("github", github)] }));
+        expect(refused.github.confidence).toBe("low");
+        const logged = JSON.stringify(vi.mocked(console.error).mock.calls);
+        expect(logged).toContain("GitHub lookup failed");
+        expect(logged).not.toMatch(/@example\.com|%40/);
+      });
+
+      it("does not confirm accounts that the search found by their name, however many there are", async () => {
+        const urls = ["first", "second", "third"].map((n) => `https://github.com/${n}`);
+        for (const url of [...urls, "https://first.github.io"]) {
+          const { github: found } = await run(() => ({ link: null, profiles: [...urls, url].map((u) => profile("github", u)), name: "Sam Rivera" }));
+          expect(found.confidence).not.toMatch(/high|medium/);
+        }
+      });
+
+      it("says when GitHub did not answer about the account that has the email", async () => {
+        const { github: found, problem } = await run((mine) => ({ link: null, found: [commit(mine, "quietcoder")], broken: "quietcoder" }));
+        expect(found.confidence).toBe("no_match");
+        expect(problem).toMatchObject({ kind: "failed" });
+      });
+
+      it("asks next time about the account that went unanswered, and not about a dead link", async () => {
+        const { report: saved } = await run(() => ({ gone: "nightowl42", broken: "second", profiles: [profile("github", "https://github.com/second")] }));
+        expect(saved).toMatchObject({ username: "second", problem: { kind: "failed" }, dead_links: [github] });
+      });
+
+      it("keeps the doubt about another name when Claude is sure about another account", async () => {
+        const { github: found } = await run((mine) => ({ commits: [commit(mine, "nightowl42")], profiles: [profile("github", "https://github.com/famous")], name: "Pat Morgan" }));
+        expect(found).toMatchObject({ url: github, confidence: "medium", match_reason: expect.stringMatching(/shows another name/) });
+      });
     });
 
     it("does not confirm a website that nobody opened", () => {
@@ -1250,7 +1543,7 @@ describe("identity checks", () => {
         vi.unstubAllGlobals();
       }
       expect((await stateOf(id)).research[0].result.profiles[2]).toMatchObject({
-        confidence: "low", findings: [], match_reason: expect.stringMatching(/GitHub could not be asked/),
+        confidence: "low", findings: [], match_reason: expect.stringMatching(/did not say, who owns/),
       });
     });
 
@@ -1258,7 +1551,7 @@ describe("identity checks", () => {
       const id = await newApplication();
       vi.stubEnv("ANTHROPIC_API_KEY", "test");
       const fetch = vi.fn(async (url: string) =>
-        Response.json(
+        /readme|search|oembed/.test(url) ? new Response("", { status: 404 }) : Response.json(
           url.includes("/repos")
             ? [{ name: "ledger", description: null, language: "Go", stargazers_count: 2, fork: false }]
             : { html_url: github, name: "Owl", company: "@Fernhill Labs", location: null, bio: null, blog: "", twitter_username: "quietbuilder", public_repos: 1 },
@@ -1342,12 +1635,13 @@ describe("panel", () => {
       }),
     );
     await startScreening(id);
-    // Text for an AI stops the automatic shortlist, so research starts only when a person asks.
+    // Text for an AI stops the automatic shortlist, and research with it.
+    await transition(db, { applicationId: id, to: "shortlisted", actor: human, reason: "Checked by hand" });
     await researchApplication(id);
-    const html = await panel(id);
-    for (const text of ["90", "One. Two. Three?", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "Found on LinkedIn", "Leads operations", "since 2022", `href="${url}"`, "UTC"])
+    const html = await panel(id) + renderToStaticMarkup(await ProfilePanel({ applicationId: id }));
+    for (const text of ["90", "One. Two. Three?", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "LinkedIn (same jobs) is probably theirs.", "One detail is worth asking about", "Leads operations", "since 2022", `href="${url}"`, "UTC"])
       expect(html).toContain(text);
-    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("<script>alert");
     expect(html).not.toContain("Mocked");
     // The brief is about the resume, so it is not part of the online findings.
     expect(html.split("Online research")[1]).not.toMatch(/One\. Two|Confirmed online/);
@@ -1369,17 +1663,18 @@ describe("panel", () => {
     expect(html).toContain(`data-passed="${score >= threshold}"`);
   });
 
-  it("leaves unconfirmed profiles to the icons at the top of the page", async () => {
+  it("says in neutral words that nothing was found", async () => {
     const id = await newApplication();
     answers(facts(), assessment(90), report());
     await startScreening(id);
     // The test's search is a mock, and a mock must not claim that somebody looked.
-    expect(await panel(id)).toContain("No search was run.");
+    expect(await panel(id)).toContain("No search was run");
     await db.query("update research_profiles set is_mock = false where application_id = $1", [id]);
     const html = await panel(id);
     expect(html).toContain("One. Two.");
-    expect(html).toContain("Nothing confirmed online.");
-    expect(html).not.toMatch(/No match|Not confirmed|LinkedIn|GitHub|Nothing fits/);
+    expect(html).toContain("We could not confirm any online profile as theirs.");
+    expect(html.split("Online research")[1]).not.toMatch(/No match|Nothing fits|Worth asking about|missing/i);
+    expect(html).toContain("does not change the score");
   });
 
   it("offers to screen a candidate who has no score", async () => {
@@ -1387,5 +1682,25 @@ describe("panel", () => {
     expect(html).toContain("Not screened yet.");
     expect(html).toContain("Screen now");
     expect(html).not.toContain("Online research");
+  });
+
+  it("says next to the name how far research is, and offers a retry", async () => {
+    const id = await shortlisted();
+    const info = async () => renderToStaticMarkup(await ResearchPanel({ applicationId: id }));
+    const save = (over: object, is_mock = false) => db.query("insert into research_profiles (application_id, result, model, is_mock) values ($1, $2, 'test', $3)",
+      [id, JSON.stringify({ profiles: [noMatch("linkedin")], discrepancies: [], brief: "One.", ...over }), is_mock]);
+    expect(await info()).toMatch(/No online search has run yet\.[\s\S]*Research now/);
+    await save({ state: "running" });
+    expect(await info()).toMatch(/Checking LinkedIn/);
+    expect(await info()).not.toContain("<form");
+    await save({ state: "failed", error: "Claude is busy." });
+    expect(await info()).toMatch(/data-tone="bad"[\s\S]*there are no findings to show[\s\S]*Claude is busy\.[\s\S]*Try again<\/span>/);
+    const found = { ...noMatch("github"), url: "https://github.com/sam-example", confidence: "high" };
+    await save({ profiles: [noMatch("linkedin"), found] });
+    expect(await info()).toMatch(/GitHub \(matching details\) is very likely theirs[\s\S]*we found no LinkedIn page that is clearly theirs/);
+    // Mocked research never claims that somebody looked.
+    await save({ profiles: [found] }, true);
+    expect(await info()).toMatch(/Mocked[\s\S]*No search was run/);
+    expect(await info()).not.toContain("theirs");
   });
 });
