@@ -81,7 +81,12 @@ export function measureExperience(roles: DatedRole[], stated: number | null, now
     stated,
     undated: [...new Set(roles.filter((_, i) => !spans[i]).map((role) => role.employer))],
   };
-  return { experience, lengths: spans.map((span) => (span ? lengthText(span[1] - span[0]) : null)) };
+  return {
+    experience,
+    lengths: spans.map((span) => (span ? lengthText(span[1] - span[0]) : null)),
+    /** The same lengths in months, for a page where people add them up. `total` counts overlaps once. */
+    months: { each: spans.map((span) => (span ? span[1] - span[0] : null)), total: months },
+  };
 }
 
 function lengthText(months: number): string {
