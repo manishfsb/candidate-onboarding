@@ -130,6 +130,7 @@ async function finish(db: Db, applicationId: string, rowId: number, automatic: b
   try {
     const subject = await loadSubject(db, applicationId);
     // They may have left since the work was claimed. Nothing about them is sent to Claude then.
+    // Someone who is already in an interview was shortlisted first, and the interviewer needs the research.
     if (OUT.includes(subject.status) || (automatic && !["shortlisted", "in_interview"].includes(subject.status))) {
       await db.query("delete from research_profiles where id = $1", [rowId]);
       return "skipped";

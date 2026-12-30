@@ -1166,6 +1166,14 @@ describe("research that nobody started", () => {
     expect(await beginMissedResearch()).toEqual([]);
   });
 
+  it("still runs for someone whose interview was booked before it starts", async () => {
+    const id = await shortlisted();
+    const [run] = await beginMissedResearch();
+    await transition(db, { applicationId: id, to: "in_interview", actor: { type: "system", name: "Scheduling" } });
+    expect(await run()).toBe("done");
+    expect(await researchOf(id)).toEqual(["done"]);
+  });
+
   it("runs two at a time, also when checks overlap", async () => {
     for (let n = 0; n < 3; n++) await shortlisted();
     const runs = (await Promise.all([beginMissedResearch(), beginMissedResearch()])).flat();

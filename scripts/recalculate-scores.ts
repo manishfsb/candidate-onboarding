@@ -25,6 +25,8 @@ async function main() {
     console.log(`${title}: ${name}, ${before} to ${await score(id)}, ${outcome}`);
   }
 
+  // Read first, so someone the timed check takes in between is not counted as left out.
+  const soon = new Set(await missedResearch(db));
   const waiting = await db.query<{ id: string; name: string }>(
     `select a.id, c.full_name as name from applications a join candidates c on c.id = a.candidate_id
      left join lateral (select result->>'state' as state, created_at from research_profiles
@@ -35,9 +37,8 @@ async function main() {
      order by c.full_name`,
     [STUCK_AFTER_MINUTES],
   );
-  if (!waiting.length) return;
+  if (!waiting.length && !soon.size) return;
   if (!process.argv.includes("--research")) {
-    const soon = new Set(await missedResearch(db));
     const others = waiting.filter(({ id }) => !soon.has(id)).length;
     if (soon.size) console.log(`${soon.size} shortlisted lately without research. The timed check on the live site researches them by itself, for about 5 cents each.`);
     if (others) console.log(`${others} more shortlisted without research. Nothing happens to them. Add "-- --research" to research everyone listed here now, for about 5 cents each.`);
