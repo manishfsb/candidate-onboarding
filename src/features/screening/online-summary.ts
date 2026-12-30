@@ -25,12 +25,15 @@ export function platformOf(difference: Difference, result: StoredResearch): Plat
 
 /** "yes" is confirmed, "no" could not be checked, and "ask" is a difference that is worth a question. */
 export interface OnlineCheck { mark: "yes" | "no" | "ask"; title: string; why: string }
-interface Facts { employers: string[]; education: string[] }
+export interface Facts { employers: string[]; education: string[] }
+type Github = NonNullable<StoredResearch["github"]>;
+type Project = Github["projects"][number];
 
 const JOBS = "Employment history";
 const SCHOOL = "Education";
 const ACCOUNT = "GitHub account";
 const PROJECTS = "Projects on the resume";
+const SCHOOL_WORDS = /\b(?:university|college|school|institute|degree|bachelor|master|diploma)\b/i;
 
 /** What a difference is about, as far as the words of the resume show it. */
 function titleOf(difference: Difference, platform: Platform, { employers }: Facts): string {
@@ -38,7 +41,7 @@ function titleOf(difference: Difference, platform: Platform, { employers }: Fact
   if (platform === "linkedin") {
     const text = difference.resume_says.toLowerCase();
     if (employers.some((employer) => employer.trim() && text.includes(employer.trim().toLowerCase()))) return JOBS;
-    if (/\b(?:university|college|school|institute|degree|bachelor|master|diploma)\b/.test(text)) return SCHOOL;
+    if (SCHOOL_WORDS.test(text)) return SCHOOL;
   }
   return NAMES[platform];
 }
@@ -58,7 +61,7 @@ function accountCheck({ match_reason }: Profile): OnlineCheck {
     return /another name/.test(match_reason)
       ? { mark: "ask", title: ACCOUNT, why: "Same email as the application, but another name" }
       : { mark: "yes", title: ACCOUNT, why: "Its commits use the email on the application" };
-  return { mark: "yes", title: ACCOUNT, why: /names an employer/.test(match_reason) ? "It names an employer from the resume" : "Details on it match the candidate" };
+  return { mark: "yes", title: ACCOUNT, why: /names an employer/.test(match_reason) ? "It names an employer from the resume" : match_reason };
 }
 
 function projectCheck(confirmed: boolean, github: StoredResearch["github"]): OnlineCheck {
@@ -89,6 +92,71 @@ export function onlineChecks(result: StoredResearch, resume: Facts): OnlineCheck
     ...(github ? [accountCheck(github)] : []),
     projectCheck(Boolean(github), result.github),
   ].filter(({ title }) => !asks.some((ask) => ask.title === title));
-  const all = [...asks, ...checks];
-  return (["ask", "yes", "no"] as const).flatMap((mark) => all.filter((check) => check.mark === mark));
+  return inOrder([...asks, ...checks]);
 }
+
+/** A question comes first, and what could not be checked comes last. */
+const inOrder = (checks: OnlineCheck[]) => (["ask", "yes", "no"] as const).flatMap((mark) => checks.filter((check) => check.mark === mark));
+
+const SHOW_PROJECTS = 3;
+const SHOW_NOTES = 3;
+const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+/** The same for one platform, for the card on its icon. `notes` are facts that prove nothing about the candidate. */
+export function platformChecks(platform: Platform, result: StoredResearch, resume: Facts): { checks: OnlineCheck[]; notes: string[] } {
+  const found = result.profiles.filter((p) => p.platform === platform);
+  const profile = found.find(isConfirmed);
+  const github = platform === "github" ? result.github : undefined;
+  const notes = github ? problemsOf(github) : [];
+  if (!profile) {
+    const [other] = found;
+    // Its content is never shown, because it may be about somebody else.
+    return { notes, checks: other && other.confidence !== "no_match" ? [{ mark: "no", title: platform === "github" ? "Account" : "Profile", why: other.match_reason }] : [] };
+  }
+
+  const projects = github?.projects ?? [];
+  const asks = differencesOf(result).filter((d) => platformOf(d, result) === platform).map((d): OnlineCheck => ({
+    mark: "ask", why: `Resume: “${d.resume_says}”. ${NAMES[platform]}: “${d.online_says}”`,
+    // An invented project has no address, but its resume line says which one it is.
+    title: projects.find((p) => (p.url && p.url === d.source_url) || (p.on_resume && p.on_resume === d.resume_says))?.name ?? titleOf(d, platform, resume),
+  }));
+  let checks: OnlineCheck[];
+  // A README can fit the resume although another detail of the project differs. Then both are shown.
+  if (platform === "linkedin" && profile.sections) {
+    // The line from the page says more than "a school".
+    const line = (words: RegExp | string[]) => profile.findings.find((text) => Array.isArray(words)
+      ? words.some((word) => word.trim() && text.toLowerCase().includes(word.trim().toLowerCase())) : words.test(text));
+    const own = (check: OnlineCheck, text?: string) => (check.mark === "yes" && text ? { ...check, why: text } : check);
+    checks = [
+      ...(resume.employers.length ? [own(sectionCheck(JOBS, profile, "experience"), line(resume.employers))] : []),
+      ...(resume.education.length ? [own(sectionCheck(SCHOOL, profile, "education"), line(SCHOOL_WORDS))] : []),
+    ];
+  } else if (platform === "github") {
+    const compared = projects.filter((p) => p.readme || p.code || p.aimed_at_ai);
+    const shown = [...compared].sort((a, b) => Number(Boolean(b.on_resume)) - Number(Boolean(a.on_resume))).slice(0, SHOW_PROJECTS);
+    checks = [{ ...accountCheck(profile), title: "Account" }, ...shown.map(oneProject)];
+    const rest = projects.filter((p) => !shown.includes(p)).map(({ name }) => name);
+    if (rest.length) notes.unshift(`Also public: ${rest.slice(0, 2).join(", ")}${rest.length > 2 ? ` and ${rest.length - 2} more` : ""}`);
+    if (!projects.length) notes.unshift(...profile.findings.slice(0, SHOW_NOTES));
+    const { total = 0, repos = [] } = github?.contributions ?? {};
+    if (total) notes.push(`${count(total, "merged change")} in other people’s projects${repos[0] ? `, such as ${repos[0].name}` : ""}`);
+  } else {
+    checks = [{ mark: "yes", title: "Profile", why: profile.match_reason }];
+    notes.push(...profile.findings.slice(0, SHOW_NOTES));
+  }
+  return { notes, checks: inOrder([...asks, ...checks.filter(({ mark, title }) => !asks.some((ask) => title === ask.title || (mark !== "yes" && title.startsWith(`${ask.title}, `))))]) };
+}
+
+function oneProject({ name, languages, stars, on_resume, readme, code, aimed_at_ai }: Project): OnlineCheck {
+  const title = [name, ...languages.slice(0, 1), ...(stars ? [count(stars, "star")] : [])].join(", ");
+  if (aimed_at_ai) return { mark: "no", title, why: "Its README has instructions for an AI, so it was not compared" };
+  const fits = on_resume ? (readme?.result === "agrees" ? { from: "README", ...readme } : code?.result === "agrees" ? { from: "Code", ...code } : null) : null;
+  return fits ? { mark: "yes", title, why: `${fits.from}: “${fits.quote}”` } : { mark: "no", title, why: `${readme ? "README" : "Code"} was not enough to tell` };
+}
+
+/** What went wrong with GitHub. None of it says anything about the candidate. */
+const problemsOf = ({ dead_links, problem, not_compared }: Github): string[] => [
+  ...dead_links.map((link) => `${link.replace("https://", "")} leads nowhere. It may be private or renamed`),
+  ...(problem ? [problem.kind === "limit" ? "GitHub’s hourly limit was reached, so some details are missing" : "GitHub did not answer, so some details are missing"] : []),
+  ...(not_compared ? ["The projects were not compared, because that step failed"] : []),
+];

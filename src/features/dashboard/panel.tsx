@@ -1,14 +1,14 @@
 import Link from "next/link";
 import { MockLabel } from "@/components/panel";
 import { claimedYears } from "@/features/screening/experience";
-import { PlatformFindings } from "@/features/screening/online-findings";
+import { Checklist } from "@/features/screening/online-findings";
+import { platformChecks } from "@/features/screening/online-summary";
 import { githubPage, isConfirmed, samePage, type StoredResearch } from "@/features/screening/research";
 import type { OfferParts } from "@/features/offer/panel";
 import type { SchedulingParts } from "@/features/scheduling/panel";
 import { relevantSkills, StoredScreening } from "@/features/screening/score";
 import { ResearchResult, ScreeningResult } from "@/lib/contracts";
 import { getDb } from "@/lib/db";
-import { emailHider } from "@/lib/hide-emails";
 import { findProfile } from "@/lib/profile-links";
 import type { Status } from "@/lib/status";
 import { stageFields, stageJoins } from "./candidates";
@@ -135,9 +135,6 @@ function webLink(value: string | null) {
   return url;
 }
 
-/** What a LinkedIn section says next to the resume. */
-const SECTIONS = { agrees: "✓", differs: "differs", not_visible: "hidden" };
-
 /** The candidate's profiles. Each icon also says what online research found out about it. */
 function ContactLinks({ profile, applicationId, screenedAt }: {
   profile: Profile; applicationId: string; screenedAt: { name: string; target: string };
@@ -147,7 +144,9 @@ function ContactLinks({ profile, applicationId, screenedAt }: {
   const isGithub = (url: URL) => /(^|\.)github\.com$/.test(url.hostname);
   const isLinkedin = (url: URL) => /(^|\.)linkedin\.com$/.test(url.hostname);
   const isX = (url: URL) => /^(www\.)?(x|twitter)\.com$/.test(url.hostname);
-  const resumeLinks = StoredScreening.safeParse(profile.result).data?.links ?? [];
+  const screening = StoredScreening.safeParse(profile.result).data;
+  const resumeLinks = screening?.links ?? [];
+  const resume = { employers: screening?.employers ?? [], education: screening?.education ?? [] };
   // Keeps the parts that only this phase saves, such as the GitHub projects.
   const saved = ResearchResult.safeParse(profile.research).success ? profile.research as StoredResearch : undefined;
   // Invented profiles are for the demo. They have no link, and are never shown as confirmed.
@@ -180,10 +179,12 @@ function ContactLinks({ profile, applicationId, screenedAt }: {
       const confirmed = match && matched && url && !other && samePage(platform, url.href, matched.href);
       const result = match ?? results[0];
       const status = invented && result ? result.confidence === "no_match" ? "Mocked · Nothing found" : "Mocked · None of it is real"
-        : confirmed ? `Confirmed · ${match.confidence} confidence`
-        : match && url ? "Research confirmed another page than the candidate gave"
+        : match && url ? match.confidence === "high" ? "Very likely theirs" : "Probably theirs"
         : result && (url || result.confidence === "low") ? "Not confirmed"
-        : result ? "Nothing public found" : url ? "Not checked yet" : "Not provided";
+        : result ? "No profile found" : url ? "Not checked yet" : "Not provided";
+      const { checks, notes } = saved ? platformChecks(platform, saved, resume) : { checks: [], notes: [] };
+      if (other) notes.push(`${provided ? "The candidate gave" : "The resume names"} another page: ${other.hostname.replace(/^www\./, "")}${other.pathname.replace(/\/$/, "")}`);
+      if (url) notes.push(`${url.hostname.replace(/^www\./, "")} · ${other || !named ? "found online" : provided ? "from the candidate" : "on the resume"}`);
       const tooltip = `contact-${platform}`;
       const label = <>
         <span className={s.mark}>
@@ -197,12 +198,8 @@ function ContactLinks({ profile, applicationId, screenedAt }: {
         </span>
         {platform === "portfolio" && <span className={s.website}>Website</span>}
         <span className={s.tooltip} id={tooltip} role="tooltip">
-          {name}<small>{status}</small>
-          {url && <small>{url.hostname.replace(/^www\./, "")} · {other ? "found online" : provided ? "from the candidate" : onResume ? "on the resume" : "found online"}</small>}
-          {other && <small>{provided ? "The candidate gave" : "The resume names"} {emailHider([])(`${other.hostname.replace(/^www\./, "")}${other.pathname.replace(/\/$/, "")}`)}</small>}
-          {result?.sections && <small>Experience {SECTIONS[result.sections.experience]} · Education {SECTIONS[result.sections.education]}</small>}
-          {result && !invented && <small>{emailHider([])(result.match_reason)}</small>}
-          {saved && <PlatformFindings platform={platform} result={saved}/>}
+          <span className={s.cardHead}><b>{name}</b><small>{status}</small></span>
+          <Checklist checks={checks} notes={notes}/>
         </span>
       </>;
       return url

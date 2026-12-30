@@ -471,7 +471,7 @@ describe("GitHub inside research", () => {
     await save({ github: report({ contributions: { total: 12, repos: [{ name: "example-org/toolkit", url: null, count: 12 }] } }) });
     const html = await panel();
     expect(html).toContain("12 merged");
-    expect(html).toMatch(/confirmed another page than the candidate gave[\s\S]*Same employer\./);
+    expect(html).toMatch(/Same employer\.[\s\S]*The candidate gave another page/);
   });
 
   it("does nothing for mocked, running or unconfirmed research, or without a key", async () => {

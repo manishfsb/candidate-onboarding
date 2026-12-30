@@ -1639,7 +1639,7 @@ describe("panel", () => {
     await transition(db, { applicationId: id, to: "shortlisted", actor: human, reason: "Checked by hand" });
     await researchApplication(id);
     const html = await panel(id) + renderToStaticMarkup(await ProfilePanel({ applicationId: id }));
-    for (const text of ["90", "One. Two. Three?", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "LinkedIn did not show it. It is probably not public", "Worth asking about", "Leads operations", "since 2022", `href="${url}"`, "UTC"])
+    for (const text of ["90", "One. Two. Three?", "Years in operations", "Shipped AI workflow", "Core work of this role", "aimed at an AI screener", "LinkedIn did not show it. It is probably not public", "Worth asking about", "since 2022", `href="${url}"`, "UTC"])
       expect(html).toContain(text);
     expect(html).not.toContain("<script>alert");
     expect(html).not.toContain("Mocked");
@@ -1696,7 +1696,7 @@ describe("panel", () => {
     expect(await info()).toMatch(/data-tone="bad"[\s\S]*there are no findings to show[\s\S]*Claude is busy\.[\s\S]*Try again<\/span>/);
     const found = { ...noMatch("github"), url: "https://github.com/sam-example", confidence: "high" };
     await save({ profiles: [noMatch("linkedin"), found] });
-    expect(await info()).toMatch(/GitHub account[\s\S]*Details on it match the candidate[\s\S]*No LinkedIn profile we could confirm/);
+    expect(await info()).toMatch(/GitHub account[\s\S]*No LinkedIn profile we could confirm/);
     // Mocked research never claims that somebody looked.
     await save({ profiles: [found] }, true);
     expect(await info()).toMatch(/Mocked[\s\S]*No search was run/);

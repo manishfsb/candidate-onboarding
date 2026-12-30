@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import InterviewPage from "@/app/interview/[token]/page";
 import { ProfilePanel } from "@/features/dashboard/panel";
-import { onlineChecks } from "@/features/screening/online-summary";
+import { onlineChecks, platformChecks } from "@/features/screening/online-summary";
 import { ResearchPanel } from "@/features/screening/panel";
 import { checkResearch, joinBrief, type StoredResearch } from "@/features/screening/research";
 import { shareWork } from "@/features/screening/share-actions";
@@ -58,10 +58,10 @@ const save = (result: StoredResearch) =>
 describe("people with little or nothing online", () => {
   /** What the recruiter should see was written before the first run. `confirmed` is LinkedIn, X, GitHub. */
   const CASES: { who: string; claude: Profile[]; links: Omit<Parameters<typeof checkResearch>[1], "found" | "given"> & { found?: string[]; given?: string[] }; conflicts?: ReturnType<typeof conflict>[]; confirmed: string[]; ask: number; shows: string[] }[] = [
-    { who: "has nothing public anywhere", claude: [], links: {}, confirmed: [], ask: 0, shows: ["No LinkedIn profile we could confirm", "No GitHub account we could confirm", "Nothing public found"] },
+    { who: "has nothing public anywhere", claude: [], links: {}, confirmed: [], ask: 0, shows: ["No LinkedIn profile we could confirm", "No GitHub account we could confirm", "No profile found"] },
     { who: "has a quiet LinkedIn that hides the jobs, private repositories and no X",
       claude: [claim("linkedin", LINKEDIN)], links: { found: [LINKEDIN], given: [LINKEDIN], sections: { experience: "not_visible", education: "agrees" } },
-      confirmed: ["linkedin"], ask: 0, shows: ["LinkedIn names a school from the resume", "LinkedIn did not show it. It is probably not public", "No GitHub account we could confirm", "Nothing public found"] },
+      confirmed: ["linkedin"], ask: 0, shows: ["LinkedIn names a school from the resume", "LinkedIn did not show it. It is probably not public", "No GitHub account we could confirm", "No profile found"] },
     { who: "gave a LinkedIn page that no search can open", claude: [claim("linkedin", LINKEDIN)],
       links: { given: [LINKEDIN], sections: { experience: "not_visible", education: "not_visible" } }, confirmed: [], ask: 0, shows: ["No LinkedIn profile we could confirm", "Not confirmed"] },
     { who: "shares a name with the owner of a GitHub account", claude: [claim("github", GITHUB)], conflicts: [conflict(GITHUB)],
@@ -69,9 +69,9 @@ describe("people with little or nothing online", () => {
     { who: "linked somebody else's GitHub account", claude: [claim("github", GITHUB)], conflicts: [conflict(GITHUB)],
       links: { given: [GITHUB], github: [{ url: GITHUB, shows: "nothing" }] }, confirmed: [], ask: 0, shows: ["No GitHub account we could confirm", "Not confirmed"] },
     { who: "uses a nickname on GitHub, with the same email", claude: [], links: { given: [GITHUB], owned: { url: GITHUB, reason: "Public commits by this account were made with the email on the application.", facts: ["2 public projects."] } },
-      confirmed: ["github"], ask: 0, shows: ["Its commits use the email on the application", "Research confirmed another page than the candidate gave", `href="${GITHUB}"`, "2 public projects."] },
+      confirmed: ["github"], ask: 0, shows: ["Its commits use the email on the application", "The candidate gave another page", `href="${GITHUB}"`, "2 public projects."] },
     { who: "has other dates on LinkedIn", claude: [claim("linkedin", LINKEDIN)], conflicts: [conflict(LINKEDIN)],
-      links: { found: [LINKEDIN], sections: { experience: "agrees", education: "agrees" } }, confirmed: ["linkedin"], ask: 1, shows: ["Resume: “2020 - 2024”. LinkedIn: “2021 - 2024”", "Worth asking about</b>"] },
+      links: { found: [LINKEDIN], sections: { experience: "agrees", education: "agrees" } }, confirmed: ["linkedin"], ask: 1, shows: ["Resume: “2020 - 2024”. LinkedIn: “2021 - 2024”", "Worth asking about: </span>"] },
     { who: "went to the same school as a stranger with the same name", claude: [claim("linkedin", LINKEDIN)], conflicts: [conflict(LINKEDIN)],
       links: { found: [LINKEDIN], sections: { experience: "differs", education: "agrees" } }, confirmed: [], ask: 0, shows: ["No LinkedIn profile we could confirm", "Not confirmed"] },
   ];
@@ -164,7 +164,7 @@ describe("work that the candidate shares", () => {
     vi.mocked(aiAdapter.generateObject).mockResolvedValue({ data: { projects: [] }, model: "test", isMock: false } as never);
     await shareWork(TOKEN, {}, form([`${GITHUB}/tool`], "A private note"));
     await after.mock.calls[0][0]();
-    expect(await html()).toMatch(/confirmed another page than the candidate gave[\s\S]*>tool</);
+    expect(await html()).toMatch(/Also public: tool[\s\S]*The candidate gave another page/);
     expect(aiAdapter.generateText).not.toHaveBeenCalled();
     expect(JSON.stringify(vi.mocked(aiAdapter.generateObject).mock.calls)).not.toContain("A private note");
     const requests = fetch.mock.calls.length;
@@ -230,6 +230,42 @@ describe("the checklist next to the name", () => {
   });
 });
 
+describe("the card on each icon", () => {
+  const resume = { employers: ["Fernhill Labs"], education: ["BS, Example State University"] };
+  const project = (name: string, over: object = {}) => ({ name, url: `${GITHUB}/${name}`, description: null, stars: 0, forks: 0, fork: false, created_at: null, pushed_at: null, languages: ["Python"], on_resume: null, readme: null, ...over });
+  const github = (over: object) => ({ username: "sam", projects: [], contributions: null, dead_links: [], ...over }) as StoredResearch["github"];
+  const byEmail = { ...claim("github", GITHUB), match_reason: "Public commits by this account were made with the email on the application." };
+  const SAME_EMAIL = "yes Account: Its commits use the email on the application";
+  const unclear = { result: "unclear", quote: null };
+
+  /** Every row was written before the first run. */
+  const CASES: [string, Profile["platform"], Partial<StoredResearch>, string[], string[]][] = [
+    ["LinkedIn with hidden jobs", "linkedin", { profiles: [{ ...claim("linkedin", LINKEDIN, "medium"), findings: ["Example State University, 2016 - 2020"], sections: { experience: "not_visible", education: "agrees" } }] },
+      ["yes Education: Example State University, 2016 - 2020", "no Employment history: LinkedIn did not show it. It is probably not public"], []],
+    ["LinkedIn with another date", "linkedin", { profiles: [{ ...claim("linkedin", LINKEDIN), sections: { experience: "agrees", education: "agrees" } }], discrepancies: [{ ...conflict(LINKEDIN), resume_says: "Lead at Fernhill Labs, 2020", online_says: "Lead since 2021" }] },
+      ["ask Employment history: Resume: “Lead at Fernhill Labs, 2020”. LinkedIn: “Lead since 2021”", "yes Education: LinkedIn names a school from the resume"], []],
+    ["a page that nobody could confirm", "linkedin", { profiles: [{ ...claim("linkedin", LINKEDIN, "low"), match_reason: "Only the name matches.", findings: ["Secret finding"] }] }, ["no Profile: Only the name matches."], []],
+    ["no X profile", "x", { profiles: [{ ...claim("x", "", "no_match"), url: null }] }, [], []],
+    ["a confirmed website", "portfolio", { profiles: [claim("portfolio", "https://sam.example.dev")] }, ["yes Profile: Claude's reason."], ["A finding"]],
+    ["the user's own GitHub", "github", { profiles: [byEmail], github: github({ projects: [project("copilot", { readme: unclear }), project("one"), project("two"), project("three"), project("four")], contributions: { total: 0, repos: [] } }) },
+      [SAME_EMAIL, "no copilot, Python: README was not enough to tell"], ["Also public: one, two and 2 more"]],
+    ["GitHub projects of every kind", "github", { profiles: [byEmail], discrepancies: [{ ...conflict(`${GITHUB}/ledger`), resume_says: "Used by 60 agents", online_says: "README: A prototype" }],
+      github: github({ projects: [project("ledger", { on_resume: "Used by 60 agents", readme: { result: "differs", quote: "A prototype" } }), project("triage", { stars: 48, on_resume: "Sorts tickets", readme: { result: "agrees", quote: "Sorts tickets by topic" } }), project("trap", { readme: unclear, aimed_at_ai: true })], contributions: { total: 3, repos: [{ name: "example-org/toolkit", url: null, count: 3 }] } }) },
+      ["ask ledger: Resume: “Used by 60 agents”. GitHub: “README: A prototype”", SAME_EMAIL, "yes triage, Python, 48 stars: README: “Sorts tickets by topic”", "no trap, Python: Its README has instructions for an AI, so it was not compared"],
+      ["3 merged changes in other people’s projects, such as example-org/toolkit"]],
+    ["a README that fits although the language differs", "github", { profiles: [byEmail], discrepancies: [{ ...conflict(`${GITHUB}/ledger`), resume_says: "A ledger in Go", online_says: "written in Python" }],
+      github: github({ projects: [project("ledger", { on_resume: "A ledger in Go", readme: { result: "agrees", quote: "A ledger for payments" } })] }) },
+      ["ask ledger: Resume: “A ledger in Go”. GitHub: “written in Python”", SAME_EMAIL, "yes ledger, Python: README: “A ledger for payments”"], []],
+    ["GitHub's limit without an account", "github", { profiles: [{ ...claim("github", "", "no_match"), url: null }], github: github({ problem: { kind: "limit", until: null } }) }, [], ["GitHub’s hourly limit was reached, so some details are missing"]],
+    ["a dead link", "github", { profiles: [{ ...claim("github", "", "no_match"), url: null }], github: github({ dead_links: [GITHUB] }) }, [], ["github.com/sam-example leads nowhere. It may be private or renamed"]],
+  ];
+  it.each(CASES)("shows what is confirmed on it, and why the rest is not: %s", (_, platform, over, rows, notes) => {
+    const card = platformChecks(platform, { profiles: [], discrepancies: [], brief: "", ...over }, resume);
+    expect(card.checks.map(({ mark, title, why }) => `${mark} ${title}: ${why}`)).toEqual(rows);
+    expect(card.notes).toEqual(notes);
+  });
+});
+
 describe("the info window", () => {
   const info = async (over: object) => {
     await save({ profiles: [claim("linkedin", LINKEDIN), claim("github", GITHUB)], discrepancies: [], brief: "", ...over });
@@ -251,7 +287,7 @@ describe("the info window", () => {
     const over = { profiles: [claim("github", pages), claim("portfolio", `${pages}/work`)], discrepancies: [conflict(`${pages}/work`), { ...conflict(`${pages}/about`), online_says: "2018" }] };
     expect(await info(over)).toMatch(/Website[\s\S]*Website: “2021 - 2024”[\s\S]*GitHub: “2018”/);
     expect(await html()).toMatch(/href="https:\/\/github\.com\/sam-example"[^>]*aria-label="GitHub"/);
-    expect(await html()).toMatch(/Worth asking about<\/b>/);
+    expect(await html()).toMatch(/Worth asking about: <\/span>/);
   });
 
   it("says when GitHub answers again", async () => {

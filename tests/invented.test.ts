@@ -42,7 +42,7 @@ describe("invented profiles", () => {
       expect(html).toContain("None of it is real.");
       expect(html).not.toContain("data-confirmed");
     }
-    for (const text of ["LinkedIn names an employer from the resume", "fits the resume", "Mocked · None of it is real", "Cobalt Payments", "invoice-review", "Says the same as the resume", "example-org/toolkit"]) expect(match).toContain(text);
+    for (const text of ["LinkedIn names an employer from the resume", "fits the resume", "Mocked · None of it is real", "Cobalt Payments", "invoice-review", "Confirmed: ", "example-org/toolkit"]) expect(match).toContain(text);
     expect(match).not.toContain("Worth asking about");
     for (const text of ["Worth asking about", "payment-ledger", "This is a prototype that is not in use yet"]) expect(difference).toContain(text);
     expect(nothing).toContain("No LinkedIn profile we could confirm");

@@ -1182,11 +1182,11 @@ describe("profile", () => {
   it("distinguishes personal sites from GitHub and leaves missing profiles as placeholders", async () => {
     const website = await profile(205);
     expect(website).toContain("grace-kim.example.com");
-    expect(website).toMatch(/X<small>Not provided/);
-    expect(website).toMatch(/GitHub<small>Not provided/);
+    expect(website).toMatch(/X<\/b><small>Not provided/);
+    expect(website).toMatch(/GitHub<\/b><small>Not provided/);
     const github = await profile(203);
-    expect(github).toMatch(/Website<small>Not provided/);
-    expect(github).toMatch(/GitHub<small>Not checked yet<\/small><small>github.com · from the candidate/);
+    expect(github).toMatch(/Website<\/b><small>Not provided/);
+    expect(github).toMatch(/GitHub<\/b><small>Not checked yet<\/small>.*github.com · from the candidate/);
     // Mocked research proves nothing about a profile.
     expect(github).not.toMatch(/data-confirmed/);
   });
@@ -1209,25 +1209,25 @@ describe("profile", () => {
       result("github", "low", "https://github.com/priya", "The page could not be opened."),
       result("x", "no_match", null, "Only other people were found."),
     ]);
-    expect(await icon("LinkedIn")).toMatch(/data-confirmed="true".*Confirmed · high confidence.*Same employers and school\./);
+    expect(await icon("LinkedIn")).toMatch(/data-confirmed="true".*Very likely theirs.*Same employers and school\./);
     expect(await icon("GitHub")).toMatch(/href="https:\/\/github.com\/priya".*data-confirmed="false".*Not confirmed.*could not be opened/);
     const x = await icon("X");
-    expect(x).toMatch(/aria-disabled="true".*Nothing public found.*Only other people were found\./);
+    expect(x).toMatch(/aria-disabled="true".*No profile found/);
     expect(x).not.toMatch(/href|data-confirmed/);
 
     await save([{ ...result("linkedin", "medium", "https://linkedin.com/in/priya", "Same school."), sections: { experience: "not_visible", education: "agrees" } }]);
-    expect(await icon("LinkedIn")).toMatch(/Experience hidden · Education ✓/);
+    expect(await icon("LinkedIn")).toMatch(/Probably theirs/);
 
     // One of their projects is on the same account.
     await db.query("update applications set portfolio_url = 'https://github.com/Priya/ledger' where id = $1", [id(203)]);
     await save([result("github", "high", "https://github.com/priya", "Same email.")]);
-    expect(await icon("GitHub")).toMatch(/data-confirmed="true".*Confirmed · high confidence/);
+    expect(await icon("GitHub")).toMatch(/data-confirmed="true".*Very likely theirs/);
 
     // Found online only: a confirmed account becomes a link, and a weak match does not.
     await save([result("x", "medium", "https://x.com/priya", "Links to the same site."), result("linkedin", "high", "https://linkedin.com/in/other", "Fits the resume.")]);
     expect(await icon("X")).toMatch(/href="https:\/\/x.com\/priya".*data-confirmed="true".*found online/);
     // The icon opens the page that its findings are about, and names the other one.
-    expect(await icon("LinkedIn")).toMatch(/href="https:\/\/linkedin.com\/in\/other".*data-confirmed="false".*confirmed another page than the candidate gave.*The candidate gave linkedin.com\/in\/Priya/);
+    expect(await icon("LinkedIn")).toMatch(/href="https:\/\/linkedin.com\/in\/other".*data-confirmed="false".*The candidate gave another page: linkedin.com\/in\/Priya/);
     await save([result("x", "low", "https://x.com/someone", "Same name only.")]);
     expect(await icon("X")).toMatch(/aria-disabled="true".*Not confirmed.*Same name only\./);
     // Running or failed research says nothing yet.
@@ -1236,7 +1236,7 @@ describe("profile", () => {
   });
 
   it("shows X and GitHub from the resume, and says where each link came from", async () => {
-    expect(await profile(205)).toMatch(/X<small>Not provided/);
+    expect(await profile(205)).toMatch(/X<\/b><small>Not provided/);
     await db.query(
       `update screenings set result = jsonb_set(result, '{links}', $2::jsonb) where application_id = $1`,
       [id(205), JSON.stringify(["https://x.com/niural/status/1", "https://twitter.com/quietbuilder?s=20", "https://github.com/nightowl42/ledger", "https://github.com/nightowl42"])],
