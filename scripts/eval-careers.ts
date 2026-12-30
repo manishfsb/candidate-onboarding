@@ -6,7 +6,7 @@
  */
 import { NotAResume, readContact, type Contact } from "@/features/portal/contact";
 import { openJobDetails } from "@/features/portal/jobs";
-import { matchRoles, type MatchResult } from "@/features/portal/role-matches";
+import { matchRoles, readFacts, type MatchResult } from "@/features/portal/role-matches";
 import { parseResume, type Resume } from "@/features/screening/resume";
 import { config, isLive } from "@/lib/config";
 import { migrate, openLocal, type Db } from "@/lib/db";
@@ -115,22 +115,25 @@ async function details({ name, resume, expect }: DetailsCase): Promise<Outcome> 
   }
 }
 
-const times: number[] = [];
+const readTimes: number[] = [];
+const compareTimes: number[] = [];
 
 async function matching({ name, resume, first, asks, notGood }: MatchCase, jobs: Awaited<ReturnType<typeof openJobDetails>>): Promise<Outcome> {
   const start = Date.now();
   let result: MatchResult;
   try {
-    result = await matchRoles(resume, jobs);
+    const { facts } = await readFacts(resume, jobs);
+    readTimes.push((Date.now() - start) / 1000);
+    result = await matchRoles(facts, jobs);
+    compareTimes.push((Date.now() - start) / 1000 - readTimes.at(-1)!);
   } catch (error) {
     return { text: `match: ${name}, ${error}`, ok: false };
   }
-  times.push((Date.now() - start) / 1000);
   const rows = result.matches;
   const rightFirst = !first || (first.test(rows[0]?.job.slug ?? "") && rows[0].fit !== "possible");
   const rightLine = !asks || asks.test(rows[0]?.reasons[0].asks ?? "");
   const oversold = notGood && rows.some((row) => row.fit !== "possible" && notGood.test(row.job.slug));
-  const found = rows.map((row) => `${row.fit}: ${row.job.slug}${row.gap ? ` (gap: ${row.gap})` : ""}${row.reasons.map((r) => `\n          asks: ${r.asks}\n          ${r.text}`).join("")}`).join("\n        ") || "no match";
+  const found = rows.map((row) => `${row.fit}: ${row.job.slug}${row.gap ? ` (gap: ${row.gap})` : ""}${row.reasons.map((r) => `\n          asks: ${r.asks}\n          ${r.evidence.join(" | ")}`).join("")}`).join("\n        ") || "no match";
   return { text: `match: ${name}\n        ${found}`, ok: rightFirst && rightLine && !oversold };
 }
 
@@ -156,9 +159,11 @@ async function main() {
   const runs = Array.from({ length: REPEATS }, () => [...DETAILS.map(details), ...MATCHES.map((item) => matching(item, jobs))]);
   const results = await Promise.all(runs.flat());
   for (const { text, ok } of results) console.log(`${ok ? "PASS" : "FAIL"}  ${text}`);
-  times.sort((a, b) => a - b);
   console.log(`${results.filter((result) => result.ok).length} of ${results.length} passed.`);
-  console.log(`Matching took ${times[times.length >> 1]?.toFixed(1)} s in the middle case and ${times.at(-1)?.toFixed(1)} s at most.`);
+  for (const [step, times] of [["Reading a resume", readTimes], ["Comparing it, also for another place,", compareTimes]] as const) {
+    times.sort((a, b) => a - b);
+    console.log(`${step} took ${times[times.length >> 1]?.toFixed(1)} s in the middle case and ${times.at(-1)?.toFixed(1)} s at most.`);
+  }
   console.log(`Cost: about $${spent.toFixed(3)} on ${config.claudeModel}`);
   process.exit(results.every((result) => result.ok) ? 0 : 1);
 }

@@ -8,8 +8,8 @@ export const submissionLimits = {
 
 const attempts = new Map<string, { count: number; expires: number }>();
 
-/** Reading a resume is counted apart from sending the form, so one cannot use up the other. */
-export type Attempt = "submit" | "read";
+/** Reading a resume, comparing it and sending the form are counted apart, so one cannot use up the other. */
+export type Attempt = "submit" | "read" | "compare";
 
 // Count attempts per IP on this server using Vercel's client address.
 export function allowAttempt(headers: Headers, kind: Attempt) {

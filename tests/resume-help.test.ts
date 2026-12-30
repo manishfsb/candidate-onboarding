@@ -1,11 +1,11 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as readDetails } from "@/app/api/resume/details/route";
+import { POST as readForMatches } from "@/app/api/resume/facts/route";
 import { POST as findMatches } from "@/app/api/resume/matches/route";
 import { checkContact } from "@/features/portal/contact";
 import { openJobDetails } from "@/features/portal/jobs";
 import { placesOf } from "@/features/portal/places";
-import { checkMatches, matchRoles, type Fit } from "@/features/portal/role-matches";
-import { keepResume, newResume, resumeSession } from "@/features/portal/resume-session";
+import { checkMatches, matchRoles, readFacts, type Fit, type ResumeFacts } from "@/features/portal/role-matches";
 import { submissionLimits } from "@/features/portal/submission-limits";
 import type { Resume } from "@/features/screening/resume";
 import * as aiAdapter from "@/lib/adapters/ai";
@@ -93,25 +93,6 @@ describe("checking contact details", () => {
   });
 });
 
-describe("the resume that is carried along", () => {
-  const file = (name: string) => new File(["x"], name);
-
-  it("is forgotten as soon as another file is chosen, also when that one cannot be read", () => {
-    keepResume(newResume(), { file: file("taylor.pdf"), contact: { fullName: "Taylor" } });
-    expect(resumeSession().contact).toEqual({ fullName: "Taylor" });
-    newResume();
-    expect(resumeSession()).toEqual({});
-  });
-
-  it("ignores a slow answer about an earlier file", () => {
-    const first = newResume();
-    const second = newResume();
-    keepResume(second, { file: file("casey.pdf"), contact: { fullName: "Casey" } });
-    keepResume(first, { file: file("taylor.pdf"), contact: { fullName: "Taylor" } });
-    expect(resumeSession()).toMatchObject({ file: { name: "casey.pdf" }, contact: { fullName: "Casey" } });
-  });
-});
-
 describe("filling in the form", () => {
   it.each([["PDF", upload(pdf)], ["DOCX", upload(simpleDocx(LINES), "cv.docx", docxMime)]])("reads a %s and saves nothing", async (_, request) => {
     const response = await readDetails(request);
@@ -147,32 +128,65 @@ describe("filling in the form", () => {
 
 describe("matching roles", () => {
   const facts = { Y1: "2 years of work in total, from the job dates", R1: "Analyst at Brightwater (2 years)", S1: "Lists the skill: SQL" };
-  const match = (role: number, evidence: string[], fit: Fit = "strong") => ({ role, fit, gap: null, reasons: [{ asks: "D1", text: "You did this work.", evidence }] });
+  const match = (role: number, evidence: string[], fit: Fit = "strong") => ({ role, fit, gap: null, reasons: [{ asks: "D1", evidence }] });
+  const compare = (facts: unknown, place?: string, headers?: HeadersInit) => {
+    const body = new FormData();
+    body.set("facts", typeof facts === "string" ? facts : JSON.stringify(facts));
+    if (place) body.set("place", place);
+    return findMatches(new Request("http://localhost/api/resume/matches", { method: "POST", body, headers }));
+  };
+  const read = async (): Promise<{ facts: ResumeFacts }> => (await readForMatches(upload(pdf))).json();
 
   it("compares the closest ten roles in full, without the name or contact details", async () => {
-    const response = await findMatches(upload(pdf));
-    const result = await response.json();
-    expect(result).toMatchObject({ compared: 10, open: 33, isMock: true, contact: { email: "taylor@example.com" } });
+    const reading = await read();
+    expect(reading).toMatchObject({ isMock: true, contact: { email: "taylor@example.com" } });
+    expect(JSON.stringify(reading.facts)).not.toMatch(/Taylor|taylor@|010-0142/);
+    const result = await (await compare(reading.facts)).json();
+    expect(result).toMatchObject({ compared: 10, open: 33, isMock: true });
     expect(result.matches).toHaveLength(config.roleMatching.showRoles);
-    const [reading, comparison] = generateObject.mock.calls.map(([input]) => input);
-    expect(reading.prompt).toContain("\n33. ");
+    const [first, comparison] = generateObject.mock.calls.map(([input]) => input);
+    expect(first.prompt).toContain("\n33. ");
     expect(comparison.prompt.match(/"role": /g)).toHaveLength(10);
     expect(comparison.prompt).not.toMatch(/Taylor|taylor@|010-0142/);
     expect(await db.query("select 1 from applications")).toEqual([]);
   });
 
-  it("leaves out roles elsewhere before comparing, when a place is chosen", async () => {
-    const ask = async (place: string) => {
-      const body = new FormData();
-      body.set("resume", new File([new Uint8Array(pdf)], "cv.pdf", { type: "application/pdf" }));
-      body.set("place", place);
-      return (await findMatches(new Request("http://localhost", { method: "POST", body }))).json();
-    };
+  it("compares only roles in the chosen place, without reading the resume again", async () => {
+    const { facts } = await read();
+    const ask = async (place: string) => (await compare(facts, place)).json();
     const us = await ask("United States");
     expect(us).toMatchObject({ compared: 10, open: 12 });
     expect(us.matches.every((match: { job: { location: string } }) => /New York|San Francisco/.test(match.job.location))).toBe(true);
     expect(await ask("India")).toMatchObject({ compared: 5, open: 5 });
     expect(await ask("Atlantis")).toMatchObject({ compared: 0, open: 0, matches: [] });
+    // One read and two comparisons. A place without roles needs no Claude.
+    expect(generateObject).toHaveBeenCalledTimes(3);
+    expect(generateObject.mock.calls.filter(([input]) => input.pdf)).toHaveLength(1);
+  });
+
+  it("refuses facts that are broken or too long, and hides why a comparison failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { facts } = await read();
+    generateObject.mockClear();
+    for (const bad of ["not json", "null", {}, { ...facts, facts: { R1: 5 } }, { ...facts, facts: { R1: "x".repeat(120_000) } }])
+      expect((await compare(bad)).status).toBe(400);
+    expect(generateObject).not.toHaveBeenCalled();
+    generateObject.mockRejectedValueOnce(new Error("secret detail"));
+    const failed = await compare(facts);
+    expect([failed.status, await failed.json()]).toEqual([503, {}]);
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("secret detail");
+  });
+
+  it("limits comparisons apart from reads", async () => {
+    vi.stubEnv("VERCEL", "1");
+    try {
+      const headers = { "x-vercel-forwarded-for": "203.0.113.10" };
+      for (let i = 0; i < submissionLimits.attemptsPerIp; i++) expect((await compare("x", undefined, headers)).status).toBe(400);
+      expect((await compare("x", undefined, headers)).status).toBe(429);
+      expect((await readForMatches(upload(pdf, "cv.pdf", "application/pdf", headers))).status).toBe(200);
+    } finally {
+      vi.stubEnv("VERCEL", "");
+    }
   });
 
   it("reads places from the location of any job", () => {
@@ -183,13 +197,16 @@ describe("matching roles", () => {
     expect(placesOf("Berlin (Hybrid)")).toEqual(["Berlin"]);
   });
 
+  const readAndMatch = async (jobs: Awaited<ReturnType<typeof openJobDetails>>) =>
+    matchRoles((await readFacts({ kind: "pdf", pdf }, jobs)).facts, jobs);
+
   it("compares every role when there are ten or fewer, whatever the shortlist says", async () => {
     const jobs = (await openJobDetails()).slice(0, 4);
     generateObject.mockImplementationOnce(async (input) => {
       const answer = await real.generateObject(input);
       return { ...answer, data: { ...(answer.data as object), shortlist: [] } } as never;
     });
-    expect(await matchRoles({ kind: "pdf", pdf }, jobs)).toMatchObject({ compared: 4, open: 4 });
+    expect(await readAndMatch(jobs)).toMatchObject({ compared: 4, open: 4 });
   });
 
   it("ignores roles that do not exist and returns no match for an empty shortlist", async () => {
@@ -199,9 +216,9 @@ describe("matching roles", () => {
       return { ...answer, data: { ...(answer.data as object), shortlist: numbers } } as never;
     });
     shortlist([0, 99, 2, 2, -1]);
-    expect(await matchRoles({ kind: "pdf", pdf }, jobs)).toMatchObject({ compared: 1 });
+    expect(await readAndMatch(jobs)).toMatchObject({ compared: 1 });
     shortlist([]);
-    expect(await matchRoles({ kind: "pdf", pdf }, jobs)).toMatchObject({ compared: 0, matches: [] });
+    expect(await readAndMatch(jobs)).toMatchObject({ compared: 0, matches: [] });
   });
 
   it("drops repeats, unknown roles and reasons without a real job, project or degree", async () => {
@@ -213,16 +230,9 @@ describe("matching roles", () => {
     ]);
   });
 
-  it("drops a reason with a number that is in neither the resume nor the role", async () => {
-    const [job] = (await openJobDetails()).map((row) => ({ ...row, experience_level: "Any", summary: "Pays 1,200 people." }));
-    const texts = ["You managed a team of 20 engineers.", "Your 2 years at Brightwater fit a role that pays 1200 people."];
-    const answer = { matches: [{ role: 1, fit: "strong" as const, gap: null, reasons: texts.map((text, i) => ({ asks: `D${i + 1}`, text, evidence: ["R1"] })) }] };
-    expect(checkMatches(answer, [job], facts, 2)[0].reasons.map((reason) => reason.text)).toEqual([texts[1]]);
-  });
-
   it("shows the role's own line for each reason, once, and drops lines the role does not have", async () => {
     const [job] = (await openJobDetails()).map((row) => ({ ...row, experience_level: "Any", responsibilities: ["Run payroll", "Write reports"], requirements: ["SQL"] }));
-    const reason = (asks: string) => ({ asks, text: `About ${asks[0]}.`, evidence: ["R1"] });
+    const reason = (asks: string) => ({ asks, evidence: ["R1"] });
     const lines = (...asks: string[]) => checkMatches({ matches: [{ role: 1, fit: "good", gap: null, reasons: asks.map(reason) }] }, [job], facts, 2)[0]?.reasons.map((r) => r.asks);
     expect(lines("D2", "Q1")).toEqual(["Write reports", "SQL"]);
     expect(lines("D9", "Q1", "Q1")).toEqual(["SQL"]);
@@ -231,7 +241,7 @@ describe("matching roles", () => {
 
   it("does not tick a line about years when the job dates are too short for it", async () => {
     const [job] = (await openJobDetails()).map((row) => ({ ...row, experience_level: "6+ years", responsibilities: ["Run payroll"], requirements: ["6+ years of payroll experience"] }));
-    const reasons = ["Q1", "D1"].map((asks) => ({ asks, text: "You ran payroll.", evidence: ["R1"] }));
+    const reasons = ["Q1", "D1"].map((asks) => ({ asks, evidence: ["R1"] }));
     const asked = (years: number) => checkMatches({ matches: [{ role: 1, fit: "good", gap: null, reasons }] }, [job], facts, years)[0].reasons.map((r) => r.asks);
     expect(asked(2)).toEqual(["Run payroll"]);
     expect(asked(7)).toEqual(["6+ years of payroll experience", "Run payroll"]);
