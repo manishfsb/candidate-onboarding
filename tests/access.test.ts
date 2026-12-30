@@ -153,8 +153,8 @@ describe("which addresses need sign-in", () => {
 describe("navigation", () => {
   it("shows applicants nothing about internal tools", () => {
     const html = renderToStaticMarkup(RootLayout({ children: "page" }));
-    expect(html).toContain('href="/careers"');
-    expect(html).toContain("Careers");
+    expect(html).toContain("page");
+    expect(html).not.toMatch(/<header|<nav|<a /);
     expect(html + JSON.stringify(publicMetadata)).not.toMatch(/admin|dashboard|outbox|onboarding|slack/i);
   });
 

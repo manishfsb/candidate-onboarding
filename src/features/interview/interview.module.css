@@ -1,5 +1,4 @@
-/* The interviewer's page uses the dashboard's look without its navigation. The career site's top bar is not for it. */
-:global(body):has(.page) > header { display: none; }
+/* The interviewer's page uses the dashboard's look without its navigation. */
 :global(body) > main:has(.page) { max-width: none; padding: 0; background: #f4f6fa; }
 .page, .panel {
   --ink: #192439; --sub: #606d83; --line: #e0e6ef; --blue: #2d51c8; --navy: #1c2b47; --field: #f2f5fa;
