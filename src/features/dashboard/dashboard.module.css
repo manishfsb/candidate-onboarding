@@ -205,7 +205,7 @@
 }
 .change textarea { display: block; width: 100%; border-radius: 9px; padding: 9px 11px; background: var(--canvas); font-size: 14px; resize: vertical; }
 .change textarea::placeholder { color: #65738a; }
-.change > div { display: flex; gap: 8px; margin-top: 8px; }
+.change > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .change button {
   flex: 1;
   display: inline-flex;
@@ -213,7 +213,7 @@
   justify-content: center;
   gap: 6px;
   min-height: 38px;
-  padding: 7px 12px;
+  padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 9px;
   font-size: 13px;
