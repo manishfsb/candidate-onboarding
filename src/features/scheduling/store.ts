@@ -150,7 +150,7 @@ export async function saveRequests(t: Db, interviewId: string, requests: TimeReq
 export async function flagQuestion(db: Db, interviewId: string, requestId: string, attention: string) {
   await db.tx(async (t) => {
     const i = await lockInterview(t, interviewId);
-    if (!["awaiting_interviewer", "confirmed"].includes(i.status) || i.attention || i.requests.find((r) => r.id === requestId)?.flagged) return;
+    if (!["awaiting_interviewer", "confirmed"].includes(i.status) || openNotices(i).length || i.requests.find((r) => r.id === requestId)?.flagged) return;
     await saveRequests(t, i.id, i.requests.map((r) => (r.id === requestId ? { ...r, flagged: true } : r)));
     await needPerson(t, i.id, attention);
   });
@@ -206,17 +206,26 @@ export function questionOf(i: Pick<Interview, "requests">): { question?: TimeReq
 export const askedWith = (i: Interview) => questionOf(i).question?.text || null;
 
 /** Requests such as captions or a break, in the candidate's words. Only when Claude was sure: otherwise a recruiter reads the note first. */
-export const adjustmentsOf = (i: Pick<Interview, "requests">) =>
-  i.requests.filter((r) => r.from === "candidate" && r.text && r.reading?.kind === "accommodation" && r.reading.confidence === "high" && !r.reading.problem).map((r) => r.text);
+const isAdjustment = (r: TimeRequest) =>
+  Boolean(r.from === "candidate" && r.text && r.reading?.kind === "accommodation" && r.reading.confidence === "high" && !r.reading.problem);
+export const adjustmentsOf = (i: Pick<Interview, "requests">) => i.requests.filter(isAdjustment).map((r) => r.text);
 
 /** Times the interviewer said no to. They are still free on the calendar, so they must be left out. */
 export const refusedTimes = (requests: TimeRequest[]) =>
   requests.filter((r, n) => r.proposed.length && (r.refused_at || requests.slice(n + 1).find((next) => next.from !== "recruiter" && !next.with_booking)?.from === "interviewer"))
     .flatMap((r) => r.proposed);
 
-/** Everything a recruiter has to look at: the current notice and every unanswered message. */
-export const openNotices = (i: Interview) =>
-  [...new Set([i.attention, ...i.requests.map((r) => r.needs_person)])].filter((notice): notice is string => Boolean(notice));
+/**
+ * Everything a recruiter has to look at: the current notice and every unanswered message.
+ * An adjustment for the first round is settled by the booking, because the recruiter holds that interview and gets the
+ * candidate's words in their own emails. In later rounds the recruiter still has to tell the interviewer what to arrange.
+ */
+export function openNotices(i: Pick<Interview, "round" | "status" | "attention" | "requests">): string[] {
+  const settled = i.requests.filter((r) => i.round === 1 && i.status === "confirmed" && isAdjustment(r));
+  const open = i.requests.filter((r) => !settled.includes(r)).map((r) => r.needs_person);
+  const attention = settled.some((r) => r.needs_person === i.attention) ? null : i.attention;
+  return [...new Set([attention, ...open])].filter((notice): notice is string => Boolean(notice));
+}
 
 export async function releaseSlots(t: Db, interviewId: string, statuses: Slot["status"][], except?: string) {
   await t.query(

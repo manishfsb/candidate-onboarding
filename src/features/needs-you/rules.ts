@@ -1,6 +1,6 @@
 import { actionLabel, withoutIds } from "@/features/interview/summary";
 import { deadlines, longDate, offerConfig } from "@/features/offer/config";
-import { interviewType, NO_ANSWER, RETRYING } from "@/features/scheduling/store";
+import { interviewType, NO_ANSWER, openNotices, RETRYING } from "@/features/scheduling/store";
 import { ONBOARDING_CHECKS } from "@/lib/status";
 import { limits } from "./config";
 import type { Facts, InterviewFacts } from "./facts";
@@ -243,12 +243,12 @@ export function findNeeds(p: Facts, now: Date): Need[] {
   }
 }
 
-/** The current notice and every message that nobody has answered. */
+/** The current notice and every message that nobody has answered, each with its time. */
 function noticesOf(i: InterviewFacts): { text: string; at: Date }[] {
-  const found = new Map<string, Date>();
-  for (const r of i.requests) if (r.needs_person) found.set(r.needs_person, new Date(r.at));
-  if (i.attention && !found.has(i.attention)) found.set(i.attention, i.attention_at ?? i.created_at);
-  return [...found].map(([text, at]) => ({ text, at }));
+  return openNotices(i).map((text) => {
+    const message = i.requests.findLast((r) => r.needs_person === text);
+    return { text, at: message ? new Date(message.at) : i.attention_at ?? i.created_at };
+  });
 }
 
 /** What Claude's decision summary suggested. A sample summary counts for nothing. */

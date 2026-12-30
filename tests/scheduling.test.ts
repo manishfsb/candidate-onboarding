@@ -27,7 +27,7 @@ import { approveTime, askForTime, declineTimes, bookByPhone, giveUpTime, keepBoo
 import { heldDays } from "@/features/scheduling/held-days";
 import { looksAgain } from "@/features/scheduling/progress";
 import { settle } from "@/features/scheduling/settle";
-import { findInterview, interviewsOf, needPerson, slotsOf, type Interview } from "@/features/scheduling/store";
+import { findInterview, flagQuestion, interviewsOf, needPerson, slotsOf, type Interview } from "@/features/scheduling/store";
 import { sentFor, stepsOf } from "@/features/scheduling/timeline";
 import { currentName, OTHER_US_ZONES, ROLE_ZONES, zoneLabel, zonePlace, zoneShort } from "@/features/scheduling/zones";
 import postings from "@/lib/db/fixtures/niural-jobs.json";
@@ -1106,7 +1106,21 @@ describe("review findings", () => {
     expect(await current(3)).toMatchObject({ offered_at: expect.any(Date) });
   });
 
-  it.each(["accommodation", "question", "withdraw"])("F4: booking keeps an open %s request", async (kind) => {
+  it("F4: booking settles a request for an adjustment, but not the next warning about the interview", async () => {
+    const i = await offered();
+    claudeSays({ kind: "accommodation", quote: "interpreter" });
+    await asks(i, "I need an interpreter");
+    expect(await panelText(3)).toContain("Needs you");
+    await book(i);
+    const shown = await panelText(3);
+    expect(shown).not.toContain("Needs you");
+    expect(shown).toContain("I need an interpreter");
+    const { id, requests } = await current(3);
+    await flagQuestion(db, id, requests[0].id, "Rachel Stone has not answered the calendar invite.");
+    expect(await panelText(3)).toMatch(/Needs you[\s\S]*Rachel Stone has not answered/);
+  });
+
+  it.each(["question", "withdraw"])("F4: booking keeps an open %s request", async (kind) => {
     const i = await offered();
     claudeSays({ kind, quote: "hello" });
     const asked = await asks(i, "hello");
@@ -1771,7 +1785,7 @@ describe("the text box", () => {
   };
   const localStarts = async (i: Interview) => (await active(i, "awaiting_interviewer")).map((s) => clock(s.starts_at, NPT).minutes / 60);
 
-  it("sends a note together with a suggested time, and a recruiter sees it", async () => {
+  it("sends a note together with a suggested time, and it stays on the profile", async () => {
     const i = await offered();
     claudeSays({ kind: "accommodation", quote: "live captions" });
     await agree(i, undefined, NY, " I need live captions ");
@@ -1781,7 +1795,9 @@ describe("the text box", () => {
     expect(after).toMatchObject({ status: "confirmed", meet_link: expect.any(String), attention: expect.stringMatching(/needs an adjustment/) });
     expect(after.requests).toMatchObject([{ text: "I need live captions", with_booking: true, done: true }, { picked: true, text: "" }]);
     const panel = (await scheduling(3)).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    expect(panel).toMatch(/Needs you\. Priya Nair needs an adjustment.*added a note when choosing times.*I need live captions.*a request for an adjustment/);
+    // The recruiter holds this interview, so nothing waits for anyone. The words stay on the profile.
+    expect(panel).not.toContain("Needs you");
+    expect(panel).toMatch(/added a note when choosing times.*I need live captions.*a request for an adjustment/);
     // A second click does not send it again.
     await approveTime(db, i.interviewer_token, (await active(i, "confirmed"))[0].id);
     expect((await current(3)).requests).toHaveLength(2);
@@ -3235,16 +3251,16 @@ describe("when plans change", () => {
       expect(await statusOf(3)).toBe("in_interview");
     });
 
-    it("keeps a request for an adjustment and a question open, and settles a message about times", async () => {
+    it("keeps a question open, and settles a message about times", async () => {
       const i = await offered();
-      claudeSays({ kind: "accommodation", quote: "captions" });
-      await asks(i, "I need captions");
+      claudeSays({ kind: "question", quote: "captions" });
+      await asks(i, "Are there captions?");
       claudeSays({ kind: "times", quote: "Sunday", ok: [w({ weekdays: ["sun"] })] });
       await asks(i, "Only on Sunday");
       const { on, at } = agreed();
       await bookByPhone(db, i.id, on, at);
       await settle(i.id);
-      expect(await current(3)).toMatchObject({ status: "confirmed", attention: expect.stringMatching(/needs an adjustment/) });
+      expect(await current(3)).toMatchObject({ status: "confirmed", attention: expect.stringMatching(/asked a question/) });
       expect((await current(3)).requests.filter((r) => r.needs_person)).toHaveLength(1);
       await markHandled(i.id);
       expect((await current(3)).attention).toBeNull();

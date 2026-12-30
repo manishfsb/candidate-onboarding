@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import type { Icon } from "@/features/dashboard/icons";
 import { config } from "@/lib/config";
 import type { Db } from "@/lib/db";
-import { offerOf, questionOf, type Interview, type Slot, type TimeRequest } from "./store";
+import { offerOf, openNotices, questionOf, type Interview, type Slot, type TimeRequest } from "./store";
 
 /** What happened while arranging one interview, and what the app does next. */
 
@@ -108,7 +108,7 @@ function nextStep(i: Interview, slots: Slot[], sent: Sent, now: Date): Step | nu
   if (i.status === "confirmed") {
     const booked = slots.find((s) => s.status === "confirmed");
     if (!booked || booked.ends_at <= now) return null;
-    if (lastAsked && inviteDue && !i.attention && inviteDue < lastAsked && inviteDue < booked.starts_at) return needsYou(inviteDue);
+    if (lastAsked && inviteDue && !openNotices(i).length && inviteDue < lastAsked && inviteDue < booked.starts_at) return needsYou(inviteDue);
     return { icon: "video", label: sent.booked_at ? "Interview" : "Interview booked", at: booked.starts_at, end: booked.ends_at };
   }
   if (i.attention) return needsYou();

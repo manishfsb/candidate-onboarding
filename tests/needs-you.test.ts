@@ -66,6 +66,26 @@ describe("who is on the list", () => {
     expect(kinds({ interviews: [interview({ ...soon, candidate_rsvp: "declined", attention: "Ethan Parker declined the calendar invite. Suggested: ask why.", attention_at: ago(1) })] })).toEqual(["you:notice"]);
   });
 
+  it("drops a request for an adjustment once the recruiter's own interview is booked", () => {
+    const text = "Ethan Parker needs an adjustment for the interview. Suggested: agree with them what to arrange before the interview.";
+    const note = (over: object = {}, reading: object = {}) => ({
+      id: "r1", from: "candidate", at: ago(5).toISOString(), text: "I am hard of hearing", done: true, proposed: [], with_booking: true, needs_person: text,
+      reading: { kind: "accommodation", confidence: "high", problem: null, quote: "hard of hearing", limits: null, ...reading }, ...over,
+    }) as unknown as InterviewFacts["requests"][number];
+    const booked = { ...noFeedback, starts_at: ago(-30), ends_at: ago(-31), attention: text, attention_at: ago(5) };
+    const list = (over: Partial<InterviewFacts>) => kinds({ interviews: [interview({ ...booked, requests: [note()], ...over })] });
+    expect(list({})).toEqual([]);
+    // Not booked yet, or the interviewer only knows that something has to be arranged.
+    expect(list({ status: "awaiting_interviewer", starts_at: null, ends_at: null })).toContain("you:notice");
+    expect(list({ round: 2 })).toEqual(["you:notice"]);
+    // Claude was not sure, so nobody was told. The same words in a second message do not hide it.
+    expect(list({ requests: [note({}, { confidence: "low" })] })).toEqual(["you:notice"]);
+    expect(list({ requests: [note(), note({ id: "r2" }, { confidence: "low" })] })).toEqual(["you:notice"]);
+    // Anything else stays.
+    expect(list({ requests: [note({ needs_person: "Ethan Parker asked a question." }, { kind: "question" })], attention: null })).toEqual(["you:notice"]);
+    expect(list({ attention: "Ethan Parker declined the calendar invite." })).toEqual(["you:notice"]);
+  });
+
   it("shows a scheduling notice at once, with its suggestion apart", () => {
     const [need] = findNeeds(person({ interviews: [interview({ ...noFeedback, status: "awaiting_candidate", starts_at: null, ends_at: null, attention: "Ethan Parker asked for a step-free room. Suggested: reply by email", attention_at: ago(1) })] }), now);
     expect(need).toMatchObject({ kind: "notice", text: "Ethan Parker asked for a step-free room.", suggestion: "Reply by email.", section: "scheduling" });
