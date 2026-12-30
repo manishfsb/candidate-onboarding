@@ -1,6 +1,3 @@
-/* The sign-in page has its own logo, so the public header is hidden. */
-:global(body):has(.page) > header { display: none; }
-
 .page {
   --blue: #2f5bea;
   display: flex;

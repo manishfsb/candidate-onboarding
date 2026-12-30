@@ -26,7 +26,6 @@
   margin-bottom: 2px; font-weight: 500; line-height: 1.36;
 }
 .rail a > svg { color: var(--sub); }
-.away { display: grid; margin-left: auto; color: var(--sub); }
 .rail nav [aria-current="page"] { color: var(--blue); background: var(--tint); font-weight: 600; }
 .rail [aria-current="page"] > svg { color: inherit; }
 .jobHeading {
@@ -60,7 +59,7 @@
 .logOut svg { color: var(--sub); }
 @media(min-width: 901px) {
   .rail[data-folded=true] { width: 70px; }
-  .rail[data-folded=true] :is(.jobHeading h2,.account strong,.account span,.find,.away,.jobList b,nav a>span:last-of-type,.logOut span) { display: none; }
+  .rail[data-folded=true] :is(.jobHeading h2,.account strong,.account span,.find,.jobList b,nav a>span:last-of-type,.logOut span) { display: none; }
   .rail[data-folded=true] :is(a,.account,.jobHeading,.logOut button) { justify-content: center; padding-inline: 0; }
   .rail[data-folded=true] .account button { margin: auto; }
   .rail[data-folded=true] .jobToggle { justify-content: center; width: 32px; }

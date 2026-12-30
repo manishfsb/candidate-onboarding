@@ -156,7 +156,6 @@
 @media print {
   .tools, .pages { display: none; }
   .printOnly { display: block; }
-  :global(body):has(.portal) > header { display: none; }
   .columns { display: block; }
   .portal .paper, .card { border: none; box-shadow: none; padding: 10px 0; }
   .card { break-inside: avoid; }

@@ -1,5 +1,3 @@
-/* These pages stand alone. The career site's top bar is not for them. */
-:global(body):has(.page, .scheduler) > header { display: none; }
 .page { max-width: 600px; margin: 0 auto; color: #171631; font-size: 15px; line-height: 1.55; }
 .page h1:focus { outline: none; }
 .page h1 { font-size: 26px; font-weight: 650; letter-spacing: -.02em; line-height: 1.25; }

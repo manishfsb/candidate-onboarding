@@ -8,45 +8,6 @@
   outline-offset: 4px;
 }
 
-/* The shared header stays in place. Limit public navigation styles to portal pages. */
-:global(body):has(.portal) > header {
-  border-color: #e5e9f1;
-
-  nav {
-    align-items: center;
-    justify-content: space-between;
-    padding-block: 1rem;
-    color: #475569;
-    font-weight: 500;
-  }
-
-  a {
-    display: inline-flex;
-    align-items: center;
-    gap: .5rem;
-    min-height: 2.5rem;
-  }
-
-  a:first-child {
-    color: #14213b;
-    font-weight: 700;
-    font-size: 1.25rem;
-    letter-spacing: -.04em;
-  }
-
-  a:first-child::before {
-    content: "";
-    width: 1.8rem;
-    height: 1.8rem;
-    background: #315ce4;
-    clip-path: polygon(0 25%, 100% 3%, 68% 92%, 42% 67%, 25% 80%, 26% 52%, 84% 15%, 24% 43%);
-  }
-
-  a:hover {
-    color: #284fc7;
-  }
-}
-
 .banner {
   position: relative;
   display: flex;

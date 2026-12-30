@@ -1,5 +1,3 @@
-/* Only replace the shared public shell while an admin route is mounted. */
-:global(body):has(.shell) > header { display: none; }
 :global(body) > main:has(.shell) { max-width: none; padding: 0; }
 .shell {
   --ink: #192439;
