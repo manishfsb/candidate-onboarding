@@ -50,44 +50,60 @@ export async function researchApplication(applicationId: string): Promise<Outcom
  * at once, and returns the slow part to pass to `after()` from next/server. Returns null if there is
  * nothing to do. Call it outside `db.tx()`. It never throws.
  */
-export async function beginResearch(
-  applicationId: string,
-  { onlyIfShortlisted = false } = {},
-): Promise<(() => Promise<Outcome>) | null> {
+export async function beginResearch(applicationId: string): Promise<(() => Promise<Outcome>) | null> {
   try {
     const db = await getDb();
-    const rowId = await claim(db, applicationId, onlyIfShortlisted);
-    return rowId === null ? null : () => finish(db, applicationId, rowId);
+    const rowId = await claim(db, applicationId, false);
+    return rowId === null ? null : () => finish(db, applicationId, rowId, false);
   } catch (error) {
     console.error(`Research could not start for ${applicationId}: ${error instanceof Error ? error.message : error}`);
     return null;
   }
 }
 
+/** Shortlisted lately, and research never started or stopped midway once. Research that failed waits for a person. */
+const MISSED = `from applications a
+  join lateral (select max(created_at) as at from status_history
+                where application_id = a.id and from_status = 'screened' and to_status = 'shortlisted') h on true
+  join lateral (select count(*)::int as runs,
+                       bool_and(result->>'state' is not distinct from 'running'
+                                and created_at < now() - make_interval(mins => $1)) as stopped
+                from research_profiles where application_id = a.id) r on true
+  where a.status = 'shortlisted' and h.at > now() - make_interval(days => $2)
+    and exists (select 1 from screenings where application_id = a.id)
+    and (r.runs = 0 or r.runs = 1 and r.stopped)`;
+
+/** Everyone the timed check will research, now or in one of its next runs. */
+export async function missedResearch(db: Db): Promise<string[]> {
+  const people = await db.query<{ id: string }>(`select a.id ${MISSED}`, [STUCK_AFTER_MINUTES, CATCH_UP_DAYS]);
+  return people.map(({ id }) => id);
+}
+
 /**
- * For a timed job. Finds people who were shortlisted without research, however that happened, and research
- * that stopped midway, which is tried once more. Failed research waits for a person. Returns the slow part
- * of each one it claimed. It never throws, and running it twice at once starts nothing twice.
+ * For a timed job. Claims people who were shortlisted without research, however that happened, and returns
+ * the slow part of each one. It never throws, and never waits for someone who is being changed right now:
+ * the next run takes them. Runs that overlap share the same few places.
  */
 export async function beginMissedResearch(): Promise<(() => Promise<Outcome>)[]> {
   try {
     const db = await getDb();
-    const people = await db.query<{ id: string }>(
-      `select a.id from applications a
-       join lateral (select max(created_at) as at from status_history
-                     where application_id = a.id and from_status = 'screened' and to_status = 'shortlisted') h on true
-       left join lateral (select count(*)::int as runs,
-                                 bool_and(result->>'state' is not distinct from 'running'
-                                          and created_at < now() - make_interval(mins => $1)) as stopped
-                          from research_profiles where application_id = a.id) r on true
-       where a.status = 'shortlisted' and h.at > now() - make_interval(days => $2)
-         and exists (select 1 from screenings where application_id = a.id)
-         and (r.runs = 0 or r.runs = 1 and r.stopped)
-       order by h.at limit $3`,
-      [STUCK_AFTER_MINUTES, CATCH_UP_DAYS, CATCH_UP_AT_ONCE],
-    );
-    const started = await Promise.all(people.map(({ id }) => beginResearch(id, { onlyIfShortlisted: true })));
-    return started.filter((run) => run !== null);
+    const claimed = await db.tx(async (t) => {
+      const [{ mine }] = await t.query<{ mine: boolean }>("select pg_try_advisory_xact_lock(7243) as mine");
+      if (!mine) return [];
+      const [{ busy }] = await t.query<{ busy: number }>(
+        `select count(*)::int as busy from research_profiles
+         where result->>'state' = 'running' and created_at >= now() - make_interval(mins => $1)`, [STUCK_AFTER_MINUTES]);
+      if (busy >= CATCH_UP_AT_ONCE) return [];
+      const limits = [STUCK_AFTER_MINUTES, CATCH_UP_DAYS];
+      const people = await t.query<{ id: string }>(
+        `select a.id ${MISSED} order by h.at limit $3 for update of a skip locked`, [...limits, CATCH_UP_AT_ONCE - busy]);
+      // Asked again now that they are locked: another run may have finished between looking and locking.
+      return t.query<{ id: number; application_id: string }>(
+        `insert into research_profiles (application_id, result, model)
+         select a.id, $4::jsonb, 'none' ${MISSED} and a.id = any($3::uuid[]) returning id, application_id`,
+        [...limits, people.map(({ id }) => id), JSON.stringify(unfinished("running"))]);
+    });
+    return claimed.map((row) => () => finish(db, row.application_id, row.id, true));
   } catch (error) {
     console.error(`Could not look for missed research: ${error instanceof Error ? error.message : error}`);
     return [];
@@ -107,12 +123,18 @@ export async function runResearch(
     console.error(`Research could not start for ${applicationId}: ${error instanceof Error ? error.message : error}`);
     return "failed";
   }
-  return rowId === null ? "skipped" : finish(db, applicationId, rowId);
+  return rowId === null ? "skipped" : finish(db, applicationId, rowId, onlyIfShortlisted);
 }
 
-async function finish(db: Db, applicationId: string, rowId: number): Promise<Outcome> {
+async function finish(db: Db, applicationId: string, rowId: number, automatic: boolean): Promise<Outcome> {
   try {
-    const { result, model, isMock } = await research(await loadSubject(db, applicationId));
+    const subject = await loadSubject(db, applicationId);
+    // They may have left since the work was claimed. Nothing about them is sent to Claude then.
+    if (OUT.includes(subject.status) || (automatic && !["shortlisted", "in_interview"].includes(subject.status))) {
+      await db.query("delete from research_profiles where id = $1", [rowId]);
+      return "skipped";
+    }
+    const { result, model, isMock } = await research(subject);
     await save(db, rowId, result, model, isMock);
     return "done";
   } catch (raw) {

@@ -36,7 +36,7 @@ In a PDF the text is taken out in place, so the file keeps its size. If the file
 
 ## Research
 
-Research starts by itself when a candidate is shortlisted, by AI or by a person. A timed check also starts it for anyone shortlisted in the last 2 days who has none, such as after a script moved them, and tries once more if the server stopped midway. It takes 2 people at a time. "Research now" on the profile starts it for any other screened candidate who is not rejected. Finished research is kept and not repeated.
+Research starts by itself when a candidate is shortlisted, by AI or by a person. A timed check also starts it for anyone shortlisted in the last 2 days who has none, such as after a script moved them, and tries once more if the server stopped midway. At most 2 of these searches run at a time. "Research now" on the profile starts it for any other screened candidate who is not rejected. Finished research is kept and not repeated.
 
 1. **Collect links.** Links come from the application and the resume. Usernames are completed to full addresses. GitHub's API gives the owner's name, employer, website and X account. GitHub and X also say if an account does not exist, and the panel then shows that the link leads nowhere. LinkedIn answers the same for real and made-up profiles, so a LinkedIn link can only be checked by searching.
 2. **Search.** Claude uses web search and page reading to look for LinkedIn, X, and GitHub or portfolio pages, and compares them with the resume.

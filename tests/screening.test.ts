@@ -12,7 +12,7 @@ import { recalculate } from "@/features/screening/recalculate";
 import { loadFacts } from "@/features/needs-you/facts";
 import { findNeeds } from "@/features/needs-you/rules";
 import { asksForYears, experienceWarning, highestLevelForYears, measureExperience } from "@/features/screening/experience";
-import { BRIEF_SYSTEM, checkResearch, joinBrief, webUrl } from "@/features/screening/research";
+import { BRIEF_SYSTEM, checkResearch, joinBrief, missedResearch, webUrl } from "@/features/screening/research";
 import { parseResume } from "@/features/screening/resume";
 import { computeScore, criteriaFor, heldAtCap, MAIN_WORK, middleLevel, pointsLost, scoreOf, shortName, waysToPass, type Level } from "@/features/screening/rubric";
 import { extractFacts, factsForScoring, fingerprint, RATING_RUNS, pickSkills, relevantSkills, resumeLinks, scoreResume, SKILLS_SYSTEM, SUMMARY_SYSTEM, type Facts } from "@/features/screening/score";
@@ -1076,7 +1076,10 @@ describe("research that nobody started", () => {
     "insert into research_profiles (application_id, result, model) values ($1, $2, 'none')",
     [id, JSON.stringify({ profiles: [], discrepancies: [], brief: "Running", state: "running" })],
   );
-  beforeEach(catchUp);
+  beforeEach(async () => {
+    await db.query("update research_profiles set created_at = now() - interval '1 hour' where result->>'state' = 'running'");
+    await catchUp();
+  });
 
   it("starts for someone a script moved to Shortlisted, once, even when two checks overlap", async () => {
     const id = await shortlisted();
@@ -1094,13 +1097,41 @@ describe("research that nobody started", () => {
     const call = (secret: string) => cron(new Request("http://x", { method: "POST", headers: { authorization: `Bearer ${secret}` } }));
     after.mockClear();
     expect((await call("wrong")).status).toBe(401);
+    expect(after).not.toHaveBeenCalled();
+    for (const time of [0, 1]) {
+      expect((await call("test-secret")).status).toBe(200);
+      await after.mock.calls[time][0];
+      expect(await researchOf(id)).toEqual(["done"]);
+    }
+  });
+
+  it("does not hold up the scheduling while it looks for people", async () => {
+    vi.stubEnv("CRON_SECRET", "test-secret");
+    const store = globalThis as unknown as { __db: Promise<Db> };
+    let release = () => {};
+    const blocked = new Promise<void>((resolve) => (release = resolve));
+    // Only the research check opens a transaction here, because no interview is waiting.
+    store.__db = Promise.resolve({ query: async () => [], tx: async () => { await blocked; return []; } } as unknown as Db);
+    after.mockClear();
+    try {
+      const answer = await cron(new Request("http://x", { method: "POST", headers: { authorization: "Bearer test-secret" } }));
+      expect(answer.status).toBe(200);
+      release();
+      await after.mock.calls[0][0];
+    } finally {
+      release();
+      store.__db = Promise.resolve(db);
+    }
+  });
+
+  it.each(["withdrawn", "rejected", "screened"] as const)("sends nothing to Claude when someone is %s before it starts", async (to) => {
+    const id = await shortlisted();
+    const [run] = await beginMissedResearch();
+    await transition(db, { applicationId: id, to, actor: human, reason: "Changed" });
+    generateText.mockClear();
+    expect(await run()).toBe("skipped");
+    expect(generateText).not.toHaveBeenCalled();
     expect(await researchOf(id)).toEqual([]);
-    expect((await call("test-secret")).status).toBe(200);
-    expect(after).toHaveBeenCalledTimes(1);
-    await after.mock.calls[0][0];
-    expect(await researchOf(id)).toEqual(["done"]);
-    expect((await call("test-secret")).status).toBe(200);
-    expect(after).toHaveBeenCalledTimes(1);
   });
 
   it("leaves people alone who are not shortlisted, were shortlisted long ago, or moved on", async () => {
@@ -1135,10 +1166,46 @@ describe("research that nobody started", () => {
     expect(await beginMissedResearch()).toEqual([]);
   });
 
-  it("takes two people at a time", async () => {
+  it("runs two at a time, also when checks overlap", async () => {
     for (let n = 0; n < 3; n++) await shortlisted();
-    expect(await beginMissedResearch()).toHaveLength(2);
+    const runs = (await Promise.all([beginMissedResearch(), beginMissedResearch()])).flat();
+    expect(runs).toHaveLength(2);
+    expect(await beginMissedResearch()).toEqual([]);
+    await runs[0]();
     expect(await beginMissedResearch()).toHaveLength(1);
+  });
+
+  it("does not claim someone whose research failed between looking and locking", async () => {
+    const id = await shortlisted();
+    const store = globalThis as unknown as { __db: Promise<Db> };
+    // Another run fails right after this one has chosen the person.
+    store.__db = Promise.resolve({ ...db, tx: (fn) => db.tx((t) => fn({ ...t, query: async <T>(sql: string, params?: unknown[]) => {
+      const rows = await t.query<T>(sql, params);
+      if (sql.includes("skip locked")) await t.query("insert into research_profiles (application_id, result, model) values ($1, $2, 'none')",
+        [id, JSON.stringify({ profiles: [], discrepancies: [], brief: "Failed", state: "failed" })]);
+      return rows;
+    } })) } as Db);
+    try {
+      expect(await beginMissedResearch()).toEqual([]);
+    } finally {
+      store.__db = Promise.resolve(db);
+    }
+    expect(await researchOf(id)).toEqual(["failed"]);
+  });
+
+  it("starts for someone the recalculation shortlisted", async () => {
+    const id = await newApplication();
+    answers(facts(), assessment(60));
+    await startScreening(id);
+    await db.query("update jobs set shortlist_threshold = 60 where id = $1", [JOB_ID]);
+    try {
+      expect(await recalculate(db, id)).toBe("shortlisted");
+    } finally {
+      await db.query("update jobs set shortlist_threshold = 75 where id = $1", [JOB_ID]);
+    }
+    expect(await missedResearch(db)).toEqual([id]);
+    expect(await beginMissedResearch()).toHaveLength(1);
+    expect(await missedResearch(db)).toEqual([]);
   });
 
   it("never throws when the database cannot be reached", async () => {
