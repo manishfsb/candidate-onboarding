@@ -2,9 +2,10 @@ import { Avatar } from "@/features/dashboard/icons";
 import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { config } from "@/lib/config";
 import { approve, decline, moveBooked, offerOthers } from "./actions";
-import { outsideHours } from "./availability";
+import { closestFirst, outsideHours } from "./availability";
 import { ChooseForm } from "./choose-form";
 import { addDays, clock, roomFor, weekAfter } from "./clock";
+import { outsideNote } from "./emails";
 import { isInvited, isPlaced } from "./events";
 import { MessageForm, PickForm } from "./forms";
 import { giveUpProblem } from "./move";
@@ -146,29 +147,33 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
         <h1>{options.length === 1 ? "Can you make this time?" : "Which time suits you?"}</h1>
         <p className={s.intro}>
           {interviewType(i.round)} with {i.candidate_name} for the {i.job_title} role. {options.length === 1 ? "This time is" : "These times are"} held on your calendar.
-          {options.some((slot) => outsideHours(slot.starts_at, zone)) && " Some are outside 9 AM to 5 PM, because of the time difference."}
+          {options.some((slot) => outsideHours(slot.starts_at, zone)) && ` ${outsideNote(i, options.map((slot) => slot.starts_at))}`}
           {taken > 0 && ` ${others}`}
         </p>
         {message && <blockquote className={s.quote}>{message}</blockquote>}
         {prepare}
         <div className={s.section}>
           <PickForm action={approve.bind(null, i.interviewer_token)} label="Confirm and send the invite" fallbackZone={zone}
-            options={options.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString(), end: slot.ends_at.toISOString() }))} />
+            options={closestFirst(options, (slot) => slot.starts_at, zone).map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString(), end: slot.ends_at.toISOString() }))} />
         </div>
         <p className={s.divided}>None of these work? <a href="?other=1">Choose times that suit you</a></p>
       </div>
     );
 
+  // The calendar below only shows working hours, and those do not suit the candidate.
+  const outside = question.proposed.some((at) => outsideHours(new Date(at), zone));
+  const words = outside ? { ...WORDS, placeholder: "For example: any evening until 8 PM, or Tuesday at 7 PM." } : WORDS;
   const answer = i.requests.findLast((r) => r.from === "interviewer");
   const unclear = answer && i.requests.indexOf(answer) > i.requests.indexOf(question);
   const status = (
     <p role="status" className={s.notice}>
       {unclear ? "We could not tell from your message which free times you can make. Please choose them on the calendar. A recruiter knows about it too."
+        : options.length && outside ? `No free time from 9 AM to 5 PM suits ${i.candidate_name}. If you can do other hours, write them in the box. ${i.candidate_name} then gets the times that are free and chooses one.`
         : options.length ? `${i.candidate_name} gets your times by email and chooses one.`
         : `${taken ? `Something else is on your calendar at the times ${i.candidate_name} chose.` : `It is too late for the times ${i.candidate_name} chose.`} Please choose others.`}
     </p>
   );
-  const box = { ...WORDS, action: decline.bind(null, i.interviewer_token), maxLength: MAX_MESSAGE, draft: unclear ? answer.text : "", after: answer?.id ?? "", seen: seen.join(",") };
+  const box = { ...words, action: decline.bind(null, i.interviewer_token), maxLength: MAX_MESSAGE, draft: unclear ? answer.text : "", after: answer?.id ?? "", seen: seen.join(",") };
   if (!soon.length && !later.length)
     return (
       <div className={s.page}>
@@ -176,7 +181,7 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
         <p className={s.intro}>{interviewType(i.round)} with {i.candidate_name} for the {i.job_title} role.</p>
         <p role="status" className={s.notice}>{noTimes}{free ? "" : ", or write to us below."}</p>
         <div className={s.divided}>
-          <MessageForm {...WORDS} action={box.action} label="Send" required seen={seen} fallbackZone={zone} maxLength={MAX_MESSAGE} />
+          <MessageForm {...words} action={box.action} label="Send" required seen={seen} fallbackZone={zone} maxLength={MAX_MESSAGE} />
         </div>
       </div>
     );

@@ -1,6 +1,6 @@
 import { joinLink } from "@/features/interview/join";
 import { config, isLive } from "@/lib/config";
-import { clocksDiffer, formatTime, formatToday, outsideHours } from "./availability";
+import { closestFirst, clocksDiffer, formatTime, formatToday, outsideHours } from "./availability";
 import { adjustmentsOf, interviewType, offerOf, type Interview, type TimeRequest } from "./store";
 import { zonePlace } from "./zones";
 
@@ -145,6 +145,14 @@ export function soonEmail(i: Interview, at: Date, who: "candidate" | "interviewe
   });
 }
 
+/** Why the interviewer is asked about an evening or an early morning. Their calendar says little about those hours. */
+export function outsideNote(i: Interview, times: Date[]): string {
+  const theirs = i.candidate_timezone ?? i.interviewer_timezone;
+  const which = times.length === 1 ? "This is" : times.every((t) => outsideHours(t, i.interviewer_timezone)) ? "These are" : "Some of these are";
+  const why = clocksDiffer(theirs, i.interviewer_timezone) ? `of the time difference with ${zonePlace(theirs)}` : `no free time in those hours suits ${i.candidate_name}`;
+  return `${which} outside 9 AM to 5 PM, because ${why}.${times.length > 1 ? " The first one is closest to those hours." : ""}`;
+}
+
 /** `quote` = what the candidate wrote, when the times come from their message. `toRecruiter` = see `adjustmentLines`. `reminder` = they did not answer the first email. */
 export function approvalEmail(i: Interview, times: Date[], quote: string | null, toRecruiter: boolean, reminder = false) {
   const one = times.length === 1;
@@ -157,12 +165,12 @@ export function approvalEmail(i: Interview, times: Date[], quote: string | null,
         : `${i.candidate_name} can do ${one ? "this time" : "any of these times"} for the ${i.job_title} ${roundName(i)}, ${minutes} minutes on video.`,
     ],
     quote: quote ?? undefined,
-    times: times.map((t) => formatTime(t, i.interviewer_timezone)),
+    times: closestFirst(times, (t) => t, i.interviewer_timezone).map((t) => formatTime(t, i.interviewer_timezone)),
     button: { label: one ? "Confirm or suggest others" : "Confirm one or suggest others", url: interviewerLink(i) },
     after: [
       ...adjustmentLines(i, toRecruiter),
       ...(times.some((t) => outsideHours(t, i.interviewer_timezone))
-        ? [`Some of these are outside 9 AM to 5 PM, because of the time difference with ${zonePlace(i.candidate_timezone ?? i.interviewer_timezone)}. Suggest others if that does not suit you.`] : []),
+        ? [`${outsideNote(i, times)} Suggest others if that does not suit you.`] : []),
       `${one ? "It is" : "They are"} held on your calendar until you answer. Confirming one sends the invite to both of you${one ? "" : " and frees the rest"}. If none work, choose times that do on the same page.`,
     ],
   });

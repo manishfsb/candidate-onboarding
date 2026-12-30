@@ -17,8 +17,8 @@ export const HOURS = {
   step: 30,
   requestStep: START_STEP,
   /**
-   * Searched only when someone in another time zone asks for a time and nothing in working hours
-   * suits them. The interviewer always has to approve these.
+   * Searched only when someone names hours and nothing in working hours suits them. An empty calendar
+   * says little about an evening, so the interviewer always has to approve these.
    */
   wide: { start: 7 * 60, end: 22 * 60 },
   /** A candidate may ask for a later date than the first options cover. */
@@ -155,6 +155,15 @@ export const clocksDiffer = (a: string, b: string, at = new Date()) => clock(at,
 export function outsideHours(start: Date, timezone: string): boolean {
   const { minutes } = clock(start, timezone);
   return minutes < HOURS.start || minutes + config.scheduling.slotMinutes > HOURS.end;
+}
+
+/** Those closest to the interviewer's working hours first, then the earliest. Inside working hours that is simply the earliest first. */
+export function closestFirst<T>(items: T[], at: (item: T) => Date, timezone: string): T[] {
+  const away = (item: T) => {
+    const { minutes } = clock(at(item), timezone);
+    return Math.max(0, HOURS.start - minutes, minutes + config.scheduling.slotMinutes - HOURS.end);
+  };
+  return items.toSorted((a, b) => away(a) - away(b) || at(a).getTime() - at(b).getTime());
 }
 
 /**

@@ -18,8 +18,14 @@ import s from "./scheduling.module.css";
 
 const BOX = {
   title: "Something else?",
-  hint: "Tell us if you need an adjustment for the interview, such as captions or a break, or if no time suits your time zone.",
-  placeholder: "For example: I need live captions. Or: I'm in Kathmandu and can do 7 to 9 AM on weekdays.",
+  hint: "If no time works for you, write three that do, also early or in the evening. We then ask your interviewer. Also tell us if you need an adjustment, such as captions or a break.",
+  placeholder: "For example: Tuesday 6 PM, Wednesday 7 PM or Thursday 6:30 PM. Or: I need live captions.",
+};
+
+/** With a booking, a message goes to the recruiter, so nothing here promises that the interviewer is asked. */
+const BOOKED_BOX = {
+  hint: "Tell us if you need an adjustment for the interview, such as captions or a break, or if no time suits you. A recruiter reads it.",
+  placeholder: "For example: I need live captions.",
 };
 
 /** What they wrote stays on the page until it is answered. */
@@ -114,7 +120,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
       return (
         <ChooseForm {...form} mode="move" least={1} most={1} back="Close and keep your current time" suggested={[]} booked={{ start: booked.starts_at.toISOString(), week: week(booked.starts_at) }}
           status={<p role="status" className={s.notice}>Your interview is booked for {time}. It stays booked until you have a new time. <a href="?">Keep this time</a></p>}
-          box={forRecruiter || unread ? null : box}>
+          box={forRecruiter || unread ? null : { ...box, ...BOOKED_BOX }}>
           {forRecruiter && <Sent text={forRecruiter.text} byRecruiter />}
         </ChooseForm>
       );

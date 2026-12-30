@@ -1,7 +1,7 @@
 import type { TimeRange } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
 import type { Db } from "@/lib/db";
-import { allowed, awake, clocksDiffer, formatTime, HOURS, hoursFromNow, overlaps, timeAt } from "./availability";
+import { allowed, awake, clocksDiffer, formatTime, HOURS, hoursFromNow, outsideHours, overlaps, timeAt } from "./availability";
 import { findTimes, holdTimes } from "./holds";
 import { makeOffer } from "./offered";
 import { readMessage, type Kind, type Reading } from "./reading";
@@ -88,20 +88,25 @@ async function answer(db: Db, i: Interview, request: TimeRequest): Promise<void>
   // "I'm away on Thursday" is no yes to the other days, and these times are booked without asking them again.
   if (request.from === "interviewer" && !own?.ok.length) return toPerson(UNSURE_LIMIT, found);
   const { noticeHours, offerNoticeHours } = config.scheduling;
-  const search = async (hours?: typeof HOURS.wide) =>
-    (await findTimes(i, HOURS.requestDays, limits, HOURS.requestStep, hours, request.from === "candidate" ? noticeHours : offerNoticeHours))
+  const search = async (hours?: typeof HOURS.wide, within = limits) =>
+    (await findTimes(i, HOURS.requestDays, within, HOURS.requestStep, hours, request.from === "candidate" ? noticeHours : offerNoticeHours))
       .filter((time) => !refused.some((r) => overlaps(r, time)));
   let times = await search();
   if (request.from === "interviewer") {
     // Only when they named such hours themselves: "after 6 PM" is outside working hours.
     if (!times.length) times = await search(HOURS.wide);
+    // The candidate named evenings and the interviewer can do others. The candidate has not seen those: the calendar only shows working hours.
+    if (!times.length && theirs && questionOf(i).question!.proposed.some((at) => outsideHours(new Date(at), i.interviewer_timezone)))
+      times = (await search(HOURS.wide, [own!, { ...theirs, ok: [] }, awake(theirs)])).filter((time) => outsideHours(time.start, i.interviewer_timezone));
     return offerMatching(db, i, current, times);
   }
   // Suggested times that fit are asked about first. They are held, so the search above left them out.
   const fitting = (await slotsOf(db, i.id)).filter(
     (s) => s.status === "held" && s.starts_at >= hoursFromNow(noticeHours) && limits.every((l) => allowed({ start: s.starts_at, end: s.ends_at }, l)));
-  // 8 AM in Nepal is the evening in New York. The interviewer sees that and can say no.
-  if (!times.length && !fitting.length && theirs && clocksDiffer(theirs.timezone, i.interviewer_timezone)) times = await search(HOURS.wide);
+  // "After 6 PM", or 8 AM in Nepal, which is the evening in New York. The interviewer sees that and can say no.
+  // Someone in the same time zone has to name hours: "any day next week" is no wish for an evening.
+  const namedHours = theirs?.ok.some((w) => w.start || w.end);
+  if (!times.length && !fitting.length && theirs && (namedHours || clocksDiffer(theirs.timezone, i.interviewer_timezone))) times = await search(HOURS.wide);
   await propose(db, i, current, times, fitting.slice(0, config.scheduling.maxChoices).map((s) => s.id));
 }
 
