@@ -8,8 +8,8 @@ import { githubNow, researchNow, screenNow } from "./actions";
 import { AutoRefresh } from "./auto-refresh";
 import { experienceWarning } from "./experience";
 import { addedAccount, canReadGithub, mayResearch, resumeBrief, STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
-import { Evidence } from "./online-findings";
-import { differencesOf, onlineSummary } from "./online-summary";
+import { Checklist } from "./online-findings";
+import { onlineChecks } from "./online-summary";
 import { RunButton } from "./run-button";
 import { readSharedWork, type SharedWork } from "./shared-work";
 import { heldAtCap, isOptional, MAIN_WORK, MISSING_REQUIREMENT_CAP, pointsLost, scoreOf, shortName, waysToPass, type Level } from "./rubric";
@@ -273,11 +273,11 @@ function Rows({ items, lost, reasons }: RowsProps) {
 
 type State = "none" | "running" | "stopped" | "failed" | "done";
 
-/** The info icon next to the name: a short, honest summary of the search. What was found on each site is on its own icon. */
+/** The info icon next to the name: what the search confirmed, what it could not, and why. The details of each site are on its icon. */
 export async function ResearchPanel({ applicationId }: { applicationId: string }) {
   const db = await getDb();
-  const [application] = await db.query<{ screened: boolean; status: string; shared_work: unknown; linkedin_url: string | null; portfolio_url: string | null; screening: StoredScreening | null }>(
-    `select status, shared_work, linkedin_url, portfolio_url,
+  const [application] = await db.query<{ screened: boolean; status: string; shared_work: unknown; screening: StoredScreening | null }>(
+    `select status, shared_work,
             (select result from screenings where application_id = a.id order by id desc limit 1) as screening,
             exists (select 1 from screenings where application_id = a.id) as screened
      from applications a where id = $1`,
@@ -295,10 +295,9 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
   const state: State = !row ? "none" : saved === "failed" ? "failed" : saved !== "running" ? "done" : row.stuck ? "stopped" : "running";
   // A plain mock looked at nothing. Invented profiles play a search that found something or nothing.
   const searched = state === "done" && (!row!.is_mock || Boolean(row!.result.invented));
-  const asks = searched ? differencesOf(row!.result).length : 0;
+  const checks = searched ? onlineChecks(row!.result, { employers: application?.screening?.employers ?? [], education: application?.screening?.education ?? [] }) : [];
+  const asks = checks.some(({ mark }) => mark === "ask");
   const id = `research-${applicationId}`;
-  // The same order as the icons: what the candidate typed comes before the resume.
-  const given = [application?.linkedin_url, application?.portfolio_url, ...(application?.screening?.links ?? [])].filter((url): url is string => Boolean(url));
   return (
     <>
       <button type="button" className={s.info} popoverTarget={id} aria-label="Online research" title="Online research"
@@ -317,8 +316,7 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
         {state === "failed" && <p>Research did not finish, so there are no findings to show. The score is not affected. {emailHider([])(row?.result.error ?? "")}</p>}
         {state === "done" && !searched && <p>No search was run, because this is a mock.</p>}
         {searched && row!.result.invented && <p>Invented for the demo. None of it is real.</p>}
-        {searched && <p>{emailHider([])(onlineSummary(row!.result).join(" "))}</p>}
-        {searched && <Evidence result={row!.result} given={given} />}
+        {searched && <Checklist checks={checks} />}
         {searched && row!.result.github?.problem?.until && <p>GitHub answers again at <LocalTime at={new Date(row!.result.github.problem.until)} />.</p>}
         {shared && <FromCandidate work={shared} />}
         {allowed && state === "done" && !row!.is_mock && (canReadGithub(row!.result) || addedAccount(row!.result, shared?.links)) && (

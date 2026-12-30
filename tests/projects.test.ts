@@ -583,7 +583,7 @@ describe("GitHub inside research", () => {
     answer({ projects: [] });
     await refreshGithub(id(203), mockGithub({ "sam-example": { ...priya({ name: "Pat Morgan", company: null }), email } }));
     expect((await stored()).profiles[0]).toMatchObject({ confidence: "medium", match_reason: expect.stringContaining("shows another name") });
-    expect(await panel()).toContain("same email, but another name");
+    expect(await panel()).toContain("Same email as the application, but another name");
   });
 
   it("adds that doubt to an account that older research was sure about", async () => {
