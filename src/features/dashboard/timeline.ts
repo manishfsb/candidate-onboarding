@@ -6,7 +6,7 @@ export interface TimelineItem {
   place: string | null;
   /** "Mar 2022 – Now", the resume's own words when they are unclear, or null. */
   dates: string | null;
-  /** "2.1 years". Only when both ends are clear. */
+  /** "2 yr 1 mo". Only when both ends are clear. */
   length: string | null;
   /** Research or teaching at a school while studying there. It counts as work, so it is labelled. */
   student?: boolean;
@@ -47,7 +47,10 @@ function readPoint(text: string): End {
 
 /** Reads one date or one range. Null when the text says anything else, so nothing is guessed. */
 function readPeriod(text: string): Period | null {
-  const trimmed = text.trim();
+  // Some resumes put the place on the same line, as in "07/2023 - 08/2024 | Redmond, WA". A second date stays unclear.
+  const parts = text.split(/\s*[|•·]\s*/);
+  const dated = parts.filter(part => /\d/.test(part));
+  const trimmed = (parts.length > 1 && dated.length === 1 ? dated[0] : text).trim();
   // "2010-11" could be November 2010 or 2010 to 2011.
   if (/^\d{4}-\d{2}$/.test(trimmed) || !new RegExp(`^${RANGE}$`, "i").test(trimmed)) return null;
   const points = [...trimmed.matchAll(new RegExp(`${DATE}|${NOW}`, "gi"))].map(match => readPoint(match[0]));
@@ -69,8 +72,34 @@ function describe({ start, end }: Period, source: string, now: Date) {
   // A degree that is still in progress has no length yet.
   const future = end !== "present" && monthOf(end, 1) > now.getUTCFullYear() * 12 + now.getUTCMonth() + 1;
   // The same calculation that screening uses, so both parts of the page agree.
-  const { lengths } = measureExperience([{ employer: "", title: "", dates: source, start: fixed(start), end: fixed(end) }], null, now);
-  return { dates, length: future ? null : lengths[0] };
+  const { months } = measureExperience([dated({ start, end }, source)], null, now);
+  return { dates, length: future || months.each[0] === null ? null : lengthText(months.each[0], isRough({ start, end })) };
+}
+
+const dated = ({ start, end }: { start: Point; end: End }, source: string) =>
+  ({ employer: "", title: "", dates: source, start: fixed(start), end: fixed(end) });
+
+/** A year without a month, such as "2019 - 2021", can be off by some months. */
+const isRough = ({ start, end }: Period) => [start, end].some(point => point && point !== "present" && !point.month);
+
+/** "1 yr 10 mo", or "~2 yr" when a month is missing. Whole months, so that the jobs can be added up by hand. */
+function lengthText(length: number, rough: boolean): string {
+  const months = Math.max(1, Math.round(length));
+  return (rough ? "~" : "") + [[Math.floor(months / 12), "yr"], [months % 12, "mo"]].filter(([n]) => n).map(([n, unit]) => `${n} ${unit}`).join(" ");
+}
+
+/**
+ * All jobs together, with overlaps counted once. Null when a job has no clear dates, or when the result is not
+ * the total that the score used. The page then shows that total.
+ */
+export function totalLength(roles: Role[], scored: number | null | undefined, now: Date): { text: string; overlap: boolean } | null {
+  const periods = roles.map(({ dates }) => (dates ? readPeriod(dates) : null));
+  const jobs = periods.flatMap((period, i) => (period?.start ? [dated({ start: period.start, end: period.end }, roles[i].dates!)] : []));
+  if (!jobs.length || jobs.length !== roles.length || typeof scored !== "number") return null;
+  const { experience, months } = measureExperience(jobs, null, now);
+  if (experience.undated.length || experience.calculated === null || Math.abs(experience.calculated - scored) > 0.15) return null;
+  const sum = months.each.reduce<number>((all, each) => all + each!, 0);
+  return { text: lengthText(months.total, periods.some(period => isRough(period!))), overlap: sum - months.total >= 1 };
 }
 
 const NOWHERE = -Infinity;

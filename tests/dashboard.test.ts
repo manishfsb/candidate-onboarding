@@ -26,7 +26,7 @@ import { AdminNavigation } from "@/features/dashboard/navigation";
 import { boardMoves } from "@/features/dashboard/overrides";
 import { ProfilePanel } from "@/features/dashboard/panel";
 import { buildHiringTimeline, currentIndex, type HistoryEntry, type Round } from "@/features/dashboard/hiring-timeline";
-import { buildTimeline } from "@/features/dashboard/timeline";
+import { buildTimeline, totalLength } from "@/features/dashboard/timeline";
 import { readStoredFile } from "@/lib/adapters/storage";
 import { newSession, SESSION_COOKIE } from "@/lib/auth";
 import { migrate, openLocal, type Db } from "@/lib/db";
@@ -959,15 +959,19 @@ describe("career timeline", () => {
   const school = (text: string) => buildTimeline([], [text], now)[0];
 
   it.each([
-    ["10/2025 - Present", "Oct 2025 – Now", "1.2 years"],
-    ["09/2014 － Current", "Sep 2014 – Now", "12.3 years"],
-    ["Apr 2024 - Now", "Apr 2024 – Now", "2.7 years"],
-    ["2016 – Sep 2018", "2016 – Sep 2018", "2.3 years"],
-    ["6/2018 to 2/2019", "Jun 2018 – Feb 2019", "9 months"],
-    ["September 2010 to July 2011", "Sep 2010 – Jul 2011", "11 months"],
-    ["2019-12 - present", "Dec 2019 – Now", "7.1 years"],
-    ["2019 - 2021", "2019 – 2021", "2 years"],
-    ["06/2009 to 06/2009", "Jun 2009", "1 month"],
+    ["10/2025 - Present", "Oct 2025 – Now", "1 yr 3 mo"],
+    ["09/2014 － Current", "Sep 2014 – Now", "12 yr 4 mo"],
+    ["Apr 2024 - Now", "Apr 2024 – Now", "2 yr 9 mo"],
+    ["2016 – Sep 2018", "2016 – Sep 2018", "~2 yr 3 mo"],
+    ["6/2018 to 2/2019", "Jun 2018 – Feb 2019", "9 mo"],
+    ["September 2010 to July 2011", "Sep 2010 – Jul 2011", "11 mo"],
+    ["2019-12 - present", "Dec 2019 – Now", "7 yr 1 mo"],
+    ["2019 - 2021", "2019 – 2021", "~2 yr"],
+    ["06/2009 to 06/2009", "Jun 2009", "1 mo"],
+    // A place on the same line does not hide the length.
+    ["07/2023 - 08/2024 | Redmond, WA", "Jul 2023 – Aug 2024", "1 yr 2 mo"],
+    ["Remote · 05/2021 - 08/2021", "May 2021 – Aug 2021", "4 mo"],
+    ["2015 - 2016 | 2018 - 2019", "2015 - 2016 | 2018 - 2019", null],
     ["06/2013", "Jun 2013", null],
     // Unclear dates are shown as written, with no length.
     ["03/2022 -", "03/2022 -", null],
@@ -983,9 +987,9 @@ describe("career timeline", () => {
   });
 
   it.each([
-    ["BS, Example State University (08/2021 - 05/2025)", "BS, Example State University", "Aug 2021 – May 2025", "3.8 years"],
-    ["E-commerce, Example College (OCT 2014 - OCT 2018)", "E-commerce, Example College", "Oct 2014 – Oct 2018", "4.1 years"],
-    ["Data, Example Tech (GT), 2015 - 2020, Very Good (3.39/4)", "Data, Example Tech (GT), Very Good (3.39/4)", "2015 – 2020", "5 years"],
+    ["BS, Example State University (08/2021 - 05/2025)", "BS, Example State University", "Aug 2021 – May 2025", "3 yr 10 mo"],
+    ["E-commerce, Example College (OCT 2014 - OCT 2018)", "E-commerce, Example College", "Oct 2014 – Oct 2018", "4 yr 1 mo"],
+    ["Data, Example Tech (GT), 2015 - 2020, Very Good (3.39/4)", "Data, Example Tech (GT), Very Good (3.39/4)", "2015 – 2020", "~5 yr"],
     ["BS, Chemistry, 2009, Example University", "BS, Chemistry, Example University", "2009", null],
     ["Journalism, Example University, December 2012", "Journalism, Example University", "Dec 2012", null],
     ["Class of 2011, Example College", "Example College", "2011", null],
@@ -995,6 +999,28 @@ describe("career timeline", () => {
     ["BA 2010, MA 2014, Example College", "BA 2010, MA 2014, Example College", null, null],
   ])("reads the education entry %j", (text, title, dates, length) => {
     expect(school(text)).toEqual({ kind: "education", title, place: null, dates, length });
+  });
+
+  it("shows a total that the jobs add up to", () => {
+    const total = (scored: number | null, ...dates: (string | null)[]) => totalLength(dates.map(d => job(d)), scored, now);
+    // 14 + 4 + 4 months.
+    expect(total(1.8, "07/2023 - 08/2024 | Redmond, WA", "05/2022 - 08/2022 | Bellevue, WA", "05/2021 - 08/2021 | Remote")).toEqual({ text: "1 yr 10 mo", overlap: false });
+    expect(total(2, "01/2020 - 12/2021", "07/2020 - 12/2020")).toEqual({ text: "2 yr", overlap: true });
+    expect(total(3, "2019 - 2021", "01/2022 - 12/2022")).toMatchObject({ text: expect.stringMatching(/^~/) });
+    // A job without clear dates, or a total that is not the one behind the score.
+    expect(total(2, "01/2020 - 12/2021", null)).toBeNull();
+    expect(total(5, "01/2020 - 12/2021")).toBeNull();
+    expect(total(null, "01/2020 - 12/2021")).toBeNull();
+  });
+
+  it("shows the length of each job and the total on the profile, counted up to the screening", async () => {
+    await db.query(`update screenings set created_at = '2025-01-01T12:00:00Z', result = result || $2::jsonb where application_id = $1`, [id(203), JSON.stringify({
+      years_experience: 2, experience: { calculated: 2, stated: null, undated: [] },
+      roles: [{ title: "Engineer", employer: "Fernhill Labs", dates: "01/2024 - Present | New York" }, { title: "Intern", employer: "Fernhill Labs", dates: "01/2023 - 12/2023" }],
+    })]);
+    const background = (await profile(203)).split("Background")[1];
+    expect(background.split("Skills")[0].match(/\d+ (?:yr|mo)(?: \d+ mo)?/g)?.slice(0, 3)).toEqual(["2 yr", "1 yr", "1 yr"]);
+    expect(background).not.toContain("overlaps");
   });
 
   it("puts jobs and education in one order, newest first", () => {

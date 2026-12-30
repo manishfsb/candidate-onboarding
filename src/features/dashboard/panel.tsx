@@ -16,7 +16,7 @@ import { Avatar, Icon } from "./icons";
 import { ResumeButton } from "./resume-button";
 import { boardStage, profileStages } from "./stages";
 import { StatusForm } from "./status-form";
-import { buildTimeline } from "./timeline";
+import { buildTimeline, totalLength } from "./timeline";
 import { TimelineList } from "./timeline-list";
 import s from "./dashboard.module.css";
 import { callLink } from "./phone";
@@ -41,6 +41,7 @@ interface Profile {
   screening_state: "pending" | "running" | "failed" | "done";
   result: unknown;
   is_mock: boolean | null;
+  scored_at: Date | null;
   previous_id: string | null;
   next_id: string | null;
   position: number;
@@ -76,13 +77,13 @@ function Skills({ all, relevant }: { all: string[]; relevant: string[] | null })
 /** The score uses all of them. */
 const MAX_HIGHLIGHTS = 5;
 
-type Resume = Pick<Profile, "screening_state" | "result" | "is_mock">;
+type Resume = Pick<Profile, "screening_state" | "result" | "is_mock" | "scored_at">;
 
 /** Background, skills and highlights alone, for a page without the rest of the profile. */
 export async function BackgroundPanel({ applicationId }: { applicationId: string }) {
   const [profile] = await (await getDb()).query<Resume>(
-    `select a.screening_state, latest.result, latest.is_mock from applications a
-     left join lateral (select result, is_mock from screenings where application_id = a.id order by id desc limit 1) latest on true
+    `select a.screening_state, latest.result, latest.is_mock, latest.scored_at from applications a
+     left join lateral (select result, is_mock, created_at as scored_at from screenings where application_id = a.id order by id desc limit 1) latest on true
      where a.id = $1`, [applicationId]);
   return profile ? <Background profile={profile}/> : null;
 }
@@ -97,14 +98,18 @@ function Background({ profile }: { profile: Resume }) {
   // Older screenings list employers only.
   const roles = StoredScreening.shape.roles.safeParse((profile.result as { roles?: unknown } | null)?.roles).data
     ?? result?.employers.map(employer => ({ employer, title: "", dates: null })) ?? [];
+  // A current job is counted up to the screening, so the jobs, their total and the score agree.
+  const scoredAt = profile.scored_at ?? new Date();
+  const total = totalLength(roles, experience?.calculated, scoredAt);
   return <section className={s.background}>
     <h2>Background {result && profile.is_mock && <MockLabel/>}
       {result && <span className={s.total}><Icon name="job" size={14}/>
-        {confirmed ? `${result.years_experience} ${result.years_experience === 1 ? "year" : "years"}` : "Years not confirmed"}
+        {total?.text ?? (confirmed ? `${result.years_experience} ${result.years_experience === 1 ? "year" : "years"}` : "Years not confirmed")}
+        {total?.overlap && <span title="Some jobs ran at the same time, so they add up to more than the total.">· overlaps counted once</span>}
         {claim !== null && <span title="The first number is added up from the job dates. The second is what the resume says.">· resume says {claim}</span>}
       </span>}
     </h2>
-    {result && <TimelineList items={buildTimeline(roles, result.education)}/>}
+    {result && <TimelineList items={buildTimeline(roles, result.education, scoredAt)}/>}
     {result && !result.education.length && <p className={s.missing}>No education on the resume.</p>}
     {result ? <dl>
       <div>
@@ -275,14 +280,14 @@ export async function ProfilePanel({ applicationId, screening, research, intervi
             greatest(0, floor(extract(epoch from (now() - a.submitted_at)) / 86400))::int as applied_days,
             (select case when not is_mock and result->>'state' is null then result end
              from research_profiles where application_id = a.id order by id desc limit 1) as research,
-            a.screening_state, latest.result, latest.is_mock, p.previous_id, p.next_id, p.position, p.total,
+            a.screening_state, latest.result, latest.is_mock, latest.scored_at, p.previous_id, p.next_id, p.position, p.total,
             won.at as cleared_at,
             ${stageFields}
      from applications a join candidates c on c.id = a.candidate_id
      join jobs j on j.id = a.job_id join peers p on p.id = a.id
      ${stageJoins}
      left join lateral (
-       select result, is_mock from screenings where application_id = a.id order by id desc limit 1
+       select result, is_mock, created_at as scored_at from screenings where application_id = a.id order by id desc limit 1
      ) latest on true
      where a.id = $1`, [applicationId],
   );
