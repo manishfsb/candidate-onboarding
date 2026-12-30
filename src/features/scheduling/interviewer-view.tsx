@@ -2,7 +2,7 @@ import { Avatar } from "@/features/dashboard/icons";
 import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { config } from "@/lib/config";
 import { approve, decline, moveBooked, offerOthers } from "./actions";
-import { closestFirst, outsideHours } from "./availability";
+import { closestFirst, HOURS, outsideHours, outsideParts } from "./availability";
 import { ChooseForm } from "./choose-form";
 import { addDays, clock, roomFor, weekAfter } from "./clock";
 import { outsideNote } from "./emails";
@@ -160,15 +160,16 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
       </div>
     );
 
-  // The calendar below only shows working hours, and those do not suit the candidate.
-  const outside = question.proposed.some((at) => outsideHours(new Date(at), zone));
-  const words = outside ? { ...WORDS, placeholder: "For example: any evening until 8 PM, or Tuesday at 7 PM." } : WORDS;
+  // The calendar then shows the part of the day that the candidate asked for. See `openTimes`.
+  const outside = outsideParts(question.proposed, zone);
+  const shown = outside.map(({ start }) => (start === HOURS.end ? "5 PM to 10 PM" : "7 AM to 9 AM")).join(" and ");
+  const words = outside.length ? { ...WORDS, placeholder: "For example: any evening until 8 PM, or Tuesday at 7 PM." } : WORDS;
   const answer = i.requests.findLast((r) => r.from === "interviewer");
   const unclear = answer && i.requests.indexOf(answer) > i.requests.indexOf(question);
   const status = (
     <p role="status" className={s.notice}>
       {unclear ? "We could not tell from your message which free times you can make. Please choose them on the calendar. A recruiter knows about it too."
-        : options.length && outside ? `No free time from 9 AM to 5 PM suits ${i.candidate_name}. If you can do other hours, write them in the box. ${i.candidate_name} then gets the times that are free and chooses one.`
+        : options.length && outside.length ? `No free time from 9 AM to 5 PM suits ${i.candidate_name}, so your calendar shows ${shown}. Choose only times you can make. ${i.candidate_name} gets them by email and chooses one.`
         : options.length ? `${i.candidate_name} gets your times by email and chooses one.`
         : `${taken ? `Something else is on your calendar at the times ${i.candidate_name} chose.` : `It is too late for the times ${i.candidate_name} chose.`} Please choose others.`}
     </p>

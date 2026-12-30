@@ -130,10 +130,14 @@ export function subtract(periods: TimeRange[], cuts: TimeRange[]): TimeRange[] {
  * Whole stretches of free time inside working hours, from quarter hour to quarter hour. One that
  * is too short for the interview is left out.
  */
-export function freeBlocks({ days, timezone, busy }: { days: string[]; timezone: string; busy: TimeRange[] }): TimeRange[] {
+export function freeBlocks({ days, timezone, busy, hours = [HOURS] }: {
+  days: string[]; timezone: string; busy: TimeRange[];
+  /** The parts of each day to look at. */
+  hours?: { start: number; end: number }[];
+}): TimeRange[] {
   const step = START_STEP * 60_000;
-  return days.flatMap((day) => {
-    const [start, end] = [atClock(day, HOURS.start, timezone), atClock(day, HOURS.end, timezone)];
+  return days.flatMap((day) => hours.flatMap((part) => {
+    const [start, end] = [atClock(day, part.start, timezone), atClock(day, part.end, timezone)];
     if (!start || !end) return [];
     return subtract([{ start, end }], busy)
       .map((part) => ({
@@ -141,7 +145,7 @@ export function freeBlocks({ days, timezone, busy }: { days: string[]; timezone:
         end: new Date(Math.floor(part.end.getTime() / step) * step),
       }))
       .filter((block) => startsIn(block, config.scheduling.slotMinutes).length > 0);
-  });
+  }));
 }
 
 export function allowed(time: TimeRange, { timezone, ok, avoid }: Limits): boolean {
@@ -155,6 +159,27 @@ export const clocksDiffer = (a: string, b: string, at = new Date()) => clock(at,
 export function outsideHours(start: Date, timezone: string): boolean {
   const { minutes } = clock(start, timezone);
   return minutes < HOURS.start || minutes + config.scheduling.slotMinutes > HOURS.end;
+}
+
+/** The parts of the day outside working hours that these times are in. Empty when all of them are inside. */
+export function outsideParts(starts: string[], timezone: string): { start: number; end: number }[] {
+  const minutes = starts.map((at) => clock(new Date(at), timezone).minutes);
+  return [
+    ...(minutes.some((at) => at < HOURS.start) ? [{ start: HOURS.wide.start, end: HOURS.start }] : []),
+    ...(minutes.some((at) => at + config.scheduling.slotMinutes > HOURS.end) ? [{ start: HOURS.end, end: HOURS.wide.end }] : []),
+  ];
+}
+
+/** When someone cannot do it on these days, or is asleep. For a calendar that must not show those times. */
+export function cannot(limits: Limits, days: string[]): TimeRange[] {
+  const { timezone } = limits;
+  // Their day can start before and end after the interviewer's: a Friday evening in New York is a Saturday in Nepal.
+  const theirs = [...new Set(days.flatMap((day) => [addDays(day, -1), day, addDays(day, 1)]))];
+  return [...limits.avoid, ...awake(limits).avoid].flatMap((w) => theirs.filter((day) => onDay(day, w)).flatMap((day) => {
+    const start = atClock(day, w.start ? toMinutes(w.start) : 0, timezone);
+    const end = w.end ? atClock(day, toMinutes(w.end) + (w.end === w.start ? 1 : 0), timezone) : atClock(addDays(day, 1), 0, timezone);
+    return start && end ? [{ start, end }] : [];
+  }));
 }
 
 /** Those closest to the interviewer's working hours first, then the earliest. Inside working hours that is simply the earliest first. */

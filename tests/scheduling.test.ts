@@ -11,6 +11,7 @@ import { chooseRecording } from "@/features/interview/actions";
 import { cancelInterview, markHandled, sendNewTimes, startNow } from "@/features/scheduling/actions";
 import {
   allowed, atClock, businessDays, clock, formatTime, freeBlocks, freeTimes, isHoliday, overlaps, spread, startsIn, type Window,
+  timeAt, weekdayOf,
 } from "@/features/scheduling/availability";
 import { weekAfter } from "@/features/scheduling/clock";
 import { CandidateView } from "@/features/scheduling/candidate-view";
@@ -27,7 +28,7 @@ import { approveTime, askForTime, declineTimes, bookByPhone, giveUpTime, keepBoo
 import { heldDays } from "@/features/scheduling/held-days";
 import { looksAgain } from "@/features/scheduling/progress";
 import { settle } from "@/features/scheduling/settle";
-import { findInterview, flagQuestion, interviewsOf, needPerson, slotsOf, type Interview } from "@/features/scheduling/store";
+import { findInterview, flagQuestion, interviewsOf, needPerson, questionOf, slotsOf, type Interview } from "@/features/scheduling/store";
 import { sentFor, stepsOf } from "@/features/scheduling/timeline";
 import { currentName, OTHER_US_ZONES, ROLE_ZONES, zoneLabel, zonePlace, zoneShort } from "@/features/scheduling/zones";
 import { ADMIN } from "@/features/signin/people";
@@ -1936,7 +1937,7 @@ describe("the text box", () => {
 
     it("sends the candidate the evenings that the interviewer can do instead, and books the one they pick", async () => {
       const i = await three();
-      expect(await review(i, true)).toMatch(/No free time from 9 AM to 5 PM suits Priya Nair\. If you can do other hours, write them in the box/);
+      expect(await review(i, true)).toMatch(/No free time from 9 AM to 5 PM suits Priya Nair, so your calendar shows 5 PM to 10 PM\./);
       claudeSays({ quote: "any evening until 9", ok: [w({ start: "17:00", end: "21:00" })] });
       await refuse(i, "any evening until 9");
       await settle(i.id);
@@ -1953,6 +1954,63 @@ describe("the text box", () => {
       await pickTime(db, i.candidate_token, offeredTimes[0].id, NY);
       await settle(i.id);
       expect([...google.events.values()].map((e) => e.start)).toEqual([offeredTimes[0].starts_at]);
+    });
+
+    it("shows the interviewer evenings to choose from, and the candidate books one of them", async () => {
+      const busy = { start: at(5, 19), end: at(5, 22) };
+      google.meetings = [busy];
+      const i = await three();
+      const { open } = await reviewOf(db, i, true);
+      const blocks = [...open!.soon, ...open!.later];
+      expect(blocks.length).toBeGreaterThan(5);
+      for (const block of blocks) {
+        expect(clock(block.start, NY).minutes).toBeGreaterThanOrEqual(17 * 60);
+        expect(clock(block.end, NY).minutes).toBeLessThanOrEqual(22 * 60);
+        expect(overlaps(block, busy)).toBe(false);
+        for (const said of [at(2, 20), at(3, 18), at(4, 19)]) expect(overlaps(block, timeAt(said))).toBe(false);
+      }
+      const { question } = questionOf(i);
+      // A time in working hours is not on that calendar, so it is not accepted either.
+      await expect(offerTimes(db, i.interviewer_token, [at(5, 17), at(6, 17), at(7, 11)].map((t) => t.toISOString()), question!.id)).rejects.toThrow(/no longer available/);
+      const chosen = [at(5, 17), at(6, 18), at(7, 20)].map((t) => t.toISOString());
+      await offerTimes(db, i.interviewer_token, chosen, question!.id);
+      await settle(i.id);
+      expect((await active(i)).map((s) => s.starts_at.toISOString())).toEqual(chosen);
+      expect(await mails("offered:%")).toHaveLength(1);
+      await pickTime(db, i.candidate_token, (await active(i))[1].id, NY);
+      await settle(i.id);
+      expect([...google.events.values()].map((e) => e.start.toISOString())).toEqual([chosen[1]]);
+      // They can still give it up, and see evenings again.
+      const again = await reviewOf(db, await current(3), true);
+      expect(again.moving).toBe(true);
+      for (const block of again.open!.soon) expect(clock(block.start, NY).minutes).toBeGreaterThanOrEqual(17 * 60);
+    });
+
+    it("shows early mornings to someone who was asked about those, and working hours for a normal choice", async () => {
+      const i = await offered();
+      claudeSays({ quote: "before 8", ok: [w({ end: "08:00" })] });
+      const { open } = await reviewOf(db, await asks(i, "before 8", NY), true);
+      expect(open!.soon.length).toBeGreaterThan(3);
+      for (const block of open!.soon) expect(clock(block.end, NY).minutes).toBeLessThanOrEqual(9 * 60);
+      config.scheduling.bookAtOnce = false;
+      const other = await offered(4);
+      await send(other);
+      for (const block of (await reviewOf(db, await current(4), true)).open!.soon) {
+        expect(clock(block.start, NY).minutes).toBeGreaterThanOrEqual(9 * 60);
+        expect(clock(block.end, NY).minutes).toBeLessThanOrEqual(17 * 60);
+      }
+    });
+
+    it("leaves out the hours when a candidate far away is asleep, and the days they cannot do", async () => {
+      const i = await offered();
+      claudeSays({ quote: "my time", timezone: NPT, ok: [w({ start: "07:00", end: "09:00" })], avoid: [w({ weekdays: ["thu"] })] });
+      const { open } = await reviewOf(db, await asks(i, "my time"), true);
+      const starts = [...open!.soon, ...open!.later].flatMap((block) => startsIn(block, 45)).map((start) => clock(start, NPT));
+      expect(starts.length).toBeGreaterThan(5);
+      for (const start of starts) {
+        expect(start.minutes).toBeGreaterThanOrEqual(7 * 60);
+        expect(weekdayOf(start.day)).not.toBe("thu");
+      }
     });
 
     it("tells a recruiter to call when those do not suit the candidate either", async () => {

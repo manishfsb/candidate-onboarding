@@ -1,13 +1,13 @@
 import { calendar, type TimeRange } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
 import type { Db } from "@/lib/db";
-import { addDays, businessDays, clock, freeBlocks, HOURS, hoursFromNow, rangeOf, startsIn, subtract, timeAt } from "./availability";
+import { addDays, businessDays, cannot, clock, freeBlocks, HOURS, hoursFromNow, outsideParts, rangeOf, startsIn, subtract, timeAt } from "./availability";
 import { takenTimes } from "./holds";
 import { googleId, idOf } from "./events";
 import { sentAt } from "./deliver";
 import { giveUpProblem } from "./move";
 import { mayReadAdjustments } from "./recruiter";
-import { offerOf, refusedTimes, slotsOf, type Interview, type Slot } from "./store";
+import { offerOf, questionOf, refusedTimes, slotsOf, type Interview, type Slot } from "./store";
 
 /** Stretches of free time. The candidate can start anywhere in one, if the whole interview fits. */
 export interface OpenTimes {
@@ -63,7 +63,8 @@ export const canStart = (blocks: TimeRange[], at: Date) =>
  * free, and neither does their own booking, because it stays until a new time is confirmed.
  *
  * `by` = who chooses. An interviewer who offers times gets the four weeks from today, without the
- * times they were just asked about, and starts later so that the candidate has time to choose.
+ * times they were just asked about, and starts later so that the candidate has time to choose. When the
+ * candidate asked for evenings, the interviewer sees evenings: nothing in working hours suits the candidate.
  */
 export async function openTimes(db: Db, i: Interview, by: "candidate" | "interviewer" = "candidate"): Promise<OpenTimes> {
   const timezone = i.interviewer_timezone;
@@ -80,16 +81,20 @@ export async function openTimes(db: Db, i: Interview, by: "candidate" | "intervi
   if (!days.length) return { soon: [], later: [], taken: new Set() };
   const slots = await slotsOf(db, i.id);
   const held = slots.filter((s) => s.status === "held" && s.ends_at > now);
+  const { question } = questionOf(i);
+  const outside = by === "interviewer" && question ? outsideParts(question.proposed, timezone) : [];
+  const hours = outside.length ? outside : undefined;
+  const limits = outside.length ? question!.reading?.limits : null;
   // Google merges a meeting with our hold under it, so the held times are looked at one by one.
-  const [meetings, ours, taken] = await Promise.all([calendar().busy(i.calendar_id, rangeOf(days, timezone)), takenTimes(db, i), clashingSlots(i, held, slots)]);
+  const [meetings, ours, taken] = await Promise.all([calendar().busy(i.calendar_id, rangeOf(days, timezone, hours && HOURS.wide)), takenTimes(db, i), clashingSlots(i, held, slots)]);
   const lost = new Set(held.filter((s) => taken.has(s.id)).map((s) => s.starts_at.getTime()));
   // A time the interviewer said no to is still free on their calendar. Never show it again.
   const refused = refusedTimes(i.requests).map(timeAt);
   const mine = ours.filter((time) => time.mine && !lost.has(time.start.getTime()));
-  const others = ours.filter((time) => !time.mine);
+  const others = [...ours.filter((time) => !time.mine), ...(limits ? cannot(limits, days) : [])];
   return {
     taken,
-    soon: freeBlocks({ days: days.filter((d) => d <= lastSoon), timezone, busy: [...subtract(meetings, mine), ...others, ...refused, tooSoon] }),
-    later: freeBlocks({ days: days.filter((d) => d > lastSoon), timezone, busy: [...meetings, ...ours, ...refused, tooSoon] }),
+    soon: freeBlocks({ days: days.filter((d) => d <= lastSoon), timezone, hours, busy: [...subtract(meetings, mine), ...others, ...refused, tooSoon] }),
+    later: freeBlocks({ days: days.filter((d) => d > lastSoon), timezone, hours, busy: [...meetings, ...ours, ...others, ...refused, tooSoon] }),
   };
 }
