@@ -1,9 +1,9 @@
 import { Icon } from "@/features/dashboard/icons";
 import type { ResearchResult } from "@/lib/contracts";
 import { emailHider } from "@/lib/hide-emails";
-import { differencesOf, platformOf } from "./online-summary";
+import { differencesOf, isQuoted, NAMES, platformOf } from "./online-summary";
 import type { Check, GithubReport } from "./projects";
-import { isConfirmed, type StoredResearch } from "./research";
+import { isConfirmed, webUrl, type StoredResearch } from "./research";
 import s from "./screening.module.css";
 
 const RESULT = {
@@ -76,9 +76,34 @@ function Compared({ source, check: { result, quote } }: { source: string; check:
 function Problems({ report: { dead_links, problem, not_compared, projects } }: { report: GithubReport }) {
   return (
     <>
-      {dead_links.map((link) => <span key={link} className={s.fact}>{link.replace("https://", "")} leads nowhere. It may be private or renamed.</span>)}
+      {dead_links.map((link) => <span key={link} className={s.fact}>{hide(link.replace("https://", ""))} leads nowhere. It may be private or renamed.</span>)}
       {problem && <span className={s.fact}>{problem.kind === "limit" ? "GitHub’s hourly limit was reached" : "GitHub did not answer"}{projects.length ? ", so some details are missing." : "."}</span>}
-      {not_compared && <span className={s.fact}>The projects were not compared with the resume. {not_compared}</span>}
+      {not_compared && <span className={s.fact}>The projects were not compared with the resume. {hide(not_compared)}</span>}
     </>
   );
+}
+
+/** The evidence behind the summary: every difference with its page, and the pages that were confirmed. Works without a mouse. */
+export function Evidence({ result }: { result: StoredResearch }) {
+  const differences = differencesOf(result);
+  const pages = result.profiles.filter((p) => isConfirmed(p) && webUrl(p.url));
+  return (
+    <>
+      {differences.length > 0 && !isQuoted(differences) && (
+        <ul className={s.differences}>
+          {differences.map((d, i) => (
+            <li key={i}>The resume says “{hide(d.resume_says)}”, <Page url={d.source_url}>{NAMES[platformOf(d, result)]}</Page> says “{hide(d.online_says)}”.</li>
+          ))}
+        </ul>
+      )}
+      {pages.length > 0 && (
+        <p className={s.sources}>Open {pages.map((p, i) => <span key={p.platform}>{i > 0 && " · "}<Page url={p.url}>{NAMES[p.platform]}</Page></span>)}</p>
+      )}
+    </>
+  );
+}
+
+function Page({ url, children }: { url: string | null; children: React.ReactNode }) {
+  const href = webUrl(url);
+  return href ? <a href={href} target="_blank" rel="noopener noreferrer nofollow">{children}</a> : children;
 }

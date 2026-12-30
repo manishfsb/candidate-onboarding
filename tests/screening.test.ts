@@ -13,7 +13,7 @@ import { recalculate } from "@/features/screening/recalculate";
 import { loadFacts } from "@/features/needs-you/facts";
 import { findNeeds } from "@/features/needs-you/rules";
 import { asksForYears, experienceWarning, highestLevelForYears, measureExperience } from "@/features/screening/experience";
-import { BRIEF_SYSTEM, checkResearch, joinBrief, missedResearch, webUrl } from "@/features/screening/research";
+import { BRIEF_SYSTEM, checkResearch, joinBrief, missedResearch, webUrl, type StoredResearch } from "@/features/screening/research";
 import { parseResume } from "@/features/screening/resume";
 import { computeScore, criteriaFor, heldAtCap, MAIN_WORK, middleLevel, pointsLost, scoreOf, shortName, waysToPass, type Level } from "@/features/screening/rubric";
 import { extractFacts, factsForScoring, fingerprint, RATING_RUNS, pickSkills, relevantSkills, resumeLinks, scoreResume, SKILLS_SYSTEM, SUMMARY_SYSTEM, type Facts } from "@/features/screening/score";
@@ -1027,7 +1027,7 @@ describe("research", () => {
     expect(failed.research[0].result.error).toMatch(/declined/);
     ResearchResult.parse(failed.research[0].result); // other phases can still read it
     const html = await panel(id);
-    expect(html).toContain("Research failed");
+    expect(html).toContain("Research did not finish");
     expect(html).toContain("The candidate fits.");
 
     answers(report());
@@ -1368,17 +1368,18 @@ describe("identity checks", () => {
     describe("the email on the application", () => {
       const account = (login: string, name: string | null = null) => ({ html_url: `https://github.com/${login}`, name, company: null, bio: null, blog: "", public_repos: 2 });
       const commit = (email: string, login: string | null) => ({ commit: { author: { email } }, author: login && { login } });
-      type Answers = { commits?: object[] | number; found?: object[] | number; link?: string | null; profiles?: object[]; name?: string };
+      type Answers = { commits?: object[] | number; found?: object[] | number; link?: string | null; profiles?: object[]; name?: string; broken?: string };
       /** Runs research with an invented GitHub. `mine` is the applicant's email. */
       const run = async (make: (mine: string) => Answers) => {
         const id = await shortlisted();
         const mine = `${id}@example.com`;
-        const { commits = [], found = [], link = github, profiles = [], name } = make(mine);
+        const { commits = [], found = [], link = github, profiles = [], name, broken } = make(mine);
         const reply = (answer: object | number) => (typeof answer === "number" ? new Response("no", { status: answer }) : Response.json(answer));
         const urls: string[] = [];
         vi.stubEnv("ANTHROPIC_API_KEY", "test");
         vi.stubGlobal("fetch", async (url: string) => {
           urls.push(url);
+          if (broken && url.endsWith(`/users/${broken}`)) return reply(503);
           if (url.includes("/search/commits")) return reply(typeof found === "number" ? found : { items: found });
           if (url.includes("/commits")) return reply(commits);
           if (url.includes("/search/issues")) return Response.json({ total_count: 0, items: [] });
@@ -1399,7 +1400,7 @@ describe("identity checks", () => {
         const sent = JSON.stringify([generateText.mock.calls, generateObject.mock.calls.map(([input]) => input.prompt)]);
         // Claude and the saved result never contain the email.
         expect(sent + JSON.stringify(result)).not.toContain(mine);
-        return { github: result.profiles.find((p) => p.platform === "github")!, searched: urls.some((url) => url.includes("/search/")), urls, mine };
+        return { github: result.profiles.find((p) => p.platform === "github")!, problem: (result as StoredResearch).github?.problem, searched: urls.some((url) => url.includes("/search/")), urls, mine };
       };
 
       it("confirms an account without a name, and does not send the email to GitHub", async () => {
@@ -1446,6 +1447,25 @@ describe("identity checks", () => {
         const logged = JSON.stringify(vi.mocked(console.error).mock.calls);
         expect(logged).toContain("GitHub lookup failed");
         expect(logged).not.toMatch(/@example\.com|%40/);
+      });
+
+      it("does not confirm accounts that the search found by their name, however many there are", async () => {
+        const urls = ["first", "second", "third"].map((n) => `https://github.com/${n}`);
+        for (const url of [...urls, "https://first.github.io"]) {
+          const { github: found } = await run(() => ({ link: null, profiles: [...urls, url].map((u) => profile("github", u)), name: "Sam Rivera" }));
+          expect(found.confidence).not.toMatch(/high|medium/);
+        }
+      });
+
+      it("says when GitHub did not answer about the account that has the email", async () => {
+        const { github: found, problem } = await run((mine) => ({ link: null, found: [commit(mine, "quietcoder")], broken: "quietcoder" }));
+        expect(found.confidence).toBe("no_match");
+        expect(problem).toMatchObject({ kind: "failed" });
+      });
+
+      it("keeps the doubt about another name when Claude is sure about another account", async () => {
+        const { github: found } = await run((mine) => ({ commits: [commit(mine, "nightowl42")], profiles: [profile("github", "https://github.com/famous")], name: "Pat Morgan" }));
+        expect(found).toMatchObject({ url: github, confidence: "medium", match_reason: expect.stringMatching(/shows another name/) });
       });
     });
 
@@ -1505,7 +1525,7 @@ describe("identity checks", () => {
         vi.unstubAllGlobals();
       }
       expect((await stateOf(id)).research[0].result.profiles[2]).toMatchObject({
-        confidence: "low", findings: [], match_reason: expect.stringMatching(/GitHub could not be asked/),
+        confidence: "low", findings: [], match_reason: expect.stringMatching(/did not say, who owns/),
       });
     });
 
@@ -1656,7 +1676,7 @@ describe("panel", () => {
     expect(await info()).toMatch(/Checking LinkedIn/);
     expect(await info()).not.toContain("<form");
     await save({ state: "failed", error: "Claude is busy." });
-    expect(await info()).toMatch(/data-tone="bad"[\s\S]*nothing online was checked[\s\S]*Claude is busy\.[\s\S]*Try again<\/span>/);
+    expect(await info()).toMatch(/data-tone="bad"[\s\S]*there are no findings to show[\s\S]*Claude is busy\.[\s\S]*Try again<\/span>/);
     const found = { ...noMatch("github"), url: "https://github.com/sam-example", confidence: "high" };
     await save({ profiles: [noMatch("linkedin"), found] });
     expect(await info()).toMatch(/GitHub \(matching details\) is very likely theirs[\s\S]*we found no LinkedIn page that is clearly theirs/);

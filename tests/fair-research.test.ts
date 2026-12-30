@@ -69,7 +69,7 @@ describe("people with little or nothing online", () => {
     { who: "linked somebody else's GitHub account", claude: [claim("github", GITHUB)], conflicts: [conflict(GITHUB)],
       links: { given: [GITHUB], github: [{ url: GITHUB, shows: "nothing" }] }, confirmed: [], ask: 0, shows: ["nothing proves that the GitHub account is theirs", "Not confirmed"] },
     { who: "uses a nickname on GitHub, with the same email", claude: [], links: { given: [GITHUB], owned: { url: GITHUB, reason: "Public commits by this account were made with the email on the application.", facts: ["2 public projects."] } },
-      confirmed: ["github"], ask: 0, shows: ["GitHub (same email) is very likely theirs.", "confirmed a different address: github.com/sam-example", "2 public projects."] },
+      confirmed: ["github"], ask: 0, shows: ["GitHub (same email) is very likely theirs.", "Research confirmed another page than the candidate gave", `href="${GITHUB}"`, "2 public projects."] },
     { who: "has other dates on LinkedIn", claude: [claim("linkedin", LINKEDIN)], conflicts: [conflict(LINKEDIN)],
       links: { found: [LINKEDIN], sections: { experience: "agrees", education: "agrees" } }, confirmed: ["linkedin"], ask: 1, shows: ["One detail is worth asking about: the resume says “2020 - 2024” and LinkedIn says “2021 - 2024”", "Worth asking about</b>"] },
     { who: "went to the same school as a stranger with the same name", claude: [claim("linkedin", LINKEDIN)], conflicts: [conflict(LINKEDIN)],
@@ -164,7 +164,7 @@ describe("work that the candidate shares", () => {
     vi.mocked(aiAdapter.generateObject).mockResolvedValue({ data: { projects: [] }, model: "test", isMock: false } as never);
     await shareWork(TOKEN, {}, form([`${GITHUB}/tool`], "A private note"));
     await after.mock.calls[0][0]();
-    expect(await html()).toMatch(/confirmed a different address: github\.com\/sam-example[\s\S]*>tool</);
+    expect(await html()).toMatch(/confirmed another page than the candidate gave[\s\S]*>tool</);
     expect(aiAdapter.generateText).not.toHaveBeenCalled();
     expect(JSON.stringify(vi.mocked(aiAdapter.generateObject).mock.calls)).not.toContain("A private note");
     const requests = fetch.mock.calls.length;
@@ -196,5 +196,32 @@ describe("the summary next to the name", () => {
     expect(summary).toHaveLength(3);
     expect(summary.join(" ")).toMatch(says);
     expect(summary.join(" ").length).toBeLessThan(420);
+  });
+});
+
+describe("the evidence behind the summary", () => {
+  const none = { ...claim("x", ""), url: null, confidence: "no_match" as const, findings: [] };
+  const info = async (over: object) => {
+    await db.query("delete from research_profiles where application_id = $1", [APP]);
+    await save({ profiles: [claim("linkedin", LINKEDIN), none, claim("github", GITHUB)], discrepancies: [], brief: "", ...over });
+    return renderToStaticMarkup(await ResearchPanel({ applicationId: APP }));
+  };
+
+  it("can be read and opened without a mouse", async () => {
+    const page = await info({ discrepancies: [conflict(LINKEDIN), { ...conflict(`${GITHUB}/tool`), online_says: "written in Ruby" }] });
+    for (const url of [LINKEDIN, GITHUB, `${GITHUB}/tool`]) expect(page).toContain(`href="${url}"`);
+    for (const text of ["2 details on LinkedIn and GitHub", "2021 - 2024", "written in Ruby"]) expect(page).toContain(text);
+  });
+
+  it("says when GitHub answers again", async () => {
+    const page = await info({ github: { username: "", projects: [], contributions: null, dead_links: [], problem: { kind: "limit", until: "2026-12-30T20:00:00.000Z" } } });
+    expect(page).toMatch(/GitHub answers again at <time dateTime="2026-12-30T20:00:00\.000Z"/);
+  });
+
+  it("keeps a difference with the page it came from", async () => {
+    const pages = "https://sam-example.github.io";
+    const over = { profiles: [claim("github", pages)], discrepancies: [conflict(`${pages}/about`)] };
+    expect(await info(over)).toContain("GitHub says “2021 - 2024”");
+    expect(await html()).toMatch(/Worth asking about<\/b>/);
   });
 });

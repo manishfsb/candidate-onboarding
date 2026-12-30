@@ -8,6 +8,7 @@ import { githubNow, researchNow, screenNow } from "./actions";
 import { AutoRefresh } from "./auto-refresh";
 import { experienceWarning } from "./experience";
 import { addedAccount, canReadGithub, mayResearch, resumeBrief, STUCK_AFTER_MINUTES, webUrl, type StoredResearch } from "./research";
+import { Evidence } from "./online-findings";
 import { differencesOf, onlineSummary } from "./online-summary";
 import { RunButton } from "./run-button";
 import { readSharedWork, type SharedWork } from "./shared-work";
@@ -309,11 +310,13 @@ export async function ResearchPanel({ applicationId }: { applicationId: string }
         {state === "running" && (
           <p role="status">Checking LinkedIn, X, GitHub and portfolio pages. This can take a few minutes. <AutoRefresh /></p>
         )}
-        {state === "stopped" && <p>Research stopped before it finished, so nothing online was checked. The score is not affected.</p>}
-        {state === "failed" && <p>Research failed, so nothing online was checked. The score is not affected. {row?.result.error}</p>}
+        {state === "stopped" && <p>Research stopped before it finished, so there are no findings to show. The score is not affected.</p>}
+        {state === "failed" && <p>Research did not finish, so there are no findings to show. The score is not affected. {row?.result.error}</p>}
         {state === "done" && !searched && <p>No search was run, because this is a mock.</p>}
         {searched && row!.result.invented && <p>Invented for the demo. None of it is real.</p>}
         {searched && <p>{emailHider([])(onlineSummary(row!.result).join(" "))}</p>}
+        {searched && <Evidence result={row!.result} />}
+        {searched && row!.result.github?.problem?.until && <p>GitHub answers again at <LocalTime at={new Date(row!.result.github.problem.until)} />.</p>}
         {shared && <FromCandidate work={shared} />}
         {allowed && state === "done" && !row!.is_mock && (canReadGithub(row!.result) || addedAccount(row!.result, shared?.links)) && (
           <form action={githubNow.bind(null, applicationId)}>

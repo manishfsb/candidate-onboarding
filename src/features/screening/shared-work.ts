@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Db } from "@/lib/db";
+import { lockInterview } from "@/features/scheduling/store";
 import type { Status } from "@/lib/status";
 import { dbJson } from "./json";
 import { webUrl } from "./research";
@@ -21,10 +22,10 @@ export function readSharedWork(saved: unknown): SharedWork | null {
   return work && (work.links.length || work.note) ? work : null;
 }
 
-interface Row { id: string; status: Status; interview: string; shared_work: unknown; linkedin_url: string; portfolio_url: string | null }
-const load = async (db: Db, token: string, lock = "") => (await db.query<Row>(
-  `select a.id, a.status, i.status as interview, a.shared_work, a.linkedin_url, a.portfolio_url
-   from interviews i join applications a on a.id = i.application_id where i.candidate_token = $1 ${lock}`, [token]))[0];
+interface Row { id: string; interview_id: string; status: Status; interview: string; shared_work: unknown; linkedin_url: string; portfolio_url: string | null }
+const load = async (db: Db, token: string) => (await db.query<Row>(
+  `select a.id, i.id as interview_id, a.status, i.status as interview, a.shared_work, a.linkedin_url, a.portfolio_url
+   from interviews i join applications a on a.id = i.application_id where i.candidate_token = $1`, [token]))[0];
 /** The same rule as the interview page: the link of a finished round is closed. */
 const isOpen = (row: Row | undefined): row is Row => row !== undefined && OPEN.includes(row.status) && !["cancelled", "completed"].includes(row.interview);
 
@@ -50,7 +51,11 @@ export async function saveSharedWork(db: Db, token: string, typed: { links: stri
     if (!links.includes(url)) links.push(url);
   }
   return db.tx(async (t) => {
-    const row = await load(t, token, "for update of a");
+    const found = await load(t, token);
+    if (!found) return { error: "This application is no longer open." };
+    // Read again once nothing can change, because the round may just have ended.
+    await lockInterview(t, found.interview_id);
+    const row = await load(t, token);
     if (!isOpen(row)) return { error: "This application is no longer open." };
     const before = SharedWork.safeParse(row.shared_work).data;
     if (!links.length && !note && !readSharedWork(before)) return { error: "Add a link or a few words first. You can also skip this." };

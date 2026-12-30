@@ -121,7 +121,7 @@ describe("facts that code compares", () => {
     expect(says("A tool with 130 stars")).toEqual(["minor: 100 stars on GitHub"]);
     expect(says("On GitHub since 2020")).toEqual(["minor: added to GitHub in 2023"]);
     // Work is often uploaded years after it was done.
-    for (const claim of ["Started in 2020", "Built it in 2020. Published it on GitHub three years later", "Built in 2020, now on GitHub"]) expect(says(claim)).toEqual([]);
+    for (const claim of ["Started in 2020", "Built it in 2020. Published it on GitHub three years later", "Built in 2020, now on GitHub", "Built Support Triage in 2020 before publishing it on GitHub"]) expect(says(claim)).toEqual([]);
     expect(says("Started in 2020, rewritten in 2024")).toEqual([]);
     expect(says("Used by 2000 people and 2015 shops")).toEqual([]);
     expect(says("Written in Rust")).toEqual(["minor: written in Python"]);
@@ -150,6 +150,9 @@ describe("quotes from a README", () => {
     const says = (quote: string, source: string) => checkQuote({ result: "differs", quote }, source);
     expect(says("Supports C++ clients", "# Tool\n\nSupports C# clients.").result).toBe("unclear");
     expect(says("Supports C clients", "Supports C# clients.").result).toBe("unclear");
+    expect(says("Requires version >= 3", "Requires version < 3").result).toBe("unclear");
+    expect(says("Requires version >= 3", "Requires version >= 3.").quote).toBe("Requires version >= 3");
+    expect(says("stops when x != 3", "It stops when x = 3").result).toBe("unclear");
     expect(says("supports c# clients only", "It **Supports** C#   clients, only.")).toEqual({ result: "differs", quote: "Supports C# clients, only" });
   });
 
@@ -437,15 +440,14 @@ describe("GitHub inside research", () => {
     expect((await stored()).github).toMatchObject({ contributions, dead_links: ["https://github.com/sam-example/gone"], problem: { kind: "failed" } });
   });
 
-  it("keeps the projects of an account that no longer names the candidate, and says so", async () => {
+  it("takes back the projects and differences of an account that nothing ties to the candidate any more", async () => {
     await save({});
     answer({ projects: [] });
     await refreshGithub(id(203), { ...mockGithub({ "sam-example": priya() }), contributions: async () => { throw new GithubError("limit", "limit"); } });
-    const first = await stored();
-    expect(first.discrepancies).toHaveLength(1);
+    expect((await stored()).discrepancies).toHaveLength(1);
     await refreshGithub(id(203), mockGithub({ "sam-example": priya({ name: null, company: null }) }));
-    expect(await stored()).toMatchObject({ discrepancies: first.discrepancies, github: { projects: first.github!.projects, not_compared: expect.stringContaining("no longer names") } });
-    expect(await panel()).toMatch(/Read GitHub again[\s\S]*no longer names the candidate/);
+    expect(await stored()).toMatchObject({ profiles: [{ confidence: "low", findings: [] }], discrepancies: [], github: { projects: [] } });
+    expect(await panel()).not.toMatch(/invoice-review|worth asking about/i);
   });
 
   it("lets only one of two clicks read GitHub, and a reading that broke off can be started again", async () => {
@@ -468,7 +470,7 @@ describe("GitHub inside research", () => {
     await save({ github: report({ contributions: { total: 12, repos: [{ name: "example-org/toolkit", url: null, count: 12 }] } }) });
     const html = await panel();
     expect(html).toContain("12 merged");
-    expect(html).toMatch(/confirmed a different address: github\.com\/sam-example[\s\S]*Same employer\./);
+    expect(html).toMatch(/confirmed another page than the candidate gave[\s\S]*Same employer\./);
   });
 
   it("does nothing for mocked, running or unconfirmed research, or without a key", async () => {
@@ -542,7 +544,9 @@ describe("GitHub inside research", () => {
   });
 
   it.each([
-    ["part of a company's name", { name: "Pat Morgan", company: "Cobalt Paymentsworks" }],
+    ["part of a company's name", { company: "Cobalt Paymentsworks" }],
+    ["the company only as a tool in the bio", { name: "nightowl", company: null, bio: "I use Cobalt Payments every day" }],
+    ["the right company with only the same first name", { name: "Priya Jones", company: "Cobalt Payments" }],
     ["the right company with somebody else's full name", { name: "Pat Morgan", company: "Cobalt Payments" }],
     ["only the same name, although older research confirmed it", { company: null }],
   ])("does not trust an account that shows %s", async (_, user) => {
@@ -578,9 +582,28 @@ describe("GitHub inside research", () => {
     expect(await panel()).toContain("same email, but another name");
   });
 
+  it("adds that doubt to an account that older research was sure about", async () => {
+    const [{ email }] = await db.query<{ email: string }>("select c.email from candidates c join applications a on a.candidate_id = c.id where a.id = $1", [id(203)]);
+    await save({});
+    answer({ projects: [] });
+    await refreshGithub(id(203), mockGithub({ "sam-example": { ...priya({ name: "Pat Morgan", company: null }), email } }));
+    expect((await stored()).profiles[0]).toMatchObject({ confidence: "medium", match_reason: expect.stringContaining("shows another name") });
+  });
+
+  it("accepts on a retry the account that GitHub finds by email, although its newest commits hide it", async () => {
+    const [{ email }] = await db.query<{ email: string }>("select c.email from candidates c join applications a on a.candidate_id = c.id where a.id = $1", [id(203)]);
+    await save({ profiles: [profile("no_match", { url: null })], github: report({ username: "", problem: limited }) });
+    answer({ projects: [] });
+    const github = mockGithub({ "sam-example": { ...priya({ name: null, company: null }), email } });
+    await refreshGithub(id(203), { ...github, commits: async () => [{ email: "1+sam@users.noreply.github.com", login: "sam-example" }] });
+    expect((await stored()).profiles[0]).toMatchObject({ confidence: "high", match_reason: expect.stringContaining("did not link it") });
+  });
+
   it("never shows an email address from a project", async () => {
     const text = "Contact sam@example.org for access";
-    await save({ profiles: [profile("high", { findings: [text], match_reason: text })], discrepancies: [{ resume_says: text, online_says: text, source_url: GITHUB, severity: "minor" }] });
+    await save({ profiles: [profile("high", { findings: [text], match_reason: text })], discrepancies: [{ resume_says: text, online_says: text, source_url: GITHUB, severity: "minor" }],
+      github: report({ dead_links: ["https://github.com/sam-example/sam@example.org"], not_compared: text,
+        projects: [{ name: "tool", url: null, description: text, stars: 0, forks: 0, fork: false, created_at: null, pushed_at: null, languages: [], on_resume: text, readme: { result: "agrees", quote: text } }] }) });
     const html = await panel();
     expect(html).toContain("Contact [email hidden] for access");
     expect(html).not.toContain("sam@example.org");

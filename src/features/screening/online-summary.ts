@@ -1,11 +1,11 @@
 import type { ResearchResult } from "@/lib/contracts";
-import { isConfirmed, type StoredResearch } from "./research";
+import { isConfirmed, pageKey, type StoredResearch } from "./research";
 
 type Profile = ResearchResult["profiles"][number];
 type Platform = Profile["platform"];
 export type Difference = ResearchResult["discrepancies"][number];
 
-const NAMES: Record<Platform, string> = { linkedin: "LinkedIn", x: "X", github: "GitHub", portfolio: "website" };
+export const NAMES: Record<Platform, string> = { linkedin: "LinkedIn", x: "X", github: "GitHub", portfolio: "website" };
 const and = (items: string[]) => new Intl.ListFormat("en").format(items);
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** A longer quote is left to the icons, so that the summary stays short. */
@@ -13,17 +13,21 @@ const SHORT = 90;
 
 export const differencesOf = (result: StoredResearch): Difference[] => result.invented?.differences ?? result.discrepancies;
 
-/** Which icon a difference belongs to. */
+/** Which icon a difference belongs to: the confirmed page that it was found on. */
 export function platformOf(difference: Difference, result: StoredResearch): Platform {
-  const same = (d: Difference) => d.online_says === difference.online_says && d.resume_says === difference.resume_says;
+  const same = (d: Difference) => d.online_says === difference.online_says && d.resume_says === difference.resume_says && d.source_url === difference.source_url;
   if (result.github?.differences?.some(same)) return "github";
+  const source = pageKey(difference.source_url);
   // Invented differences have no link.
-  if (!URL.canParse(difference.source_url)) return "linkedin";
-  const host = new URL(difference.source_url).hostname.replace(/^www\./, "");
-  if (/(^|\.)linkedin\.com$/.test(host)) return "linkedin";
-  if (/^(x|twitter)\.com$/.test(host)) return "x";
-  return host === "github.com" ? "github" : "portfolio";
+  if (!source) return "linkedin";
+  const page = result.profiles.find((p) => isConfirmed(p) && p.url && `${source}/`.startsWith(`${pageKey(p.url)}/`));
+  if (page) return page.platform;
+  return source.startsWith("linkedin.com/") ? "linkedin" : source.startsWith("x.com/") ? "x" : source.startsWith("github.com/") ? "github" : "portfolio";
 }
+
+/** True if the summary already quotes the only difference. */
+export const isQuoted = (differences: Difference[]) =>
+  differences.length === 1 && differences[0].resume_says.length <= SHORT && differences[0].online_says.length <= SHORT;
 
 /** The detail that ties a page to the candidate. */
 function why(profile: Profile): string {
@@ -46,7 +50,7 @@ function comparison(result: StoredResearch): string {
   if (differences.length === 1) {
     const [d] = differences;
     const name = NAMES[platformOf(d, result)];
-    return d.resume_says.length <= SHORT && d.online_says.length <= SHORT
+    return isQuoted(differences)
       ? `One detail is worth asking about: the resume says “${d.resume_says}” and ${name} says “${d.online_says}”.`
       : `One detail on ${name} differs from the resume and is worth asking about.`;
   }

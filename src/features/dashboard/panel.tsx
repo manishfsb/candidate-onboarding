@@ -180,12 +180,15 @@ function ContactLinks({ profile, applicationId, screenedAt }: {
       const provided = submitted && accepts(submitted) ? submitted : null;
       // A website on the resume may belong to an employer, so only profiles are taken from there.
       const onResume = platform === "portfolio" ? null : webLink(findProfile(platform, resumeLinks));
-      const url = provided ?? onResume ?? (matched && accepts(matched) ? matched : null);
-      const confirmed = match && url && samePage(url, matched);
+      const named = provided ?? onResume;
+      // The icon opens the page that its findings are about.
+      const other = named && matched && !samePage(named, matched) ? named : null;
+      const url = other || !named ? (matched && accepts(matched) ? matched : named) : named;
+      const confirmed = match && url && !other && samePage(url, matched);
       const result = match ?? results[0];
       const status = invented && result ? result.confidence === "no_match" ? "Mocked · Nothing found" : "Mocked · None of it is real"
         : confirmed ? `Confirmed · ${match.confidence} confidence`
-        : match && url ? `Research confirmed a different address: ${matched?.hostname.replace(/^www\./, "")}${matched?.pathname.replace(/\/$/, "")}`
+        : match && url ? "Research confirmed another page than the candidate gave"
         : result && (url || result.confidence === "low") ? "Not confirmed"
         : result ? "Nothing public found" : url ? "Not checked yet" : "Not provided";
       const tooltip = `contact-${platform}`;
@@ -202,7 +205,8 @@ function ContactLinks({ profile, applicationId, screenedAt }: {
         {platform === "portfolio" && <span className={s.website}>Website</span>}
         <span className={s.tooltip} id={tooltip} role="tooltip">
           {name}<small>{status}</small>
-          {url && <small>{url.hostname.replace(/^www\./, "")} · {provided ? "from the candidate" : onResume ? "on the resume" : "found online"}</small>}
+          {url && <small>{url.hostname.replace(/^www\./, "")} · {other ? "found online" : provided ? "from the candidate" : onResume ? "on the resume" : "found online"}</small>}
+          {other && <small>{provided ? "The candidate gave" : "The resume names"} {emailHider([])(`${other.hostname.replace(/^www\./, "")}${other.pathname.replace(/\/$/, "")}`)}</small>}
           {result?.sections && <small>Experience {SECTIONS[result.sections.experience]} · Education {SECTIONS[result.sections.education]}</small>}
           {result && !invented && <small>{emailHider([])(result.match_reason)}</small>}
           {saved && <PlatformFindings platform={platform} result={saved}/>}

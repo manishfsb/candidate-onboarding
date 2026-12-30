@@ -1226,7 +1226,8 @@ describe("profile", () => {
     // Found online only: a confirmed account becomes a link, and a weak match does not.
     await save([result("x", "medium", "https://x.com/priya", "Links to the same site."), result("linkedin", "high", "https://linkedin.com/in/other", "Fits the resume.")]);
     expect(await icon("X")).toMatch(/href="https:\/\/x.com\/priya".*data-confirmed="true".*found online/);
-    expect(await icon("LinkedIn")).toMatch(/in\/Priya\/".*data-confirmed="false".*Research confirmed a different address/);
+    // The icon opens the page that its findings are about, and names the other one.
+    expect(await icon("LinkedIn")).toMatch(/href="https:\/\/linkedin.com\/in\/other".*data-confirmed="false".*confirmed another page than the candidate gave.*The candidate gave linkedin.com\/in\/Priya/);
     await save([result("x", "low", "https://x.com/someone", "Same name only.")]);
     expect(await icon("X")).toMatch(/aria-disabled="true".*Not confirmed.*Same name only\./);
     // Running or failed research says nothing yet.
