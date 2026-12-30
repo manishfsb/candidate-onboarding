@@ -3669,4 +3669,47 @@ describe("booking at once", () => {
     const html = renderToStaticMarkup(createElement(CandidateView, { interview: i, slots: await slotsOf(db, i.id), open: await openTimes(db, i) }));
     expect(html).toMatch(/Send times<\/button>/);
   });
+
+  describe("the page after new times were sent", () => {
+    const pageOf = async (i: Interview) => {
+      const now = (await findInterview(db, "id", i.id))!;
+      return renderToStaticMarkup(createElement(CandidateView, { interview: now, slots: await slotsOf(db, i.id), open: await openTimes(db, now) }));
+    };
+
+    it("says nothing about times that waited for the interviewer, and books the next choice", async () => {
+      config.scheduling.bookAtOnce = false;
+      const i = await offered();
+      await send(i);
+      expect(await pageOf(i)).toContain("Waiting for");
+      config.scheduling.bookAtOnce = true;
+      await sendNewTimes(i.id);
+      const html = await pageOf(i);
+      expect(html).toContain("Choose your interview times");
+      expect(html).not.toMatch(/We sent these|when they confirm one/);
+      const times = await choice(i);
+      await book(i, times);
+      expect(await chosen(i)).toEqual([times[0]]);
+    });
+
+    it("says nothing about a message from before, and still answers a new one", async () => {
+      const i = await offered();
+      claudeSays({ kind: "question", quote: "Who will I meet?" });
+      await asks(i, "Who will I meet?");
+      expect(await pageOf(i)).toContain("A recruiter will read your message");
+      await sendNewTimes(i.id);
+      expect(await pageOf(i)).not.toContain("A recruiter will read your message");
+      claudeSays({ kind: "question", quote: "Is it on video?" });
+      await asks(i, "Is it on video?");
+      expect(await pageOf(i)).toContain("A recruiter will read your message");
+    });
+
+    it("still says why they have to choose again when the interviewer is no longer free", async () => {
+      config.scheduling.bookAtOnce = false;
+      const i = await offered();
+      await send(i);
+      google.meetings = (await active(i, "awaiting_interviewer")).map((s) => ({ start: s.starts_at, end: s.ends_at }));
+      await settle(i.id);
+      expect(await pageOf(i)).toContain("is no longer free at the times you chose");
+    });
+  });
 });

@@ -60,7 +60,7 @@ export async function resetOptions(db: Db, interviewId: string, byRecruiter = fa
     // The interviewer's own times are gone, so the next choice needs their confirmation again. A message
     // of theirs that is still being read is about the old times, and would block that choice.
     i.requests = i.requests.map((r) => ({
-      ...r, ...(r.offered && { offered: false }), ...(r.from === "interviewer" && !r.done && { done: true, outcome: SUPERSEDED }),
+      ...r, ...(r.done && { before_restart: true }), ...(r.offered && { offered: false }), ...(r.from === "interviewer" && !r.done && { done: true, outcome: SUPERSEDED }),
     }));
     await saveRequests(t, i.id, i.requests);
     // Whether an email then goes out is shown by the status, not claimed here.

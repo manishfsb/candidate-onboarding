@@ -37,6 +37,8 @@ export interface TimeRequest {
   told?: boolean;
   /** The candidate chose these times from the calendar. One is booked at once, or the interviewer confirms one. */
   picked?: boolean;
+  /** New times were sent after this was answered, so the candidate's page no longer shows the answer. */
+  before_restart?: boolean;
   /** The start time that was booked out of `proposed` without asking the interviewer. */
   booked?: string;
   /** The time the interviewer confirmed out of `proposed`, and when. A recruiter's booking by phone does not set it. */

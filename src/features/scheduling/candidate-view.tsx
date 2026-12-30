@@ -229,11 +229,13 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
       hint={BOX.hint} placeholder={BOX.placeholder} required
       fallbackZone={zone} maxLength={MAX_MESSAGE} />
   );
+  // While they can choose, times they sent before are only news when the interviewer turned out not to be free.
+  const outdated = last?.before_restart || (last?.picked && !last.refused_at);
   const choices = held.length + soon.length + later.length > 0;
   const status = working ? (
     <p role="status" className={s.notice}>We are looking for a time that matches your message. This takes a few seconds.</p>
   ) : (
-    last?.outcome && <p role="status" className={s.notice}>{last.outcome}</p>
+    last?.outcome && !outdated && <p role="status" className={s.notice}>{last.outcome}</p>
   );
 
   if (!choices)
