@@ -96,3 +96,40 @@
   font-weight: 500;
   cursor: pointer;
 }
+
+/* Moves for as long as the work takes. It shows no percentage, because Claude does not report one. */
+.loading {
+  position: relative;
+  overflow: hidden;
+  height: .375rem;
+  margin-top: .75rem;
+  border-radius: 999px;
+  background: #dfe8fc;
+}
+
+.loading::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 35%;
+  border-radius: inherit;
+  background: var(--blue);
+  animation: loading 1.5s ease-in-out infinite;
+}
+
+@keyframes loading {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(286%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading::after {
+    width: 100%;
+    animation: loading-fade 2s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes loading-fade {
+  from { opacity: .3; }
+  to { opacity: .8; }
+}

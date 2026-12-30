@@ -132,7 +132,10 @@ export function RoleMatcher({ maxBytes, openRoles }: { maxBytes: number; openRol
         </label>
       </div>
       <div role="status" className="px-5 text-sm text-slate-700 sm:px-6">
-        {reading && <p className="pb-4">{reading === "matches" ? "Comparing your resume with open roles. This takes 10 to 20 seconds…" : "Reading your resume…"}</p>}
+        {reading && <div className="pb-5">
+          <p>{reading === "matches" ? "Comparing your resume with open roles…" : "Reading your resume…"}</p>
+          <div aria-hidden="true" className={styles.loading} />
+        </div>}
         {file && !reading && !result && (
           <button type="button" className="mb-3 min-h-10 cursor-pointer font-semibold text-blue-800 hover:underline"
             onClick={() => void chooseResume(file, "matches", maxBytes)}>Find matches with this resume</button>
@@ -153,12 +156,8 @@ export function RoleMatcher({ maxBytes, openRoles }: { maxBytes: number; openRol
             <Icon name="info" /> How it works <Icon name="down" className="size-4 group-open:rotate-180" />
           </summary>
           <p className="max-w-2xl pb-3 leading-relaxed">
-            {result && (result.compared < result.open
-              ? `Claude reviewed all ${result.open} open roles and compared ${result.compared} in detail. `
-              : `Claude compared all ${result.open} open roles. `)}
-            We show up to {portalDisplay.matches} matches. Suggestions don’t affect your application.
-            Your resume and contact details carry over to the form in this tab. Refreshing or closing it clears them.
-            {" "}<Link href="/privacy" target="_blank" className="text-blue-800 underline">Privacy</Link>
+            Claude Haiku compares your resume with {openRoles === 1 ? "our open role" : `all ${openRoles} open roles`} and
+            shows up to {portalDisplay.matches} that suit it best.
           </p>
         </details>
       </div>
