@@ -5,7 +5,7 @@ import { config } from "@/lib/config";
 import { getDb, type Db } from "@/lib/db";
 import { deliver, sentAt, unsure } from "./deliver";
 import { formatTime, hoursFromNow } from "./availability";
-import { approvalEmail, bothClocks, movingEmail, notetakerNotice, offeredEmail, offerEmail, plain, refusedEmail, withdrawnEmail } from "./emails";
+import { approvalEmail, bookedEmail, bothClocks, movingEmail, notetakerNotice, offeredEmail, offerEmail, plain, refusedEmail, withdrawnEmail } from "./emails";
 import { canForget, googleId, homeOf, idOf, interviewKey, inviteKey, isInterview, isInvited, isPlaced, pendingId } from "./events";
 import { holdOptions } from "./holds";
 import { clashingSlots } from "./open-times";
@@ -119,6 +119,7 @@ async function advance(db: Db, id: string): Promise<boolean> {
       // Last, so a time is never free on the calendar before the invite is on it.
       await removeHolds(db, now);
     },
+    () => tellInterviewer(db, id),
     () => tellAboutRefusal(db, now),
     () => tellAboutOffer(db, now),
     () => tellRecruiter(db, now),
@@ -176,6 +177,21 @@ async function tellRecruiter(db: Db, i: Interview) {
     });
     if (result !== "sending") await mark(db, i, request.id, { tell_recruiter: false });
   }
+}
+
+/**
+ * Their interview was booked without asking them. Google sends no email about an event on someone's own calendar,
+ * so this one does. Goes out once per booking, after the event exists. Unclear whether it arrived: nobody is asked
+ * to look into it, because the calendar says the same.
+ */
+async function tellInterviewer(db: Db, id: string) {
+  const i = await findInterview(db, "id", id);
+  if (!i || i.status !== "confirmed" || !isPlaced(i.calendar_event_id)) return;
+  const slot = (await slotsOf(db, id)).find((s) => s.status === "confirmed");
+  if (!slot || slot.starts_at <= new Date() || !bookedAtOnce(i, slot)) return;
+  await deliver(db, {
+    ...bookedEmail(i, slot.starts_at, await mayReadAdjustments(i)), to: i.interviewer_email, dedupeKey: `booked:${slot.id}`, applicationId: i.application_id,
+  });
 }
 
 /** Tells the candidate, the recruiter and, when they were asked for a time before, the interviewer. */
@@ -289,6 +305,9 @@ async function removeHolds(db: Db, i: Interview) {
   }
 }
 
+/** True when nobody asked the interviewer about this time. */
+const bookedAtOnce = (i: Interview, slot: Slot) => questionOf(i).question?.booked === slot.starts_at.toISOString() && !questionOf(i).answered;
+
 async function sendInvite(db: Db, i: Interview) {
   const slot = (await slotsOf(db, i.id)).find((s) => s.status === "confirmed");
   if (!slot) return;
@@ -336,8 +355,8 @@ async function sendInvite(db: Db, i: Interview) {
     start: slot.starts_at,
     end: slot.ends_at,
     // The interviewer confirmed this time, so they are down as Yes. The candidate's own Yes shows they saw it.
-    // A time that a recruiter agreed by phone is new to the interviewer.
-    attendees: [{ email: i.candidate_email }, { email: i.interviewer_email, accepted: !i.requests.some((r) => r.by_phone === slot.starts_at.toISOString()) }],
+    // A time that was booked at once, or that a recruiter agreed by phone, is new to the interviewer. They can still say No.
+    attendees: [{ email: i.candidate_email }, { email: i.interviewer_email, accepted: !bookedAtOnce(i, slot) && !i.requests.some((r) => r.by_phone === slot.starts_at.toISOString()) }],
   });
   const [saved] = await db.query<{ status: string }>(
     "update interviews set calendar_event_id = $2, meet_link = $3 where id = $1 and right(calendar_event_id, 40) = $4 returning status",

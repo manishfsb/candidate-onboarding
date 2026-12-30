@@ -46,9 +46,9 @@ If Claude fails twice, a standard "Why Niural" is used and marked. Reloading the
 
 ## Interview scheduling
 
-The candidate chooses 3 to 5 times from the interviewer's free calendar, and the interviewer confirms one. The calendar invite with the Meet link then goes to both. If none of them work, the interviewer sends 3 to 5 of their own and the candidate's choice is booked at once. If that fails too, a recruiter is told to call.
+The candidate chooses 3 to 5 times from the interviewer's free calendar. The app books the earliest one that is still free and sends a Google Calendar invite with the Meet link to both. The interviewer also gets an email, because Google sends none about an event on their own calendar. If they cannot make it, they answer No or open the link in that email and send 3 to 5 of their own times, and the candidate's choice is booked at once. If that fails too, a recruiter is told to call.
 
-**A deliberate difference from the assignment.** It says to confirm as soon as the candidate picks a slot. Here the interviewer confirms first. A free calendar does not mean that someone can make it, and with one time per email, every No starts another round. Sending several times keeps it to one email for each person in most cases. The cost is that a booking waits for the interviewer, so they are reminded after 24 hours and a recruiter is told 24 hours later. How two candidates are kept from getting the same time, and the known limits, are in [src/features/scheduling/README.md](src/features/scheduling/README.md).
+**Why three times and not one.** Another candidate can take a time while the page is open. The page reads the calendar again every 15 seconds, and when a time is taken in between, the app books the next one on the list. The candidate only has to choose again when all of them are gone. The cost of booking at once is that a free calendar does not always mean that someone can make it, so the interviewer sometimes has to move an interview. With `bookAtOnce: false` in `src/lib/config.ts`, the interviewer confirms one of the times first. How two candidates are kept from getting the same time, and the known limits, are in [src/features/scheduling/README.md](src/features/scheduling/README.md).
 
 ## Offers and signatures
 

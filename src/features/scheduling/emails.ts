@@ -70,7 +70,7 @@ export function offerEmail(i: Interview) {
     ],
     button: { label: "Choose times", url: candidateLink(i) },
     after: [
-      `${i.interviewer_name} confirms one of them, and you get an invite with the Google Meet link. Please answer Yes there. If something changes, answer No and we will help you find another time.`,
+      `${config.scheduling.bookAtOnce ? "We book the earliest one that is still free" : `${i.interviewer_name} confirms one of them`}, and you get an invite with the Google Meet link. Please answer Yes there. If something changes, answer No and we will help you find another time.`,
       ...notetakerNotice("You can turn it off on the same page after you choose times."),
     ],
   });
@@ -165,6 +165,18 @@ export function approvalEmail(i: Interview, times: Date[], quote: string | null,
         ? [`Some of these are outside 9 AM to 5 PM, because of the time difference with ${zonePlace(i.candidate_timezone ?? i.interviewer_timezone)}. Suggest others if that does not suit you.`] : []),
       `${one ? "It is" : "They are"} held on your calendar until you answer. Confirming one sends the invite to both of you${one ? "" : " and frees the rest"}. If none work, choose times that do on the same page.`,
     ],
+  });
+}
+
+/** The app booked the candidate's earliest time. The interviewer has nothing to do, unless they cannot make it. */
+export function bookedEmail(i: Interview, at: Date, toRecruiter: boolean) {
+  return compose({
+    subject: `Interview booked with ${i.candidate_name}`,
+    name: i.interviewer_name,
+    before: [`Your ${strong(`${minutes}-minute`)} video ${roundName(i)} with ${strong(i.candidate_name)} for the ${i.job_title} role is on ${strong(formatTime(at, i.interviewer_timezone))}.`,
+      "This time was free on your calendar. The event is there now, with the Google Meet link."],
+    button: { label: "See the interview", url: interviewerLink(i) },
+    after: [...adjustmentLines(i, toRecruiter), `If you cannot make it, choose other times on the same page, and ${i.candidate_name} picks one of them.`],
   });
 }
 

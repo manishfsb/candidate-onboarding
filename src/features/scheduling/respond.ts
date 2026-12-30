@@ -104,8 +104,12 @@ function requireEnough(times: TimeRange[], { soon, later }: OpenTimes) {
   if (times.length < least) throw new ScheduleError(`Choose at least ${least} ${least === 1 ? "time" : "times"}.`);
 }
 
-function requireFree(times: TimeRange[], { soon, later }: OpenTimes, zone: string) {
-  const gone = times.filter((time) => !canStart([...soon, ...later], time.start)).map((time) => formatTime(time.start, zone));
+const isOpen = (time: TimeRange, { soon, later }: OpenTimes) => canStart([...soon, ...later], time.start);
+function requireFree(times: TimeRange[], open: OpenTimes, zone: string) {
+  refuseGone(times.filter((time) => !isOpen(time, open)), zone);
+}
+function refuseGone(times: TimeRange[], zone: string) {
+  const gone = times.map((time) => formatTime(time.start, zone));
   if (gone.length === 1) throw new ScheduleError(`${gone[0]} is no longer available. Please choose another time.`);
   // All of them, because all of them leave the choice on the page.
   if (gone.length) throw new ScheduleError(`${gone.slice(0, -1).join("; ")} and ${gone.at(-1)} are no longer available. Please choose other times.`);
@@ -121,8 +125,9 @@ const sameTimes = (times: TimeRange[], proposed: string[] = []) =>
   times.length === proposed.length && times.every((time, n) => time.start.toISOString() === proposed[n]);
 
 /**
- * The candidate sends several times and the interviewer confirms one. All of them are held until
- * then, and the suggested times they did not choose are free again.
+ * The candidate sends several times. The earliest one that is still free is booked at once. Without
+ * `bookAtOnce`, all of them are held until the interviewer confirms one. Either way, the suggested
+ * times they did not choose are free again.
  */
 export async function sendTimes(db: Db, token: string, starts: string[], timezone: string | null, text = ""): Promise<string> {
   const note = clean(text);
@@ -131,10 +136,12 @@ export async function sendTimes(db: Db, token: string, starts: string[], timezon
   const times = readChoice(starts);
   const slots = await slotsOf(db, found.id);
   // A second click on the same button.
-  if (found.status === "awaiting_interviewer" && sameTimes(times, questionOf(found).question?.proposed)) return found.id;
+  const last = questionOf(found).question;
+  if ((found.status === "awaiting_interviewer" || (found.status === "confirmed" && last?.booked)) && sameTimes(times, last?.proposed)) return found.id;
   requireChoosing(found, slots);
 
   const zone = timezone && isTimezone(timezone) ? timezone : (found.candidate_timezone ?? found.interviewer_timezone);
+  if (config.scheduling.bookAtOnce) return bookEarliest(db, found, times, zone, note);
   const soonest = hoursFromNow(config.scheduling.noticeHours);
   const held = (all: Slot[]) => all.filter((s) => s.status === "held" && s.starts_at >= soonest && times.some((time) => time.start.getTime() === s.starts_at.getTime()));
   const isHeld = (time: TimeRange, all: Slot[]) => held(all).some((s) => s.starts_at.getTime() === time.start.getTime());
@@ -164,6 +171,48 @@ export async function sendTimes(db: Db, token: string, starts: string[], timezon
     await t.query(
       "update interviews set status = 'awaiting_interviewer', candidate_timezone = $2, offered_at = coalesce(offered_at, now()), nudge_sent_at = null, flagged_at = null where id = $1", [i.id, zone]);
     await needPerson(t, i.id, null);
+    return i.id;
+  });
+}
+
+/**
+ * Books the earliest of these times that is free now. They all suit the candidate, so one that someone
+ * else took meanwhile is skipped. The candidate chooses again only when every one of them is gone.
+ */
+async function bookEarliest(db: Db, found: Interview, times: TimeRange[], zone: string, note: string): Promise<string> {
+  // Always read again, also for suggested times: nobody looks at the calendar after this.
+  const open = await readOpenTimes(db, found);
+  requireEnough(times, open);
+  const free = times.filter((time) => isOpen(time, open));
+  if (!free.length) refuseGone(times, zone);
+
+  return db.tx(async (t) => {
+    const i = await lockInterview(t, found.id);
+    const now = await slotsOf(t, i.id);
+    requireChoosing(i, now);
+    if (i.requests.some((r) => !r.done && !r.with_booking)) throw new ScheduleError("We are still working on your last message.");
+    const mine = (time: TimeRange) => now.find((s) => s.status === "held" && s.starts_at.getTime() === time.start.getTime());
+    await t.query("update interview_slots set status = 'awaiting_interviewer' where id = any($1::uuid[])", [free.flatMap((time) => mine(time)?.id ?? [])]);
+    // First, because a time they chose can overlap a suggestion they did not choose.
+    await releaseSlots(t, i.id, ["held"]);
+    let slot: Slot | undefined;
+    for (const time of free) {
+      // Someone else can book it between the look at the calendar and this moment.
+      if (!mine(time) && !(await holdTimes(t, i, [time], 1, "awaiting_interviewer")).length) continue;
+      slot = (await slotsOf(t, i.id)).find((s) => s.status === "awaiting_interviewer" && s.starts_at.getTime() === time.start.getTime());
+      break;
+    }
+    if (!slot) {
+      refuseGone(times, zone);
+      throw new ScheduleError(GONE);
+    }
+    i.requests = [...i.requests, {
+      ...newMessage("candidate", ""), done: true, picked: true, booked: slot.starts_at.toISOString(), proposed: times.map((time) => time.start.toISOString()),
+      outcome: "Booked the earliest one that was free.",
+    }];
+    await saveRequests(t, i.id, i.requests);
+    await t.query("update interviews set offered_at = coalesce(offered_at, now()), nudge_sent_at = null, flagged_at = null where id = $1", [i.id]);
+    await book(t, i, slot.id, zone, note);
     return i.id;
   });
 }

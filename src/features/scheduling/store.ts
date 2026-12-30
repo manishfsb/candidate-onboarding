@@ -35,8 +35,10 @@ export interface TimeRequest {
   refused_at?: string;
   /** The candidate was emailed about the no, or about the times the interviewer offered. */
   told?: boolean;
-  /** The candidate chose these times from the calendar and the interviewer confirms one. */
+  /** The candidate chose these times from the calendar. One is booked at once, or the interviewer confirms one. */
   picked?: boolean;
+  /** The start time that was booked out of `proposed` without asking the interviewer. */
+  booked?: string;
   /** The time the interviewer confirmed out of `proposed`, and when. A recruiter's booking by phone does not set it. */
   approved?: { start: string; at: string };
   /** The interviewer can make the `proposed` times, so the candidate's choice is booked at once. */
@@ -107,7 +109,7 @@ export const TOLD = `array(
   select r->>'id' from jsonb_array_elements(i.requests) r
   where r->'reading'->>'kind' = 'accommodation' and exists (
     select 1 from messages m where m.application_id = i.application_id and m.recipient = v.email and m.status = 'sent'
-      and m.dedupe_key ~ '^(approve|remind|soon):' and position('“' || (r->>'text') || '”' in m.body) > 0)) as told`;
+      and m.dedupe_key ~ '^(approve|remind|booked|soon):' and position('“' || (r->>'text') || '”' in m.body) > 0)) as told`;
 
 const SELECT = `
   select i.id, i.application_id, a.status as application_status, i.round, i.status, i.candidate_token,

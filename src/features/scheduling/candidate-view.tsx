@@ -252,7 +252,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
   return (
     <>
       {working && <AutoRefresh />}
-      <ChooseForm {...form} mode="choose" most={maxChoices}
+      <ChooseForm {...form} mode="choose" most={maxChoices} atOnce={config.scheduling.bookAtOnce}
         // Fewer are fine when the calendar has no room for more.
         least={Math.max(1, Math.min(minChoices, free ? roomFor([...free.soon, ...free.later], slotMinutes) : held.length))}
         suggested={held.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString(), week: week(slot.starts_at) }))}

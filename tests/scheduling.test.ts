@@ -33,6 +33,7 @@ import { currentName, OTHER_US_ZONES, ROLE_ZONES, zoneLabel, zonePlace, zoneShor
 import { ADMIN } from "@/features/signin/people";
 import postings from "@/lib/db/fixtures/niural-jobs.json";
 import { newSession, SESSION_COOKIE } from "@/lib/auth";
+import { config } from "@/lib/config";
 import { migrate, openLocal, type Db } from "@/lib/db";
 import { transition } from "@/lib/status";
 import { seedDemo } from "./helpers/demo";
@@ -157,6 +158,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  // Most tests are about the setting where the interviewer confirms. "booking at once" turns the usual one on.
+  config.scheduling.bookAtOnce = false;
   auth.set("cookie", `${SESSION_COOKIE}=${newSession().value}`);
   vi.spyOn(console, "error").mockImplementation(() => {});
   google.events.clear();
@@ -3519,5 +3522,151 @@ describe("the hours an interviewer usually chooses", () => {
     const days = businessDays(new Date(), 3, NY);
     const busy = days.map((d) => ({ start: atClock(d, 12 * 60, NY)!, end: atClock(d, 17 * 60, NY)! }));
     expect(spread(freeTimes({ days, timezone: NY, busy }), 5, NY, "afternoon")).toHaveLength(5);
+  });
+});
+
+describe("booking at once", () => {
+  beforeEach(() => { config.scheduling.bookAtOnce = true; });
+  const chosen = async (i: Interview) => (await active(i, "confirmed")).map((s) => s.starts_at.toISOString());
+  const book = (i: Interview, times: string[], note = "") => sendTimes(db, i.candidate_token, times, NY, note);
+  /** Free times that both can see and nobody was offered, a day apart. */
+  async function shared(...people: Interview[]) {
+    const lists = await Promise.all(people.map(async (i) => { const o = await openTimes(db, i); return [...o.soon, ...o.later].flatMap((b) => startsIn(b, 45)).map((d) => d.toISOString()); }));
+    const offeredTo = (await Promise.all(people.map((i) => active(i)))).flat();
+    const both = lists[0].filter((at) => lists.every((list) => list.includes(at)) &&
+      !offeredTo.some((s) => overlaps({ start: s.starts_at, end: s.ends_at }, { start: new Date(at), end: new Date(Date.parse(at) + 45 * 60_000) })));
+    return [...new Map(both.map((at) => [clock(new Date(at), NY).day, at])).values()].slice(0, 3);
+  }
+
+  it("books the earliest time, invites both and frees the rest, without asking the interviewer", async () => {
+    const i = await offered();
+    const times = await choice(i);
+    await book(i, times.toReversed());
+    await settle(i.id);
+    expect(await chosen(i)).toEqual([times[0]]);
+    expect([...(await active(i)), ...(await active(i, "awaiting_interviewer"))]).toEqual([]);
+    expect(await statusOf(3)).toBe("in_interview");
+    const events = [...google.events.values()];
+    expect(events).toHaveLength(1);
+    expect(events[0].start.toISOString()).toBe(times[0]);
+    expect(events[0].attendees.sort()).toEqual([i.candidate_email, i.interviewer_email].sort());
+    // Nobody asked them, so they are not down as Yes.
+    expect(events[0].accepted).toEqual([]);
+    expect(await mails("approve:%")).toEqual([]);
+    const told = await mails("booked:%");
+    expect(told.map((m) => m.recipient)).toEqual([i.interviewer_email]);
+    expect(told[0].body).toContain(formatTime(new Date(times[0]), NY));
+    expect(await review(i)).toContain("Interview booked");
+    await runSchedulingJobs();
+    await runSchedulingJobs();
+    expect(await mails("booked:%")).toHaveLength(1);
+  });
+
+  it("skips a time that someone else took, and refuses only when all are gone", async () => {
+    const [a, b] = [await offered(3), await offered(4)];
+    const both = await shared(a, b);
+    await book(a, both);
+    await book(b, both);
+    expect([await chosen(a), await chosen(b)]).toEqual([[both[0]], [both[1]]]);
+    const c = await offered(5);
+    google.meetings = [{ start: new Date(both[2]), end: new Date(Date.parse(both[2]) + 45 * 60_000) }];
+    const before = (await active(c)).length;
+    await expect(book(c, both)).rejects.toThrow(/ and .* are no longer available\. Please choose other times\./);
+    expect((await active(c)).length).toBe(before);
+    expect((await current(5)).status).toBe("awaiting_candidate");
+  });
+
+  it("gives two candidates who send the same times at the same moment different ones", async () => {
+    const [a, b] = [await offered(3), await offered(4)];
+    const both = await shared(a, b);
+    const results = await Promise.allSettled([book(a, both), book(b, both)]);
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect([...(await chosen(a)), ...(await chosen(b))].sort()).toEqual(both.slice(0, 2));
+  });
+
+  it("skips a suggested time that a meeting was put on top of", async () => {
+    const i = await offered();
+    const times = await choice(i);
+    google.meetings = [{ start: new Date(times[0]), end: new Date(Date.parse(times[0]) + 45 * 60_000) }];
+    await book(i, times);
+    expect(await chosen(i)).toEqual([times[1]]);
+  });
+
+  it("books nothing while Google cannot be read, and once after a double click", async () => {
+    const i = await offered();
+    const times = await choice(i);
+    google.fail = (call) => call === "busy";
+    await expect(book(i, times)).rejects.toThrow(/try again in a minute/);
+    expect(await active(i)).toHaveLength(5);
+    google.fail = null;
+    await Promise.all([book(i, times), book(i, times)].map((sent) => sent.catch((error) => expect(String(error)).toMatch(/already confirmed/))));
+    await book(i, times);
+    expect(await chosen(i)).toEqual([times[0]]);
+    expect((await current(3)).requests.filter((r) => r.picked)).toHaveLength(1);
+    await expect(book(i, times.slice(1))).rejects.toThrow(/already confirmed/);
+  });
+
+  it("still needs three times, and one that is at least a day away", async () => {
+    const i = await offered();
+    const times = await choice(i);
+    await expect(book(i, times.slice(0, 2))).rejects.toThrow("Choose at least 3 times.");
+    const soon = new Date(Math.ceil(Date.now() / 900_000) * 900_000 + 3_600_000).toISOString();
+    await book(i, [soon, ...times.slice(0, 2)]);
+    expect(await chosen(i)).toEqual([times[0]]);
+  });
+
+  it("sends the invite and the interviewer's email later when Google fails, and keeps the booking", async () => {
+    const i = await offered();
+    const times = await choice(i);
+    await book(i, times);
+    google.fail = (call) => call === "interview";
+    await settle(i.id);
+    expect(await mails("booked:%")).toEqual([]);
+    expect(await chosen(i)).toEqual([times[0]]);
+    google.fail = null;
+    await runSchedulingJobs();
+    expect([...google.events.values()].map((e) => e.start.toISOString())).toEqual([times[0]]);
+    expect(await mails("booked:%")).toHaveLength(1);
+  });
+
+  it("lets the interviewer say No in the invite and send other times", async () => {
+    const i = await offered();
+    await book(i, await choice(i));
+    await settle(i.id);
+    google.interviewer = "declined";
+    await runSchedulingJobs();
+    const [mail] = await mails("said-no:%:interviewer");
+    expect(mail.recipient).toBe(i.interviewer_email);
+    const now = await current(3);
+    const { open } = await reviewOf(db, now, true);
+    const others = open!.soon.flatMap((b) => startsIn(b, 45)).filter((_, n) => n % 4 === 0).slice(0, 3).map((d) => d.toISOString());
+    await giveUpTime(db, i.interviewer_token, others, (await active(i, "confirmed"))[0].id);
+    await settle(i.id);
+    expect((await active(i)).map((s) => s.starts_at.toISOString())).toEqual(others);
+    expect(await mails("offered:%")).toHaveLength(1);
+    // Their own time is booked with a Yes from them, and without the email about a booking they did not know of.
+    await pickTime(db, i.candidate_token, (await active(i))[0].id, NY);
+    await settle(i.id);
+    expect([...google.events.values()].map((e) => e.accepted)).toEqual([[i.interviewer_email]]);
+    expect(await mails("booked:%")).toHaveLength(1);
+  });
+
+  it("passes a request for an adjustment on with the booking, and keeps the booking", async () => {
+    const i = await offered();
+    claudeSays({ kind: "accommodation", quote: "live captions" });
+    await book(i, await choice(i), "I need live captions.");
+    await settle(i.id);
+    const now = await current(3);
+    expect(now.status).toBe("confirmed");
+    expect(now.requests.find((r) => r.with_booking)?.reading?.kind).toBe("accommodation");
+    expect((await mails("booked:%"))[0].body).toContain("Please prepare:");
+  });
+
+  it("says so in the first email and on the page", async () => {
+    const i = await offered();
+    expect((await mails("offer:%"))[0].body).toContain("We book the earliest one that is still free");
+    expect((await mails("offer:%"))[0].body).not.toContain("confirms one of them");
+    const html = renderToStaticMarkup(createElement(CandidateView, { interview: i, slots: await slotsOf(db, i.id), open: await openTimes(db, i) }));
+    expect(html).toMatch(/Send times<\/button>/);
   });
 });

@@ -2,6 +2,7 @@
 
 import { Icon } from "@/features/dashboard/icons";
 import { useActionState, useEffect, useRef, useState } from "react";
+import { FreshTimes } from "./fresh-times";
 import type { FormState } from "./actions";
 import { addDays, clock, gridHours, isWeekend, piecesOf, startsIn } from "./clock";
 import { formatDay, formatHour, setZone, useDeviceZone, useZone } from "./local-times";
@@ -68,7 +69,7 @@ export function Closed({ status, unsent, onReturn }: { status: React.ReactNode; 
 }
 
 const HEADINGS = {
-  /** A candidate sends several times, and the interviewer confirms one. */
+  /** A candidate sends several times, and one of them is booked. See `atOnce`. */
   choose: "Choose your interview times",
   /** A candidate asks for one new time for a booked interview. */
   move: "Change your interview time",
@@ -81,7 +82,7 @@ const HEADINGS = {
  * then starts inside it. A candidate sees when the interviewer is free and nothing about their
  * meetings. Later weeks open only when someone asks for them.
  */
-export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me, other, least, most, title, minutes, fallbackZone, status, box, booked = null, back = null, children }: {
+export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me, other, least, most, title, minutes, fallbackZone, status, box, booked = null, back = null, atOnce = false, children }: {
   mode: keyof typeof HEADINGS;
   suggested: { id: string; start: string; week: number }[];
   soon: Free[];
@@ -104,6 +105,8 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
   booked?: { start: string; week: number } | null;
   /** Names the link back to the page they came from. Without it, a candidate can close the page. */
   back?: string | null;
+  /** The earliest time they send is booked. Otherwise the interviewer confirms one. */
+  atOnce?: boolean;
   children?: React.ReactNode;
 }) {
   const [state, submit, pending] = useActionState(action, {});
@@ -139,10 +142,12 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
   const all = [...first, ...extra];
   const visible = showLater || !first.length ? all : first;
 
-  const openBlock = visible.find((block) => block.start === open);
+  // Someone can take part of the block while they look at it. What is left of it stays open.
+  const openBlock = visible.find((block) => block.start === open) ?? visible.find((block) => open !== null && block.start < open && open < block.end);
   const possible = openBlock ? startsOf(openBlock) : [];
-  // The page is read again after an error, and a time that is gone then leaves the choice.
+  // The page is read again after an error and while they choose, and a time that is gone then leaves the choice.
   const chosen = picked.filter((at) => holder(at, all)).sort();
+  const lost = picked.filter((at) => !holder(at, all)).sort();
   const single = most === 1;
   const error = !pending && state !== handled ? state.error : undefined;
   const count = chosen.length < least && !single && <><strong>{chosen.length} of {least} chosen.</strong> {chosen.length ? `Choose ${least - chosen.length} more.` : `Choose ${least === most ? least : `${least} to ${most}`} times in the calendar.`}</>;
@@ -358,6 +363,7 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
         )}
       </div>
 
+      {mode !== "offer" && <FreshTimes paused={pending || sending} />}
       <form action={submit} className={s.foot}>
         <input type="hidden" name="timezone" value={zone} />
         <input type="hidden" name="message" value={message} />
@@ -391,15 +397,16 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
         )}
         <p aria-live="polite">
           {error ? <><span role="alert" className={s.footError}>{error}</span> {count}</>
+            : lost.length ? <><span className={s.footError} suppressHydrationWarning>{lost.map((at) => `${formatDay(at, zone)}, ${formatHour(at, zone, true)}`).join("; ")} was just taken.</span> {count}</>
             : full ? <span className={s.footError}>You can choose at most {most} times. Remove one first.</span>
             : !chosen.length && openBlock ? "Now choose when it starts."
             : single ? (chosen.length ? `${other.name} has to confirm it. Your current time stays booked until then.` : "Choose a free block in the calendar, then a start time.")
             : count ? count
-            : mode === "offer" ? `${firstName} chooses one of these, and it is booked at once.` : `${other.name} confirms one of these, and you get the invite.`}
+            : mode === "offer" ? `${firstName} chooses one of these, and it is booked at once.` : atOnce ? "We book the earliest one that is still free, and you get the invite." : `${other.name} confirms one of these, and you get the invite.`}
         </p>
         <button type="button" className={s.secondary} disabled={(!chosen.length && !openBlock) || pending} onClick={() => { setOpen(null); setPicked([]); setFull(false); setHandled(state); }}>Clear</button>
         <button type="submit" className={s.primary} disabled={chosen.length < least || pending}>
-          {pending ? "Sending..." : single ? `Ask ${firstName} to confirm` : `Send ${chosen.length < least ? "times" : chosen.length > 1 ? `${chosen.length} times` : "this time"} to ${firstName}`}
+          {pending ? "Sending..." : single ? `Ask ${firstName} to confirm` : `Send ${chosen.length < least ? "times" : chosen.length > 1 ? `${chosen.length} times` : "this time"}${atOnce ? "" : ` to ${firstName}`}`}
         </button>
       </form>
     </div>

@@ -31,6 +31,11 @@ export const config = {
     /** How many times a candidate sends, and how many an interviewer offers when none of those work. */
     minChoices: 3,
     maxChoices: 5,
+    /**
+     * The earliest time a candidate sends that is still free is booked at once, and both get the Google invite.
+     * With `false`, all of their times are held until the interviewer confirms one.
+     */
+    bookAtOnce: true,
     /** From the candidate's choice to the interview, at least. */
     noticeHours: 24,
     /** An interviewer can still confirm a time until this long before it. */
