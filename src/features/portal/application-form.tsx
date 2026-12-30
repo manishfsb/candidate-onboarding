@@ -8,7 +8,7 @@ import type { Contact } from "./contact";
 import { BackLink, Icon } from "./job-ui";
 import type { Listing } from "./jobs";
 import styles from "./portal.module.css";
-import { chooseResume, useResumeSession } from "./resume-session";
+import { chooseResume, markApplied, useResumeSession } from "./resume-session";
 
 const inputs = [
   { name: "fullName", label: "Full name", type: "text", autoComplete: "name", maxLength: 150 },
@@ -90,7 +90,10 @@ export function ApplicationForm({ jobs, initialId, maxBytes }: Props) {
         return;
       }
       const data = await response.json();
-      if (response.ok) setReceipt(data);
+      if (response.ok) {
+        markApplied(jobId);
+        setReceipt(data);
+      }
       else showErrors(data.errors ?? { form: "We couldn’t confirm your submission. Please try again." });
     } catch {
       showErrors({ form: "We couldn’t confirm your submission. Check your connection and try again." });

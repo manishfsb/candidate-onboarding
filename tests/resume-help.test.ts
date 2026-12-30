@@ -3,6 +3,7 @@ import { POST as readDetails } from "@/app/api/resume/details/route";
 import { POST as findMatches } from "@/app/api/resume/matches/route";
 import { checkContact } from "@/features/portal/contact";
 import { openJobDetails } from "@/features/portal/jobs";
+import { placesOf } from "@/features/portal/places";
 import { checkMatches, matchRoles, type Fit } from "@/features/portal/role-matches";
 import { keepResume, newResume, resumeSession } from "@/features/portal/resume-session";
 import { submissionLimits } from "@/features/portal/submission-limits";
@@ -158,6 +159,28 @@ describe("matching roles", () => {
     expect(comparison.prompt.match(/"role": /g)).toHaveLength(10);
     expect(comparison.prompt).not.toMatch(/Taylor|taylor@|010-0142/);
     expect(await db.query("select 1 from applications")).toEqual([]);
+  });
+
+  it("leaves out roles elsewhere before comparing, when a place is chosen", async () => {
+    const ask = async (place: string) => {
+      const body = new FormData();
+      body.set("resume", new File([new Uint8Array(pdf)], "cv.pdf", { type: "application/pdf" }));
+      body.set("place", place);
+      return (await findMatches(new Request("http://localhost", { method: "POST", body }))).json();
+    };
+    const us = await ask("United States");
+    expect(us).toMatchObject({ compared: 10, open: 12 });
+    expect(us.matches.every((match: { job: { location: string } }) => /New York|San Francisco/.test(match.job.location))).toBe(true);
+    expect(await ask("India")).toMatchObject({ compared: 5, open: 5 });
+    expect(await ask("Atlantis")).toMatchObject({ compared: 0, open: 0, matches: [] });
+  });
+
+  it("reads places from the location of any job", () => {
+    expect(placesOf("New York City (On-site)")).toEqual(["United States"]);
+    expect(placesOf("San Francisco or New York City (On-site)")).toEqual(["United States"]);
+    expect(placesOf("India or Nepal (On-site)")).toEqual(["India", "Nepal"]);
+    expect(placesOf("Remote, US")).toEqual(["United States"]);
+    expect(placesOf("Berlin (Hybrid)")).toEqual(["Berlin"]);
   });
 
   it("compares every role when there are ten or fewer, whatever the shortlist says", async () => {

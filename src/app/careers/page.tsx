@@ -32,7 +32,7 @@ export default async function CareersPage() {
           </p>
         </div>
       </div>
-      {jobs.length > 0 && <RoleMatcher maxBytes={config.resume.maxBytes} openRoles={jobs.length} />}
+      {jobs.length > 0 && <RoleMatcher maxBytes={config.resume.maxBytes} locations={jobs.map((job) => job.location)} />}
       <RoleList jobs={jobs} />
       <footer className="mt-10 text-sm text-slate-600">
         This is a demo, not Niural&apos;s official careers site. <Link href="/privacy" className="text-blue-800 underline">Privacy</Link>

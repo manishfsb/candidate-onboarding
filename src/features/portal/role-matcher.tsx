@@ -5,7 +5,8 @@ import { useState } from "react";
 import { MockLabel } from "@/components/panel";
 import { Icon, JobInfo, TeamIcon } from "./job-ui";
 import styles from "./portal.module.css";
-import { chooseResume, useResumeSession } from "./resume-session";
+import { placeName, placesOf } from "./places";
+import { choosePlace, chooseResume, useResumeSession } from "./resume-session";
 import { portalDisplay } from "./display-config";
 import type { Fit, RoleMatch } from "./role-matches";
 
@@ -93,11 +94,28 @@ function MatchPane({ matches }: { matches: RoleMatch[] }) {
   );
 }
 
-export function RoleMatcher({ maxBytes, openRoles }: { maxBytes: number; openRoles: number }) {
-  const { file, result, error, reading } = useResumeSession();
+/** `locations` = the location of every open role, as its post says it. */
+export function RoleMatcher({ maxBytes, locations }: { maxBytes: number; locations: string[] }) {
+  const { file, result, error, reading, place, applied = [] } = useResumeSession();
+  const places = [...new Set(locations.flatMap(placesOf))].sort();
+  const openRoles = place ? locations.filter((location) => placesOf(location).includes(place)).length : locations.length;
+  const roles = `${openRoles === 1 ? "our open role" : `all ${openRoles} open roles`}${place ? ` in ${placeName(place)}` : ""}`;
   const limit = `${maxBytes / 1024 ** 2} MB`;
-  const matches = result?.matches.slice(0, portalDisplay.matches) ?? [];
+  // The next match moves up when someone has applied to one of the first.
+  const matches = result?.matches.filter(({ job }) => !applied.includes(job.id)).slice(0, portalDisplay.matches) ?? [];
   const ready = !!file;
+  const where = places.length > 1 && (
+    <label className={`relative flex w-fit items-center gap-2 text-sm text-slate-700 ${ready ? "sm:ml-auto" : "mt-4"}`}>
+      <Icon name="pin" className="pointer-events-none absolute left-3 size-4 text-slate-500" />
+      <span className="sr-only">Where do you want to work?</span>
+      <select value={place ?? ""} onChange={(event) => void choosePlace(event.target.value || undefined, maxBytes)}
+        className="min-h-11 cursor-pointer appearance-none rounded-xl border border-slate-300 bg-white py-2 pr-9 pl-9 font-medium hover:border-slate-500">
+        <option value="">Any location</option>
+        {places.map((name) => <option key={name}>{name}</option>)}
+      </select>
+      <Icon name="down" className="pointer-events-none absolute right-3 size-4" />
+    </label>
+  );
   return (
     <section aria-labelledby="match-title" className="mt-8 rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className={ready ? "flex flex-wrap items-center justify-between gap-2 p-4 sm:px-6" : "grid items-center gap-5 p-5 sm:grid-cols-2 sm:p-7"}>
@@ -108,9 +126,11 @@ export function RoleMatcher({ maxBytes, openRoles }: { maxBytes: number; openRol
             {result?.isMock && <MockLabel />}
           </h2>
           {!ready && <p className="mt-1 text-sm text-slate-600">
-            Claude AI compares your résumé with {openRoles === 1 ? "our open role" : `all ${openRoles} open roles`}.
+            Claude AI compares your résumé with {roles}.
           </p>}
+          {!ready && where}
         </div>
+        {ready && where}
         <label className={`flex min-h-11 max-w-full cursor-pointer items-center justify-center gap-2 rounded-xl border text-sm focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-blue-700 hover:bg-blue-50 ${ready
           ? "border-slate-200 px-3 text-slate-700"
           : "flex-col border-dashed border-blue-400 bg-slate-50 p-5 font-semibold text-blue-800"}`}>
@@ -143,10 +163,10 @@ export function RoleMatcher({ maxBytes, openRoles }: { maxBytes: number; openRol
         )}
         {error && <p className="pb-4 text-red-800">{error}</p>}
         {result && (!matches.length
-          ? <p className="pb-4">No close matches right now. You can still apply to any role below.</p>
+          ? <p className="pb-4">{result.matches.length ? "You’ve applied to all your matches." : `No close matches${place ? ` in ${placeName(place)}` : ""} right now.`} You can still apply to any role below.</p>
           : <p className="sr-only">{matches.length} suggested {matches.length === 1 ? "role" : "roles"}, best match first.</p>)}
       </div>
-      {matches.length > 0 && <MatchPane matches={matches} />}
+      {matches.length > 0 && <MatchPane key={matches.map(({ job }) => job.id).join()} matches={matches} />}
       <div className={`flex flex-wrap items-center justify-between gap-x-3 px-4 py-2 text-xs text-slate-600 sm:px-6 sm:text-sm ${matches.length ? "" : "border-t border-slate-200"}`}>
         <span className="flex min-h-9 items-center gap-2">
           <Icon name={ready && !reading ? "confirmed" : "shield"} className="size-4 shrink-0 text-emerald-700" />
@@ -157,7 +177,7 @@ export function RoleMatcher({ maxBytes, openRoles }: { maxBytes: number; openRol
             <Icon name="info" /> How it works <Icon name="down" className="size-4 group-open:rotate-180" />
           </summary>
           <p className="max-w-2xl pb-3 leading-relaxed">
-            Claude Haiku compares your résumé with {openRoles === 1 ? "our open role" : `all ${openRoles} open roles`} and
+            Claude Haiku compares your résumé with {roles} and
             shows up to {portalDisplay.matches} that suit it best.
           </p>
         </details>

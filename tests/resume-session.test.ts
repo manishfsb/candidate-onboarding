@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { chooseResume, newResume, resumeSession } from "@/features/portal/resume-session";
+import { choosePlace, chooseResume, markApplied, newResume, resumeSession } from "@/features/portal/resume-session";
 
 const first = new File(["one"], "first.pdf");
 const second = new File(["two"], "second.pdf");
@@ -49,4 +49,37 @@ test("a temporary outage keeps the file available for manual entry", async () =>
   expect(resumeSession().file).toBe(first);
   expect(resumeSession().error).toBeTruthy();
   expect(resumeSession().reading).toBeUndefined();
+});
+
+test("another place compares the same file again, and a late answer for the old place is ignored", async () => {
+  const sent: (FormDataEntryValue | null)[] = [];
+  const answers: ((value: Response) => void)[] = [];
+  vi.stubGlobal("fetch", (_url: string, { body }: { body: FormData }) => {
+    sent.push(body.get("place"));
+    return new Promise<Response>((resolve) => { answers.push(resolve); });
+  });
+  await choosePlace("Nepal", 1024);
+  expect(sent).toEqual([]);
+  const nepal = chooseResume(first, "matches", 1024);
+  const us = choosePlace("United States", 1024);
+  expect(sent).toEqual(["Nepal", "United States"]);
+  answers[1](Response.json({ contact: {}, matches: [], open: 12 }));
+  await us;
+  answers[0](Response.json({ contact: {}, matches: [], open: 18 }));
+  await nepal;
+  expect(resumeSession()).toMatchObject({ file: first, place: "United States", result: { open: 12 }, reading: undefined });
+  const anywhere = choosePlace(undefined, 1024);
+  expect(sent[2]).toBeNull();
+  answers[2](Response.json({ contact: {}, matches: [], open: 33 }));
+  await anywhere;
+  expect(resumeSession()).toMatchObject({ place: undefined, result: { open: 33 } });
+});
+
+test("the place and the roles applied to stay when the file is replaced", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ contact: {} }));
+  await choosePlace("Nepal", 1024);
+  markApplied("job-1");
+  markApplied("job-2");
+  await chooseResume(second, "details", 1024);
+  expect(resumeSession()).toMatchObject({ file: second, place: "Nepal", applied: ["job-1", "job-2"] });
 });
