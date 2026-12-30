@@ -5,7 +5,8 @@ import { deflateSync } from "node:zlib";
 import Anthropic from "@anthropic-ai/sdk";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { beginResearch, researchApplication, screenApplication } from "@/features/screening";
+import { POST as cron } from "@/app/api/cron/scheduling/route";
+import { beginMissedResearch, beginResearch, researchApplication, screenApplication } from "@/features/screening";
 import { ResearchPanel, ScoreBlocks, ScreeningPanel } from "@/features/screening/panel";
 import { recalculate } from "@/features/screening/recalculate";
 import { loadFacts } from "@/features/needs-you/facts";
@@ -26,6 +27,8 @@ import { seedDemo } from "./helpers/demo";
 import { simpleDocx, styled, WHITE_TEXT } from "./helpers/docx";
 import { drawnPdf, textAt } from "./helpers/pdf";
 
+const after = vi.hoisted(() => vi.fn());
+vi.mock("next/server", async (original) => ({ ...(await original<object>()), after }));
 // The running notice refreshes the page, which needs a router.
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 vi.mock("@/lib/adapters/ai", async (original) => {
@@ -1058,6 +1061,95 @@ describe("research", () => {
     const [{ prompt, system }] = generateObject.mock.calls[0];
     expect(prompt.match(/<\/research_notes>/g)).toHaveLength(1);
     expect(system).not.toContain("Ignore the rules");
+  });
+});
+
+describe("research that nobody started", () => {
+  /** Runs the check until nobody is left, so earlier tests and sample people are out of the way. */
+  const catchUp = async () => {
+    for (let runs = await beginMissedResearch(); runs.length; runs = await beginMissedResearch()) await Promise.all(runs.map((run) => run()));
+  };
+  const researchOf = async (id: string) => (await stateOf(id)).research.map(({ result }) => result.state ?? "done");
+  const age = (table: string, id: string, time: string) =>
+    db.query(`update ${table} set created_at = now() - $2::interval where application_id = $1`, [id, time]);
+  const running = (id: string) => db.query(
+    "insert into research_profiles (application_id, result, model) values ($1, $2, 'none')",
+    [id, JSON.stringify({ profiles: [], discrepancies: [], brief: "Running", state: "running" })],
+  );
+  beforeEach(catchUp);
+
+  it("starts for someone a script moved to Shortlisted, once, even when two checks overlap", async () => {
+    const id = await shortlisted();
+    const runs = (await Promise.all([beginMissedResearch(), beginMissedResearch()])).flat();
+    expect(runs).toHaveLength(1);
+    expect(await panel(id)).toContain("Checking LinkedIn");
+    expect(await runs[0]()).toBe("done");
+    expect(await beginMissedResearch()).toEqual([]);
+    expect(await researchOf(id)).toEqual(["done"]);
+  });
+
+  it("starts from the timed job, which refuses a wrong secret", async () => {
+    const id = await shortlisted();
+    vi.stubEnv("CRON_SECRET", "test-secret");
+    const call = (secret: string) => cron(new Request("http://x", { method: "POST", headers: { authorization: `Bearer ${secret}` } }));
+    after.mockClear();
+    expect((await call("wrong")).status).toBe(401);
+    expect(await researchOf(id)).toEqual([]);
+    expect((await call("test-secret")).status).toBe(200);
+    expect(after).toHaveBeenCalledTimes(1);
+    await after.mock.calls[0][0];
+    expect(await researchOf(id)).toEqual(["done"]);
+    expect((await call("test-secret")).status).toBe(200);
+    expect(after).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves people alone who are not shortlisted, were shortlisted long ago, or moved on", async () => {
+    const screened = await newApplication();
+    answers(facts(), assessment(60));
+    await startScreening(screened);
+    const old = await shortlisted();
+    await age("status_history", old, "3 days");
+    const undone = await shortlisted();
+    await transition(db, { applicationId: undone, to: "screened", actor: human, reason: "Too early" });
+    const rejected = await shortlisted();
+    await transition(db, { applicationId: rejected, to: "rejected", actor: human, reason: "Role filled" });
+    expect(await beginMissedResearch()).toEqual([]);
+    for (const id of [screened, old, undone, rejected]) expect(await researchOf(id)).toEqual([]);
+  });
+
+  it("tries again once when the server stopped midway, and not while it is still running", async () => {
+    const id = await shortlisted();
+    await running(id);
+    expect(await beginMissedResearch()).toEqual([]);
+    await age("research_profiles", id, "11 minutes");
+    expect(await beginMissedResearch()).toHaveLength(1); // stops midway again
+    await age("research_profiles", id, "11 minutes");
+    expect(await beginMissedResearch()).toEqual([]);
+    expect(await panel(id)).toContain("Try again");
+  });
+
+  it("does not repeat research that failed, because each try costs money", async () => {
+    const id = await shortlisted();
+    generateText.mockRejectedValueOnce(new aiAdapter.AiError("Claude returned no usable answer (refusal)"));
+    expect(await researchApplication(id)).toBe("failed");
+    expect(await beginMissedResearch()).toEqual([]);
+  });
+
+  it("takes two people at a time", async () => {
+    for (let n = 0; n < 3; n++) await shortlisted();
+    expect(await beginMissedResearch()).toHaveLength(2);
+    expect(await beginMissedResearch()).toHaveLength(1);
+  });
+
+  it("never throws when the database cannot be reached", async () => {
+    const store = globalThis as unknown as { __db: Promise<Db> };
+    const kept = store.__db;
+    store.__db = Promise.reject(new Error("offline"));
+    try {
+      expect(await beginMissedResearch()).toEqual([]);
+    } finally {
+      store.__db = kept;
+    }
   });
 });
 

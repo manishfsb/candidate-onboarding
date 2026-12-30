@@ -6,7 +6,7 @@ import { runResearch } from "./research";
 import { readResume } from "./resume";
 import { fingerprint, scoreResume, StoredScreening, type Job } from "./score";
 
-export { beginResearch, researchApplication } from "./research";
+export { beginMissedResearch, beginResearch, researchApplication } from "./research";
 
 const CLAUDE = { type: "ai", name: "Claude" } as const;
 

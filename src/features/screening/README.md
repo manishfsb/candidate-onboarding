@@ -12,7 +12,7 @@
 6. **Choose skills.** One more request picks the skills that matter for this job, for display only. It can only point at skills on the candidate's list. The profile shows those and keeps the others one click away. If it fails, or for older screenings, the profile shows the skills that the ratings used as evidence.
 7. **Save.** The score and the status change are saved in one transaction. A score at or above the job's `shortlist_threshold` moves the candidate to Shortlisted. A lower score stays in Screened. So does any resume with hidden text or text aimed at an AI, whatever its score: it appears in Needs you, and a person shortlists or rejects. AI never rejects anyone. The default threshold is 60.
 
-After the points or a job's threshold change, run `npm run scores:recalculate`. It uses the saved ratings, so it makes no AI calls. It can shortlist someone who now passes, but never moves anyone back or changes a person's decision. It also leaves held resumes to a person. It starts no research. Add `-- --research` to research everyone who is shortlisted and has none.
+After the points or a job's threshold change, run `npm run scores:recalculate`. It uses the saved ratings, so it makes no AI calls. It can shortlist someone who now passes, but never moves anyone back or changes a person's decision. It also leaves held resumes to a person. The script starts no research, but on the live site the timed check below does it for anyone it shortlists. Add `-- --research` to research everyone who is shortlisted and has none, however long ago.
 
 `npm run eval:screening` checks the scoring against the real model. It needs `ANTHROPIC_API_KEY` and costs money.
 
@@ -36,7 +36,7 @@ In a PDF the text is taken out in place, so the file keeps its size. If the file
 
 ## Research
 
-Research starts by itself when a candidate is shortlisted, by AI or by a person. "Research now" on the profile starts it for any other screened candidate who is not rejected. Finished research is kept and not repeated.
+Research starts by itself when a candidate is shortlisted, by AI or by a person. A timed check also starts it for anyone shortlisted in the last 2 days who has none, such as after a script moved them, and tries once more if the server stopped midway. It takes 2 people at a time. "Research now" on the profile starts it for any other screened candidate who is not rejected. Finished research is kept and not repeated.
 
 1. **Collect links.** Links come from the application and the resume. Usernames are completed to full addresses. GitHub's API gives the owner's name, employer, website and X account. GitHub and X also say if an account does not exist, and the panel then shows that the link leads nowhere. LinkedIn answers the same for real and made-up profiles, so a LinkedIn link can only be checked by searching.
 2. **Search.** Claude uses web search and page reading to look for LinkedIn, X, and GitHub or portfolio pages, and compares them with the resume.

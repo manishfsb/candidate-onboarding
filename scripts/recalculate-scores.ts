@@ -2,7 +2,8 @@
  * Brings saved scores up to date after a job, the threshold or the points change. Makes no Claude calls.
  * Safe to run more than once.
  *   npm run scores:recalculate
- * To also research everyone who is shortlisted and has no research yet, for about 5 cents each:
+ * On the live site, the timed check then researches everyone this shortlists, for about 5 cents each.
+ * To research everyone who is shortlisted and has no research yet, however long ago:
  *   npm run scores:recalculate -- --research
  */
 import { runResearch, STUCK_AFTER_MINUTES } from "@/features/screening/research";
