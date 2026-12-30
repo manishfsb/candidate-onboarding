@@ -278,12 +278,16 @@ describe("dashboard navigation", () => {
   });
 
   it("serves the posting and a read-only application preview for the selected role", async () => {
-    expect(await page({ role: id(11), tab: "post" })).toContain("Train non-technical teams");
+    // Both are the components of the careers page, so they cannot fall behind it.
+    const post = await page({ role: id(11), tab: "post" });
+    expect(post).toContain("Train non-technical teams");
+    expect(post).toMatch(/role="tablist" aria-label="Role details"/);
+    expect(post).toMatch(new RegExp(`href="[^"]*role=${id(11)}&amp;tab=apply"[^>]*>Apply now`));
     const preview = await page({ role: id(11), tab: "apply" });
     expect(preview).toContain("Application preview");
-    expect(preview).toContain("LinkedIn profile URL");
-    expect(preview).toContain("<fieldset disabled");
-    expect(preview).not.toContain("Submit application");
+    for (const text of ["Your application", "Autofill from resume", "Phone number", "require sponsorship"]) expect(preview).toContain(text);
+    // Nothing in it can be clicked, typed in or sent.
+    expect(preview).toMatch(/<div inert=""><form/);
   });
 
   it("never shows an email address, on any profile or in the outbox", async () => {
