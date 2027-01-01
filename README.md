@@ -78,7 +78,7 @@ Another round of emails would rarely help at this point, so the app hands over t
 
 - **Holds:** the suggested times stay held in the database and on Google Calendar until the candidate chooses.
 - **Database rule:** a [Postgres constraint](supabase/migrations/20261223000000_init.sql) refuses two active times that overlap for one interviewer, even when both requests arrive in the same instant.
-- **For the candidate:** they send three to five times. The app books the earliest one that is still free, so losing one time rarely means starting again. The page also refreshes the free times every 15 seconds.
+- **For the candidate:** they send three to five times. The app books the earliest one in working hours that is still free, so losing one time rarely means starting again. The page also refreshes the free times every 15 seconds.
 
 [Tests](tests/scheduling.test.ts) cover two candidates who send the same times at once, and seven people shortlisted at the same moment.
 
@@ -108,7 +108,7 @@ Code looks for text that a reader cannot see, such as white letters on white or 
 
 | Decision | What it gains | What it costs |
 |---|---|---|
-| **Book the earliest free time at once**, without asking the interviewer first | Interviews are booked in one step | A free calendar does not always mean the interviewer can come, so some interviews move. `bookAtOnce` in [config.ts](src/lib/config.ts) switches this off |
+| **Book the earliest free time in working hours at once**, without asking the interviewer first | Interviews are booked in one step | A free calendar does not always mean the interviewer can come, so some interviews move. `bookAtOnce` in [config.ts](src/lib/config.ts) switches this off |
 | **Fill the offer letter from a fixed template** and let Claude only check the typed terms. The assignment asked for an AI-written letter | Pay, dates and legal wording cannot be invented | Letters read less personally |
 | **Build the signing page** instead of using DocuSign or PandaDoc | No extra account for the candidate. The exact letter, its SHA-256 hash, typed name, time, IP address and browser are saved together | It does not prove who signed. Anyone with the private link can sign |
 | **Keep online research out of the score** | People without public profiles lose nothing, and a wrong match cannot hurt anyone | Good public work does not raise a score. It only leads to interview questions |

@@ -12,7 +12,7 @@ import { remindBefore } from "./reminders";
 import { confirmFromInvite } from "./respond";
 import { dropTaken, settle } from "./settle";
 import {
-  ACTIVE, askedWith, findInterview, flagQuestion, lockInterview, needPerson, NO_ANSWER, offerOf, questionOf, releaseSlots, saveRequests, slotsOf, type Interview,
+  ACTIVE, findInterview, flagQuestion, lockInterview, needPerson, NO_ANSWER, offerOf, questionOf, releaseSlots, saveRequests, slotsOf, type Interview,
 } from "./store";
 
 const HOUR = 3_600_000;
@@ -216,7 +216,7 @@ async function remindInterviewer(db: Db, i: Interview) {
   const left = await dropTaken(db, i, await slotsOf(db, i.id));
   if (!left.length) return void (await settle(i.id));
   const result = await deliver(db, {
-    ...approvalEmail(i, left.map((s) => s.starts_at), askedWith(i), await mayReadAdjustments(i), true),
+    ...approvalEmail(i, left.map((s) => s.starts_at), await mayReadAdjustments(i), true),
     to: i.interviewer_email, dedupeKey: `remind:${question.id}`, applicationId: i.application_id,
   });
   if (result === "stuck") await flagQuestion(db, i.id, question.id, unsure(i.interviewer_name));

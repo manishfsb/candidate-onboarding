@@ -43,6 +43,8 @@ export interface TimeRequest {
   booked?: string;
   /** The time the interviewer confirmed out of `proposed`, and when. A recruiter's booking by phone does not set it. */
   approved?: { start: string; at: string };
+  /** The interviewer cannot do this part of the day at all, so they are not asked about it again. */
+  no_outside?: boolean;
   /** The interviewer can make the `proposed` times, so the candidate's choice is booked at once. */
   offered?: boolean;
   /** When the interviewer was reminded to answer. */
@@ -220,6 +222,9 @@ export function questionOf(i: Pick<Interview, "requests">): { question?: TimeReq
   const n = i.requests.findLastIndex((r) => r.from === "candidate" && r.proposed.length > 0);
   return { question: i.requests[n], answered: n >= 0 && i.requests.slice(n + 1).some((r) => r.from === "interviewer") };
 }
+
+/** False once the interviewer said that they cannot do evenings or early mornings. */
+export const mayAskOutside = (i: Pick<Interview, "requests">) => !i.requests.some((r) => r.no_outside);
 
 /** What the candidate wrote, when the times come from their message. Notes for the recruiter are not shown to the interviewer. */
 export const askedWith = (i: Interview) => questionOf(i).question?.text || null;

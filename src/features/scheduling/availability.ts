@@ -87,7 +87,10 @@ export function rangeOf(days: string[], timezone: string, hours: { start: number
 }
 
 /** The parts of the whole day before and after working hours. */
-export const OUTSIDE = [{ start: HOURS.wide.start, end: HOURS.start }, { start: HOURS.end, end: HOURS.wide.end }];
+const OUTSIDE = [{ start: HOURS.wide.start, end: HOURS.start }, { start: HOURS.end, end: HOURS.wide.end }];
+/** The same parts, with room for an interview that is only partly outside working hours, such as 4:30 to 5:15 PM. */
+const PARTLY = config.scheduling.slotMinutes - HOURS.requestStep;
+export const TO_ASK = [{ start: HOURS.wide.start, end: HOURS.start + PARTLY }, { start: HOURS.end - PARTLY, end: HOURS.wide.end }];
 
 export const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000);
 
@@ -164,10 +167,14 @@ export function outsideHours(start: Date, timezone: string): boolean {
   return minutes < HOURS.start || minutes + config.scheduling.slotMinutes > HOURS.end;
 }
 
-/** The parts of the day outside working hours that these times are in. Empty when all of them are inside. */
+/**
+ * The parts of the day outside working hours that these times are in. Empty when one of them is inside:
+ * then working hours suit the candidate too.
+ */
 export function outsideParts(starts: string[], timezone: string): { start: number; end: number }[] {
   const minutes = starts.map((at) => clock(new Date(at), timezone).minutes);
   const [early, late] = OUTSIDE;
+  if (starts.some((at) => !outsideHours(new Date(at), timezone))) return [];
   return [
     ...(minutes.some((at) => at < HOURS.start) ? [early] : []),
     ...(minutes.some((at) => at + config.scheduling.slotMinutes > HOURS.end) ? [late] : []),

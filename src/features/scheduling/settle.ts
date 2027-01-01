@@ -11,7 +11,7 @@ import { holdOptions } from "./holds";
 import { clashingSlots } from "./open-times";
 import { isRecruiter, mayReadAdjustments } from "./recruiter";
 import { answerRequests } from "./requests";
-import { askedWith, findInterview, flagQuestion, lockInterview, needPerson, offerOf, questionOf, releaseSlots, RETRYING, saveRequests, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
+import { findInterview, flagQuestion, lockInterview, needPerson, offerOf, questionOf, releaseSlots, RETRYING, saveRequests, slotsOf, type Interview, type Slot, type TimeRequest } from "./store";
 
 /**
  * Brings Google Calendar and email in line with the database. Every step checks whether it was
@@ -94,7 +94,6 @@ async function advance(db: Db, id: string): Promise<boolean> {
     }
   }
   if (i.status === "awaiting_interviewer") {
-    const quote = askedWith(i);
     // One email per question, however many of its times are left.
     const { question } = questionOf(i);
     // Before the first email, so the interviewer is never asked about a time that is taken already.
@@ -105,7 +104,7 @@ async function advance(db: Db, id: string): Promise<boolean> {
     // An invite is answered in Google Calendar. `addHolds` sends it.
     if (asked.length && question && !question.invite) {
       const result = await deliver(db, {
-        ...approvalEmail(i, asked.map((s) => s.starts_at), quote, await mayReadAdjustments(i)),
+        ...approvalEmail(i, asked.map((s) => s.starts_at), await mayReadAdjustments(i)),
         to: i.interviewer_email, dedupeKey: `approve:${question.id}`, applicationId: i.application_id,
       });
       if (result === "stuck") await flagQuestion(db, id, question.id, unsure(i.interviewer_name));

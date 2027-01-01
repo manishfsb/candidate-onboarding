@@ -2,13 +2,13 @@ import { Avatar } from "@/features/dashboard/icons";
 import { AutoRefresh } from "@/features/screening/auto-refresh";
 import type { TimeRange } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
-import { approve, decline, moveBooked, offerOthers } from "./actions";
+import { approve, cannotDoHours, decline, moveBooked, offerOthers } from "./actions";
 import { HOURS, outsideHours, outsideParts, rangeOf } from "./availability";
 import { ChooseForm } from "./choose-form";
 import { addDays, clock, roomFor, weekAfter } from "./clock";
 import { outsideNote } from "./emails";
 import { isInvited, isPlaced } from "./events";
-import { MessageForm } from "./forms";
+import { ActionButton, MessageForm } from "./forms";
 import { giveUpProblem } from "./move";
 import { When } from "./local-times";
 import type { OpenTimes } from "./open-times";
@@ -145,6 +145,10 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
     );
 
   const others = `${taken === 1 ? "One time is" : `${taken} times are`} no longer free on your calendar and ${taken === 1 ? "is" : "are"} left out.`;
+  // The calendar below then only has the part of the day that the candidate asked for. See `openTimes`.
+  const outside = outsideParts(question.proposed, zone);
+  /** Other evenings are no help to someone who never works in the evening. */
+  const never = outside.length > 0 && <ActionButton action={cannotDoHours.bind(null, i.interviewer_token, question.id)} label="I cannot do these hours" />;
   if (!choosing) {
     const wholeDay = rangeOf([firstDay], zone, HOURS.wide);
     return (
@@ -164,12 +168,10 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
             {prepare}
           </>
         }
-        below={<>None of these work? <a href="?other=1">Choose times that suit you</a></>} />
+        below={<>None of these work? <a href="?other=1">Choose times that suit you</a>{never}</>} />
     );
   }
 
-  // The calendar then shows the part of the day that the candidate asked for. See `openTimes`.
-  const outside = outsideParts(question.proposed, zone);
   const shown = outside.map(({ start }) => (start === HOURS.end ? "5 PM to 10 PM" : "7 AM to 9 AM")).join(" and ");
   const words = outside.length ? { ...WORDS, placeholder: "For example: any evening until 8 PM, or Tuesday at 7 PM." } : WORDS;
   const answer = i.requests.findLast((r) => r.from === "interviewer");
@@ -188,6 +190,7 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
         <h1>When can you do it?</h1>
         <p className={s.intro}>{interviewType(i.round)} with {i.candidate_name} for the {i.job_title} role.</p>
         <p role="status" className={s.notice}>{noTimes}{free ? "" : ", or write to us below."}</p>
+        {never}
         <div className={s.divided}>
           <MessageForm {...words} action={decline.bind(null, i.interviewer_token)} label="Send" required seen={slots.filter((slot) => slot.status === "awaiting_interviewer").map((slot) => slot.id)} fallbackZone={zone} maxLength={MAX_MESSAGE} />
         </div>
@@ -195,6 +198,6 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
     );
   return (
     <ChooseForm {...form} suggested={[]} action={offerOthers.bind(null, i.interviewer_token, question.id)}
-      back={options.length ? `Back to the times ${i.candidate_name} chose` : null} status={status} box={null} />
+      back={options.length ? `Back to the times ${i.candidate_name} chose` : null} status={status} box={null} below={never || undefined} />
   );
 }

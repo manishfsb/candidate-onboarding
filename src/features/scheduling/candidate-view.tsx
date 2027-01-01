@@ -2,7 +2,7 @@ import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { Avatar } from "@/features/dashboard/icons";
 import { RecordingNotice } from "@/features/interview/recording-notice";
 import { config, isLive } from "@/lib/config";
-import { HOURS, hoursFromNow, rangeOf, timeAt } from "./availability";
+import { HOURS, hoursFromNow, rangeOf, subtract, timeAt } from "./availability";
 import { addDays, clock, roomFor, startsIn, weekAfter } from "./clock";
 import { chooseOffered, chooseTimes, keepTime, requestTime, withdraw } from "./actions";
 import { ChooseForm } from "./choose-form";
@@ -96,8 +96,12 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
 
   const sent = i.offered_at ?? new Date();
   const week = (at: Date) => weekAfter(sent, at, i.interviewer_timezone);
+  const iso = ({ start, end }: OpenTimes["soon"][number]) => ({ start: start.toISOString(), end: end.toISOString() });
+  /** An hour to ask for can reach into working hours, where the free block is drawn already. */
+  const outside = (time: OpenTimes["soon"][number]) =>
+    iso(subtract([time], [rangeOf([clock(time.start, i.interviewer_timezone).day], i.interviewer_timezone)])[0]);
   const blocks = (times: OpenTimes["soon"] = [], ask = false) =>
-    times.map((time) => ({ start: time.start.toISOString(), end: time.end.toISOString(), week: week(time.start), ask }));
+    times.map((time) => ({ ...iso(time), week: week(time.start), ask, ...(ask && { drawn: outside(time) }) }));
   /** The whole day: free times, and the hours around them that they can ask for. */
   const [soon, later] = (["soon", "later"] as const).map((part) =>
     [...blocks(free?.[part]), ...blocks(free?.ask[part], true)].sort((a, b) => a.start.localeCompare(b.start)));
@@ -109,7 +113,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
     me: { name: i.candidate_name, picture: <Avatar id={i.application_id} /> },
     other: { name: i.interviewer_name, picture: <Avatar id={i.interviewer_id} />, role: "Interviewer" },
     title: `${interviewType(i.round)} - ${i.job_title}`, minutes: config.scheduling.slotMinutes, fallbackZone: zone, soon, later,
-    firstDay, frame: { start: wholeDay.start.toISOString(), end: wholeDay.end.toISOString() },
+    firstDay, frame: iso(wholeDay),
   };
   const box = { ...BOX, action: requestTime.bind(null, i.candidate_token), maxLength: MAX_MESSAGE, after: last?.id ?? "", draft: "" };
 

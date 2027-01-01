@@ -72,9 +72,16 @@ export function startNear(starts: string[], clicked: number, chosen: string[], m
   return (beside.length ? beside : starts).toSorted((a, b) => away(a) - away(b))[0];
 }
 
-/** How many interviews fit into these free blocks without overlapping. */
-export const roomFor = (blocks: { start: Date | string; end: Date | string }[], minutes: number) =>
-  blocks.reduce((sum, { start, end }) => sum + Math.floor((new Date(end).getTime() - new Date(start).getTime()) / (minutes * 60_000)), 0);
+/** How many interviews fit into these free blocks without overlapping. Blocks that overlap count as one. */
+export function roomFor(blocks: { start: Date | string; end: Date | string }[], minutes: number): number {
+  const joined: [number, number][] = [];
+  for (const [start, end] of blocks.map((b): [number, number] => [new Date(b.start).getTime(), new Date(b.end).getTime()]).sort((a, b) => a[0] - b[0])) {
+    const last = joined.at(-1);
+    if (last && start < last[1]) last[1] = Math.max(last[1], end);
+    else joined.push([start, end]);
+  }
+  return joined.reduce((sum, [start, end]) => sum + Math.floor((end - start) / (minutes * 60_000)), 0);
+}
 
 /** Interviews start on the quarter hour. */
 export const START_STEP = 15;

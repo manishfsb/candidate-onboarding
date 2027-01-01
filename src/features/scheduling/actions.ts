@@ -8,7 +8,7 @@ import { getDb, type Db } from "@/lib/db";
 import { closeInterview, resetOptions, resolveNotice } from "./cancel";
 import { beginScheduling } from "./offer";
 import {
-  approveTime, askForTime, bookByPhone, declineTimes, giveUpTime, keepBooked, moveTime, offerTimes, pickTime, ScheduleError, sendTimes, withdrawApplication,
+  approveTime, askForTime, bookByPhone, declineTimes, giveUpTime, keepBooked, moveTime, offerTimes, pickTime, refuseHours, ScheduleError, sendTimes, withdrawApplication,
 } from "./respond";
 import { settle } from "./settle";
 
@@ -78,6 +78,11 @@ export async function offerOthers(token: string, question: string, _state: FormS
   const result = await respond(form, (db) => offerTimes(db, String(token), chosen, String(question)));
   if (!result.error) redirect(`/interview/review/${encodeURIComponent(String(token))}`);
   return result;
+}
+
+/** They cannot do that part of the day at all. */
+export async function cannotDoHours(token: string, question: string) {
+  await respond(new FormData(), (db) => refuseHours(db, String(token), String(question)));
 }
 
 /** The interviewer cannot make a booked interview any more. `slotId` = the booked time on their page. */

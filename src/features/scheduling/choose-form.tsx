@@ -25,6 +25,8 @@ interface Free extends Range {
   week: number;
   /** Outside working hours. The interviewer has to confirm a time in here. */
   ask?: boolean;
+  /** The part of it to draw, when it overlaps a block of working hours. */
+  drawn?: Range;
 }
 interface Person {
   name: string;
@@ -147,6 +149,7 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
   const startsOf = (block: Range) => startsIn({ start: new Date(block.start), end: new Date(block.end) }, minutes).map((at) => at.toISOString())
     // Moving to the time they already have is not a choice.
     .filter((at) => at !== booked?.start);
+  const drawnOf = (block: Free): Range => block.drawn ?? block;
   const holder = (at: string, blocks: Free[]) => blocks.find((block) => startsOf(block).includes(at));
 
   const fitting = soon.filter((block) => startsOf(block).length > 0);
@@ -159,7 +162,11 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
 
   // Someone can take part of the block while they look at it. What is left of it stays open.
   const openBlock = visible.find((block) => block.start === open) ?? visible.find((block) => open !== null && block.start < open && open < block.end);
-  const possible = (openBlock ? startsOf(openBlock) : []).filter((at) => !near || Math.abs(Date.parse(at) - Date.parse(near)) <= AROUND);
+  // Around a click, that can also be in the block before or after: 4:30 PM next to 5 PM.
+  const possible = !openBlock ? [] : !near ? startsOf(openBlock)
+    : [...new Set(visible.flatMap(startsOf))].filter((at) => Math.abs(Date.parse(at) - Date.parse(near)) <= AROUND).sort();
+  /** A block can run past midnight, so the day is the one of the click. */
+  const listed = formatDay(near ?? possible[0] ?? suggested[0]?.start ?? new Date(0).toISOString(), zone);
   // The page is read again after an error and while they choose, and a time that is gone then leaves the choice.
   const chosen = picked.filter((at) => holder(at, all)).sort();
   const lost = picked.filter((at) => !holder(at, all)).sort();
@@ -191,10 +198,11 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
     if (only.length === 1) return toggle(only[0]);
     // The keyboard has no position, so the start times below the calendar are the way to choose.
     if (!event.detail) return;
-    const pieces = piecesOf(new Date(block.start), new Date(block.end), zone);
+    const drawn = drawnOf(block);
+    const pieces = piecesOf(new Date(drawn.start), new Date(drawn.end), zone);
     const box = event.currentTarget.getBoundingClientRect();
     const into = (n ? 24 * 60 - pieces[0].from : 0) + ((event.clientY - box.top) / box.height) * (pieces[n].to - pieces[n].from);
-    const clicked = Date.parse(block.start) + into * 60_000;
+    const clicked = Date.parse(drawn.start) + into * 60_000;
     const same = chosen.find((at) => Date.parse(at) <= clicked && clicked < Date.parse(at) + minutes * 60_000);
     const at = same ?? startNear(only, clicked, single ? [] : chosen, minutes, zone);
     if (!at) return;
@@ -229,7 +237,7 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
   const weeks = [...new Set(visible.map((block) => block.week))].sort((a, b) => a - b);
   const index = Math.max(0, weeks.indexOf(week ?? 0));
   // Someone far away can have a Friday afternoon on their Saturday, or a week that ends a day later.
-  const withTimes = new Set(visible.filter((block) => block.week === weeks[index]).flatMap(place).map((piece) => piece.day));
+  const withTimes = new Set(visible.filter((block) => block.week === weeks[index]).map(drawnOf).flatMap(place).map((piece) => piece.day));
   const working = Array.from({ length: 7 }, (_, n) => addDays(firstDay, (weeks[index] - 1) * 7 + n)).filter((day) => !isWeekend(day));
   const days = [...new Set([...working, ...withTimes])].sort();
   const shown = (range: Range) => place(range).some((piece) => days.includes(piece.day));
@@ -238,12 +246,14 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
   const y = (at: number) => (hours.indexOf(Math.floor(at / 60)) * 60 + (at % 60)) * PX;
   const height = hours.length * 60 * PX;
   const jumps = hours.filter((hour, n) => n > 0 && hours[n - 1] !== hour - 1);
+  /** An interviewer should not miss the times in the other weeks. */
+  const elsewhere = suggested.filter((time) => !shown(interview(time.start))).length;
   /** The parts of a period that fall on this day, with their place in the column. */
   const on = (day: string, range: Range) =>
     place(range).flatMap((piece, n) => (piece.day === day ? [{ n, style: { top: y(piece.from), height: (piece.to - piece.from) * PX } }] : []));
-  /** A suggested time is drawn over the top of this block, so the block's own label would repeat it. */
+  /** Another time is drawn over the top of this block, so the block's own label would repeat it or show through below it. */
   const covered = (day: string, top: number) =>
-    [...suggested, ...(booked ? [booked] : [])].some((time) => on(day, interview(time.start)).some(({ style }) => style.top < top + LABEL && style.top + style.height > top));
+    [...suggested.map((time) => time.start), ...(booked ? [booked.start] : []), ...chosen].some((at) => on(day, interview(at)).some(({ style }) => style.top < top + LABEL && style.top + style.height > top));
 
   /** "12:30 - 3:00 PM", with AM or PM on both only when they differ. Narrow columns leave it out. */
   const label = (from: number, to: number) => {
@@ -345,18 +355,19 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
                   {n === 0 && <span className={style.height < 24 ? "sr-only" : undefined}>Busy<span className="sr-only" suppressHydrationWarning>, {formatDay(meeting.start, zone)}, {text(meeting, true)}</span></span>}
                 </div>
               )))}
-              {!confirming && visible.flatMap((block) => on(day, block).map(({ n, style }) => (
+              {!confirming && visible.flatMap((block) => on(day, drawnOf(block)).map(({ n, style }) => (
                 <button key={`${block.start}-${n}`} type="button" className={block.ask ? `${s.block} ${s.ask}` : s.block} style={style}
                   aria-pressed={open === block.start || startsOf(block).some((at) => chosen.includes(at) && !isSuggested(at))} onClick={(event) => choose(block, n, event)} suppressHydrationWarning
                   // The part after midnight belongs to the same block, so it is announced once.
-                  {...(n > 0 ? { "aria-hidden": true, tabIndex: -1 } : { "aria-label": `${formatDay(block.start, zone)}, ${block.ask ? `ask ${firstName} for a time from` : "free"} ${text(block, true)}` })}>
-                  {style.height >= 30 && !covered(day, style.top) && <span aria-hidden="true" suppressHydrationWarning>{shortLabel(block)}</span>}
+                  {...(n > 0 ? { "aria-hidden": true, tabIndex: -1 } : { "aria-label": `${formatDay(drawnOf(block).start, zone)}, ${block.ask ? `ask ${firstName} for a time from` : "free"} ${text(drawnOf(block), true)}` })}>
+                  {style.height >= 30 && !covered(day, style.top) && <span aria-hidden="true" suppressHydrationWarning>{shortLabel(drawnOf(block))}</span>}
                 </button>
               )))}
               {suggested.flatMap((time) => on(day, interview(time.start)).map(({ n, style }) => (
                 <button key={`${time.id}-${n}`} type="button" className={confirming ? `${s.suggested} ${s.striped}` : s.suggested} style={style} suppressHydrationWarning
                   aria-pressed={chosen.includes(time.start)}
-                  onClick={() => { setOpen(null); toggle(time.start); }}
+                  // To confirm, a click only ever chooses. The × takes it out.
+                  onClick={() => { setOpen(null); if (!confirming || !chosen.includes(time.start)) toggle(time.start); }}
                   {...(n > 0 ? { "aria-hidden": true, tabIndex: -1 } : { "aria-label": `${confirming ? `${firstName} can do` : "Suggested time,"} ${formatDay(time.start, zone)}, ${text(interview(time.start), true)}` })}>
                   {style.height >= 30 && <span aria-hidden="true" suppressHydrationWarning>{shortLabel(interview(time.start))}</span>}
                 </button>
@@ -418,14 +429,14 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
         {possible.length > 1 && openBlock && (
           <fieldset ref={starts} tabIndex={-1} className={s.starts} suppressHydrationWarning>
             <legend>
-              <strong>{formatDay(openBlock.start, zone)}</strong>. {single ? `Choose when your ${minutes}-minute interview starts:` : `Choose one or more starts for the ${minutes}-minute interview:`}
+              <strong>{listed}</strong>. {single ? `Choose when your ${minutes}-minute interview starts:` : `Choose one or more starts for the ${minutes}-minute interview:`}
             </legend>
             <div>
               {possible.map((at) => (
                 <label key={at} className={isSuggested(at) ? s.startSuggested : undefined}>
                   <input type={single ? "radio" : "checkbox"} name="start" checked={chosen.includes(at)} onChange={() => toggle(at)}
-                    aria-label={`${text(interview(at))}${isSuggested(at) ? ", suggested" : ""}`} />
-                  <span aria-hidden="true">{formatHour(at, zone)}</span>
+                    aria-label={`${formatDay(at, zone)}, ${text(interview(at))}${isSuggested(at) ? ", suggested" : ""}`} />
+                  <span aria-hidden="true">{formatHour(at, zone)}{formatDay(at, zone) !== listed && ` ${formatDay(at, zone).slice(0, 3)}`}</span>
                 </label>
               ))}
             </div>
@@ -446,7 +457,7 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
             : lost.length ? <><span className={s.footError} suppressHydrationWarning>{lost.map((at) => `${formatDay(at, zone)}, ${formatHour(at, zone, true)}`).join("; ")} was just taken.</span> {count}</>
             : full ? <span className={s.footError}>You can choose at most {most} times. Remove one first.</span>
             : !chosen.length && openBlock ? "Now choose when it starts."
-            : confirming ? (chosen.length ? `You and ${other.name} both get the invite.` : `Click one of the striped times.`)
+            : confirming ? (chosen.length ? `You and ${other.name} both get the invite.` : `Click one of the striped times.${elsewhere ? ` ${elsewhere === 1 ? "1 more is" : `${elsewhere} more are`} in another week.` : ""}`)
             : single ? (chosen.length ? `${other.name} has to confirm it. Your current time stays booked until then.` : "Choose a free block in the calendar, then a start time.")
             : count ? count
             : mode === "offer" ? `${firstName} chooses one of these, and it is booked at once.`

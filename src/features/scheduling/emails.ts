@@ -66,11 +66,11 @@ export function offerEmail(i: Interview) {
     name: i.candidate_name,
     before: [
       `We would like to invite you to a ${strong(`${minutes}-minute`)} video ${roundName(i)} with ${strong(i.interviewer_name)} for the ${strong(i.job_title)} role.`,
-      `Please choose ${minChoices} to ${maxChoices} times that suit you. The page shows when ${i.interviewer_name} is free over the ${strong("next two weeks")}. You can also ask for an earlier or later hour there.`,
+      `Please choose ${minChoices} to ${maxChoices} times that suit you. The page shows when ${i.interviewer_name} is free over the ${strong("next two weeks")}. You can also ask for an earlier or later hour there. ${i.interviewer_name} has to confirm that first.`,
     ],
     button: { label: "Choose times", url: candidateLink(i) },
     after: [
-      `${config.scheduling.bookAtOnce ? "We book the earliest one that is still free" : `${i.interviewer_name} confirms one of them`}, and you get an invite with the Google Meet link. Please answer Yes there. If something changes, answer No and we will help you find another time.`,
+      `${config.scheduling.bookAtOnce ? "We book the earliest one in working hours that is still free" : `${i.interviewer_name} confirms one of them`}, and you get an invite with the Google Meet link. Please answer Yes there. If something changes, answer No and we will help you find another time.`,
       ...notetakerNotice("You can turn it off on the same page after you choose times."),
     ],
   });
@@ -81,7 +81,7 @@ export function refusedEmail(i: Interview, times: string[], booked?: string) {
   return compose({
     subject: booked ? `Your ${i.job_title} interview stays at its current time` : `Please choose another time for your ${i.job_title} interview`,
     name: i.candidate_name,
-    before: [`${i.interviewer_name} cannot make ${times.length > 1 ? "the times you chose any more" : times[0]}. We are sorry about that.`,
+    before: [`${i.interviewer_name} cannot make ${times.length > 1 ? "the times you chose" : times[0]}. We are sorry about that.`,
       booked ? `Your interview stays booked for ${booked}. If you still need to change it, the page shows the times that are free now.` : "The page shows the times that are free now."],
     button: { label: booked ? "See your interview" : "Choose another time", url: candidateLink(i) },
   });
@@ -154,20 +154,18 @@ export function outsideNote(i: Interview, times: Date[]): string {
 }
 
 /**
- * The times are not in the email: the page shows them on the interviewer's calendar, next to their meetings.
- * `quote` = what the candidate wrote, when the times come from their message. `toRecruiter` = see `adjustmentLines`. `reminder` = they did not answer the first email.
+ * The times are not in the email: the page shows them on the interviewer's calendar, next to their meetings,
+ * with what the candidate wrote. `toRecruiter` = see `adjustmentLines`. `reminder` = they did not answer the first email.
  */
-export function approvalEmail(i: Interview, times: Date[], quote: string | null, toRecruiter: boolean, reminder = false) {
+export function approvalEmail(i: Interview, times: Date[], toRecruiter: boolean, reminder = false) {
   const one = times.length === 1;
   return compose({
     subject: `${reminder ? "Reminder: c" : "C"}hoose a time to interview ${i.candidate_name}`,
     name: i.interviewer_name,
     before: [
       ...(reminder ? [`${i.candidate_name} is still waiting for your answer.`] : []),
-      quote ? `${i.candidate_name} (${i.job_title}) asked for a different interview time. They wrote:`
-        : `${i.candidate_name} sent ${one ? "a time" : `${times.length} times`} for the ${i.job_title} ${roundName(i)}, ${minutes} minutes on video.`,
+      `${i.candidate_name} sent ${one ? "a time" : `${times.length} times`} for the ${i.job_title} ${roundName(i)}, ${minutes} minutes on video.`,
     ],
-    quote: quote ?? undefined,
     button: { label: `See ${one ? "it" : "them"} on your calendar`, url: interviewerLink(i) },
     after: [
       ...adjustmentLines(i, toRecruiter),

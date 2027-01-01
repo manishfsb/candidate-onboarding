@@ -6,7 +6,7 @@ import { findTimes, holdTimes } from "./holds";
 import { makeOffer } from "./offered";
 import { readMessage, type Kind, type Reading } from "./reading";
 import {
-  findInterview, lockInterview, needPerson, offerOf, questionOf, refusedTimes, releaseSlots, saveRequests, slotsOf, SUPERSEDED, type Interview, type TimeRequest,
+  findInterview, lockInterview, mayAskOutside, needPerson, offerOf, questionOf, refusedTimes, releaseSlots, saveRequests, slotsOf, SUPERSEDED, type Interview, type TimeRequest,
 } from "./store";
 import { zonePlace } from "./zones";
 
@@ -106,7 +106,7 @@ async function answer(db: Db, i: Interview, request: TimeRequest): Promise<void>
   // "After 6 PM", or 8 AM in Nepal, which is the evening in New York. The interviewer sees that and can say no.
   // Someone in the same time zone has to name hours: "any day next week" is no wish for an evening.
   const namedHours = theirs?.ok.some((w) => w.start || w.end);
-  if (!times.length && !fitting.length && theirs && (namedHours || clocksDiffer(theirs.timezone, i.interviewer_timezone))) times = await search(HOURS.wide);
+  if (!times.length && !fitting.length && theirs && mayAskOutside(i) && (namedHours || clocksDiffer(theirs.timezone, i.interviewer_timezone))) times = await search(HOURS.wide);
   await propose(db, i, current, times, fitting.slice(0, config.scheduling.maxChoices).map((s) => s.id));
 }
 
