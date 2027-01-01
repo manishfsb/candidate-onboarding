@@ -13,13 +13,20 @@ import { MAX_MESSAGE } from "./reading";
 import { isPlaced } from "./events";
 import type { OpenTimes } from "./open-times";
 import { PERSON_WILL_ANSWER } from "./requests";
-import { interviewType, isSettled, offerOf, RETRYING, type Interview, type Slot } from "./store";
+import { interviewType, isSettled, mayAskOutside, offerOf, RETRYING, type Interview, type Slot } from "./store";
 import s from "./scheduling.module.css";
 
 const BOX = {
   title: "Something else?",
   hint: "Tell us if you need an adjustment, such as captions or a break. If nothing on the calendar works, write three times that do, and we ask your interviewer.",
   placeholder: "For example: Tuesday 6 PM, Wednesday 7 PM or Thursday 6:30 PM. Or: I need live captions.",
+};
+
+/** The interviewer only works from 9 AM to 5 PM, so a wish for an evening goes to a recruiter. */
+const HOURS_BOX = {
+  ...BOX,
+  hint: "Tell us if you need an adjustment, such as captions or a break. If nothing on the calendar works, write to us and a recruiter will help.",
+  placeholder: "For example: none of these days work for me. Or: I need live captions.",
 };
 
 /** With a booking, a message goes to the recruiter, so nothing here promises that the interviewer is asked. */
@@ -97,9 +104,11 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
   const sent = i.offered_at ?? new Date();
   const week = (at: Date) => weekAfter(sent, at, i.interviewer_timezone);
   const iso = ({ start, end }: OpenTimes["soon"][number]) => ({ start: start.toISOString(), end: end.toISOString() });
-  /** An hour to ask for can reach into working hours, where the free block is drawn already. */
-  const outside = (time: OpenTimes["soon"][number]) =>
-    iso(subtract([time], [rangeOf([clock(time.start, i.interviewer_timezone).day], i.interviewer_timezone)])[0]);
+  /** An hour to ask for can reach into a free block of working hours that is drawn already. All of it is drawn when the rest is too short to be an interview. */
+  const outside = (time: OpenTimes["soon"][number]) => {
+    const [rest] = subtract([time], [...(free?.soon ?? []), ...(free?.later ?? [])]);
+    return iso(rest && startsIn(rest, config.scheduling.slotMinutes).length ? rest : time);
+  };
   const blocks = (times: OpenTimes["soon"] = [], ask = false) =>
     times.map((time) => ({ ...iso(time), week: week(time.start), ask, ...(ask && { drawn: outside(time) }) }));
   /** The whole day: free times, and the hours around them that they can ask for. */
@@ -115,7 +124,8 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
     title: `${interviewType(i.round)} - ${i.job_title}`, minutes: config.scheduling.slotMinutes, fallbackZone: zone, soon, later,
     firstDay, frame: iso(wholeDay),
   };
-  const box = { ...BOX, action: requestTime.bind(null, i.candidate_token), maxLength: MAX_MESSAGE, after: last?.id ?? "", draft: "" };
+  const words = mayAskOutside(i) ? BOX : HOURS_BOX;
+  const box = { ...words, action: requestTime.bind(null, i.candidate_token), maxLength: MAX_MESSAGE, after: last?.id ?? "", draft: "" };
 
   if (i.status === "confirmed" && booked) {
     const time = <When start={booked.starts_at.toISOString()} end={booked.ends_at.toISOString()} fallback={zone} />;
@@ -239,8 +249,8 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
   const canWrite = !working && (i.offered_at || held.length > 0);
   // The page with a calendar has its own box, because a note there is sent together with the times.
   const writeForm = canWrite && (
-    <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Send" title={BOX.title}
-      hint={BOX.hint} placeholder={BOX.placeholder} required
+    <MessageForm action={requestTime.bind(null, i.candidate_token)} label="Send" title={words.title}
+      hint={words.hint} placeholder={words.placeholder} required
       fallbackZone={zone} maxLength={MAX_MESSAGE} />
   );
   // While they can choose, times they sent before are only news when the interviewer turned out not to be free.
@@ -259,7 +269,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
         <h1>Your interview</h1>
         <p className={s.intro}>{intro}</p>
         {status}
-        {!working && <p className={s.section}>We are finding times for you. We will email you when they are ready.</p>}
+        {!working && !(last?.no_outside && free) && <p className={s.section}>We are finding times for you. We will email you when they are ready.</p>}
         {writeForm && <div className={s.divided}>{writeForm}</div>}
         <Leave />
       </div>

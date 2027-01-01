@@ -6,7 +6,7 @@ import { findTimes, holdTimes } from "./holds";
 import { makeOffer } from "./offered";
 import { readMessage, type Kind, type Reading } from "./reading";
 import {
-  findInterview, lockInterview, mayAskOutside, needPerson, offerOf, questionOf, refusedTimes, releaseSlots, saveRequests, slotsOf, SUPERSEDED, type Interview, type TimeRequest,
+  findInterview, lockInterview, mayAskOutside, needPerson, nightOf, offerOf, questionOf, refusedTimes, releaseSlots, saveRequests, slotsOf, SUPERSEDED, type Interview, type TimeRequest,
 } from "./store";
 import { zonePlace } from "./zones";
 
@@ -83,7 +83,8 @@ async function answer(db: Db, i: Interview, request: TimeRequest): Promise<void>
   const own = reading?.limits;
   // An interviewer's times also have to suit what the candidate wrote.
   const theirs = request.from === "candidate" ? own : questionOf(i).question?.reading?.limits;
-  const limits = [...(own ? [own] : []), ...(theirs && theirs !== own ? [theirs] : []), ...(theirs ? [awake(theirs)] : [])];
+  const night = request.from === "interviewer" ? nightOf(i) : null;
+  const limits = [...(own ? [own] : []), ...(theirs && theirs !== own ? [theirs] : []), ...(theirs ? [awake(theirs)] : []), ...(night ? [night] : [])];
   const refused = refusedTimes(i.requests).map(timeAt);
   // "I'm away on Thursday" is no yes to the other days, and these times are booked without asking them again.
   if (request.from === "interviewer" && !own?.ok.length) return toPerson(UNSURE_LIMIT, found);

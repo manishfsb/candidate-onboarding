@@ -3,7 +3,7 @@ import type { TimeRange } from "@/lib/adapters/calendar";
 import type { Db } from "@/lib/db";
 import { transition } from "@/lib/status";
 import { config } from "@/lib/config";
-import { atClock, formatTime, hoursFromNow, isTimezone, outsideParts, overlaps, roomFor, timeAt } from "./availability";
+import { atClock, formatTime, hoursFromNow, isTimezone, outsideHours, outsideParts, overlaps, roomFor, timeAt } from "./availability";
 import { isInvited } from "./events";
 import { holdTimes } from "./holds";
 import { canStart, clashingSlots, openTimes, type OpenTimes } from "./open-times";
@@ -177,10 +177,11 @@ export async function sendTimes(db: Db, token: string, starts: string[], timezon
 const heldOf = (slots: Slot[], times: TimeRange[]) =>
   slots.filter((s) => s.status === "held" && times.some((time) => time.start.getTime() === s.starts_at.getTime()));
 
-/** These times are held now, until the interviewer confirms one. `settle` sends the email. */
-async function askInterviewer(t: Db, i: Interview, times: TimeRange[], zone: string, note: string): Promise<void> {
+/** These times are held now, until the interviewer confirms one. `settle` sends the email. `chosen` = all the candidate sent, also the ones that were taken. */
+async function askInterviewer(t: Db, i: Interview, times: TimeRange[], zone: string, note: string, chosen = times): Promise<void> {
   await saveRequests(t, i.id, [...i.requests, ...noteFor(i, note), {
     ...newMessage("candidate", ""), done: true, picked: true, proposed: times.map((time) => time.start.toISOString()),
+    in_hours: chosen.some((time) => !outsideHours(time.start, i.interviewer_timezone)),
     outcome: `We sent ${times.length === 1 ? "this time" : `these ${times.length} times`} to ${i.interviewer_name}. You will get a calendar invite when they confirm one.`,
   }]);
   await t.query(
@@ -222,7 +223,7 @@ async function bookEarliest(db: Db, found: Interview, times: TimeRange[], zone: 
       for (const time of toAsk) asked.push(...(await holdTimes(t, i, [time], 1, "awaiting_interviewer")));
       // Undone as a whole, so the suggested times are still held for them.
       if (!asked.length) refuseGone(times, zone);
-      await askInterviewer(t, i, asked, zone, note);
+      await askInterviewer(t, i, asked, zone, note, times);
       return i.id;
     }
     i.requests = [...i.requests, {
@@ -260,12 +261,15 @@ export async function offerTimes(db: Db, token: string, starts: string[], questi
 }
 
 /**
- * The interviewer never works at the hours that the candidate asked for, so other evenings are no help. The
- * candidate chooses again, without those hours on the calendar, and a recruiter hears about it.
+ * The interviewer only works from 9 AM to 5 PM, so other evenings are no help. The candidate chooses again from
+ * four new weeks of working hours, and a recruiter hears about it. When those have no free time, the recruiter calls.
  */
 export async function refuseHours(db: Db, token: string, question: string): Promise<string> {
   const found = await findInterview(db, "interviewer_token", token);
   if (!found) throw new ScheduleError(CLOSED);
+  // Without Google this stays unknown, and the candidate's page reads the calendar again.
+  const open = await openTimes(db, { ...found, offered_at: new Date() }).catch(() => null);
+  const none = open !== null && !open.soon.length && !open.later.length;
   return db.tx(async (t) => {
     const i = await lockInterview(t, found.id);
     // A second click on the same button.
@@ -274,9 +278,13 @@ export async function refuseHours(db: Db, token: string, question: string): Prom
     if (!outsideParts(questionOf(i).question!.proposed, i.interviewer_timezone).length) throw new ScheduleError(CHANGED);
     await releaseSlots(t, i.id, ["held", "awaiting_interviewer"]);
     await saveRequests(t, i.id, i.requests.map((r) => (r.id === question
-      ? { ...r, no_outside: true, refused_at: new Date().toISOString(), outcome: `${i.interviewer_name} cannot do the hours you asked for. Please choose again, or write to us.` } : r)));
-    await t.query("update interviews set status = 'awaiting_candidate' where id = $1", [i.id]);
-    await needPerson(t, i.id, `${i.interviewer_name} cannot do the hours ${i.candidate_name} asked for. We asked ${i.candidate_name} to choose a time in working hours. Suggested: call them if they do not.`);
+      ? { ...r, no_outside: true, no_times: none, refused_at: new Date().toISOString(),
+        outcome: `${i.interviewer_name} cannot do the hours you asked for. ${none ? "A recruiter will contact you to agree a time." : "Please choose again, or write to us."}` } : r)));
+    // The four weeks start again. The last ones can be over by now.
+    await t.query("update interviews set status = 'awaiting_candidate', offered_at = now(), nudge_sent_at = null, flagged_at = null where id = $1", [i.id]);
+    await needPerson(t, i.id, `${i.interviewer_name} cannot do the hours ${i.candidate_name} asked for. ${none
+      ? `No time in working hours is free in the next four weeks. Suggested: call ${i.candidate_name} and ${i.interviewer_name} to agree a time.`
+      : `We asked ${i.candidate_name} to choose a time in working hours. Suggested: call them if they do not.`}`);
     return i.id;
   });
 }

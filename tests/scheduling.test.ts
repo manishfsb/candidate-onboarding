@@ -10,13 +10,14 @@ import { POST } from "@/app/api/cron/scheduling/route";
 import { chooseRecording } from "@/features/interview/actions";
 import { cancelInterview, markHandled, sendNewTimes, startNow } from "@/features/scheduling/actions";
 import {
-  allowed, atClock, businessDays, clock, formatTime, freeBlocks, freeTimes, isHoliday, overlaps, spread, startsIn, type Window,
+  allowed, atClock, businessDays, clock, formatTime, freeBlocks, freeTimes, isHoliday, nightAround, overlaps, spread, startsIn, type Window,
   timeAt, weekdayOf,
 } from "@/features/scheduling/availability";
-import { roomFor, startNear, weekAfter } from "@/features/scheduling/clock";
+import { addDays, roomFor, startNear, weekAfter } from "@/features/scheduling/clock";
 import { CandidateView } from "@/features/scheduling/candidate-view";
 import { Closed } from "@/features/scheduling/choose-form";
 import { beginScheduling, cancelInterviews } from "@/features/scheduling";
+import { offerEmail } from "@/features/scheduling/emails";
 import { googleId, pendingId } from "@/features/scheduling/events";
 import { InterviewerView } from "@/features/scheduling/interviewer-view";
 import { runSchedulingJobs } from "@/features/scheduling/jobs";
@@ -2138,6 +2139,13 @@ describe("a time outside working hours, from the calendar", () => {
     google.meetings = [{ start: at(3, 11), end: at(3, 12) }];
     await ask(i, [at(3, 11), at(3, 18), at(4, 19)]);
     expect(await starts(i, "awaiting_interviewer")).toEqual([at(3, 18), at(4, 19)]);
+    // Working hours suit the candidate too, so an interviewer who gives other times sees those, also later on.
+    const replacements = async () => (await reviewOf(db, await current(3), true)).open!.soon.map((b) => clock(b.start, NY).minutes);
+    expect((await replacements()).length).toBeGreaterThan(3);
+    for (const time of await replacements()) expect(time).toBeLessThan(17 * 60);
+    await approveTime(db, i.interviewer_token, (await active(i, "awaiting_interviewer"))[0].id);
+    await settle(i.id);
+    for (const time of await replacements()) expect(time).toBeLessThan(17 * 60);
   });
 
   it("refuses a weekend, the night, an hour that is taken and one that is too soon, and changes nothing", async () => {
@@ -2245,7 +2253,7 @@ describe("a time outside working hours, from the calendar", () => {
     it("says so with one button, and the candidate chooses again without evenings", async () => {
       const i = await offered();
       await ask(i, evenings);
-      for (const other of [false, true]) expect(await review(i, other)).toMatch(/I cannot do these hours/);
+      for (const other of [false, true]) expect(await review(i, other)).toMatch(/I can only do 9 AM to 5 PM/);
       const question = await never(i);
       await refuseHours(db, i.interviewer_token, question); // A second click.
       const now = await current(3);
@@ -2264,6 +2272,42 @@ describe("a time outside working hours, from the calendar", () => {
       expect(await current(3)).toMatchObject({ status: "confirmed", attention: null });
     });
 
+    it("gives the candidate four new weeks, also when the first four are over", async () => {
+      const i = await offered();
+      await ask(i, evenings);
+      await age(i, "offered_at", 27 * 24);
+      expect((await openTimes(db, await current(3))).soon).toEqual([]);
+      await never(i);
+      const now = await current(3);
+      const { soon, later } = await openTimes(db, now);
+      expect(Math.min(soon.length, later.length)).toBeGreaterThan(3);
+      expect(await page()).toMatch(/Choose your interview times/);
+    });
+
+    it("tells both the candidate and the recruiter when working hours are full", async () => {
+      const i = await offered();
+      await ask(i, evenings);
+      google.meetings = Array.from({ length: 40 }, (_, n) => ({ start: new Date(at(0, 9).getTime() + (n - 1) * 86_400_000), end: new Date(at(0, 17).getTime() + (n - 1) * 86_400_000) }));
+      await never(i);
+      expect(await current(3)).toMatchObject({ status: "awaiting_candidate", attention: expect.stringMatching(/No time in working hours is free[\s\S]*call Priya Nair and Rachel Stone/) });
+      const [mail] = await mails("refused:%");
+      expect(mail.body).toMatch(/A recruiter will contact you/);
+      expect(mail.body).not.toMatch(/Choose another time/);
+      const html = await page();
+      expect(html).toMatch(/A recruiter will contact you to agree a time/);
+      expect(html).not.toMatch(/We are finding times/);
+    });
+
+    it("no longer tells the candidate to ask for other hours", async () => {
+      const i = await offered();
+      expect(await page()).toMatch(/Tuesday 6 PM/);
+      expect(offerEmail(i).text).toMatch(/ask for an earlier or later hour/);
+      await ask(i, evenings);
+      await never(i);
+      expect(await page()).not.toMatch(/Tuesday 6 PM|we ask your interviewer/);
+      expect(offerEmail(await current(3)).text).not.toMatch(/earlier or later hour/);
+    });
+
     it("sends a written wish for an evening to the recruiter after that", async () => {
       const i = await offered();
       await ask(i, evenings);
@@ -2279,27 +2323,87 @@ describe("a time outside working hours, from the calendar", () => {
       const i = await offered();
       await send(i);
       await settle(i.id);
-      expect(await review(i)).not.toMatch(/I cannot do these hours/);
+      expect(await review(i)).not.toMatch(/I can only do 9 AM to 5 PM/);
       await expect(refuseHours(db, i.interviewer_token, questionOf(await current(3)).question!.id)).rejects.toThrow(/have changed/);
       await expect(refuseHours(db, i.interviewer_token, "another")).rejects.toThrow(/have changed/);
     });
   });
 
-  it("keeps the night of someone far away out of the interviewer's times, unless they chose such an hour", async () => {
+  describe("someone in Nepal, far away from the interviewer", () => {
     const zone = "Asia/Kathmandu";
-    const replacements = async (times: Date[]) => {
+    /** This hour in Nepal, after these working days in New York. The date there is one later in the evening of New York. */
+    const there = (offset: number, hour: number, minute = 0) => atClock(addDays(day(offset), hour < 12 ? 1 : 0), hour * 60 + minute, zone)!;
+    const choose = async (times: Date[]) => {
       const i = await offered();
       await sendTimes(db, i.candidate_token, times.map((d) => d.toISOString()), zone);
-      const { open } = await reviewOf(db, await current(3), true);
+      await settle(i.id);
+      return current(3);
+    };
+    const replacements = async (times: Date[]) => {
+      const { open } = await reviewOf(db, await choose(times), true);
       return [...open!.soon, ...open!.later].flatMap((b) => startsIn(b, 45)).map((s) => clock(s, zone).minutes);
     };
-    const normal = await replacements([at(2, 20, 15), at(3, 20, 15), at(4, 20, 15)]); // 7 AM there.
-    expect(normal.length).toBeGreaterThan(5);
-    for (const time of normal) expect(time >= 420 && time + 45 <= 1320).toBe(true);
-    await db.query("delete from interviews where application_id = $1", [app(3)]);
-    google.events.clear();
-    const early = await replacements([at(2, 18, 15), at(3, 18, 15), at(4, 18, 15)]); // 5 AM there.
-    expect(early.some((time) => time < 420)).toBe(true);
+
+    it("is not offered a time in their night", async () => {
+      const found = await replacements([there(2, 7), there(3, 7), there(4, 7)]);
+      expect(found.length).toBeGreaterThan(5);
+      for (const time of found) expect(time >= 7 * 60 && time + 45 <= 22 * 60).toBe(true);
+    });
+
+    it("is offered 5 AM after choosing it, and nothing earlier", async () => {
+      const found = await replacements([there(2, 5), there(3, 5), there(4, 5)]);
+      expect(Math.min(...found)).toBe(5 * 60);
+    });
+
+    it("is not offered a time in their night after a mix of both kinds either", async () => {
+      // 9 AM in New York is the evening in Nepal.
+      const found = await replacements([at(2, 9), there(3, 7), there(4, 7)]);
+      expect((await active(await current(3), "confirmed")).map((s) => s.starts_at)).toEqual([at(2, 9)]);
+      expect(found.length).toBeGreaterThan(0);
+      for (const time of found) expect(time >= 7 * 60 && time + 45 <= 22 * 60).toBe(true);
+    });
+
+    it("is not offered one when the interviewer writes", async () => {
+      const i = await choose([there(2, 7), there(3, 7), there(4, 7)]);
+      claudeSays({ quote: "any time", ok: [w({ start: "09:00", end: "17:00" })] });
+      await refuse(i, "any time");
+      await settle(i.id);
+      const held = await starts(i, "held");
+      expect(held.length).toBeGreaterThan(0);
+      for (const { minutes } of held.map((time) => clock(time, zone))) expect(minutes >= 7 * 60 && minutes + 45 <= 22 * 60).toBe(true);
+    });
+  });
+
+  it("makes the night shorter only from the end that a chosen time is at", () => {
+    const night = (...times: string[]) => nightAround(times.map((time) => `2027-01-12T${time}:00Z`), "UTC").map((n) => `${n.start}-${n.end}`);
+    expect(night("15:00")).toEqual(["22:00-null", "null-07:00"]);
+    expect(night("05:00", "06:30")).toEqual(["22:00-null", "null-05:00"]);
+    expect(night("21:30")).toEqual(["22:15-null", "null-07:00"]);
+    expect(night("23:45")).toEqual(["00:30-07:00"]);
+    expect(night("23:00", "04:00")).toEqual(["23:45-null", "null-04:00"]);
+  });
+
+  it("shows the meetings of today next to a time that is still to be confirmed today", async () => {
+    const i = await offered();
+    await ask(i, evenings);
+    const meeting = { start: at(2, 17), end: at(2, 18) };
+    google.meetings = [meeting];
+    vi.useFakeTimers({ toFake: ["Date"], now: at(2, 9) });
+    try {
+      expect((await reviewOf(db, await current(3), false)).busy).toEqual([meeting]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("draws and names a free time across 5 PM as it is, when nothing else is free there", async () => {
+    const i = await offered();
+    google.meetings = [{ start: at(3, 7), end: at(3, 16, 30) }, { start: at(3, 17, 15), end: at(3, 22) }];
+    expect((await openTimes(db, i)).ask.soon.filter((b) => clock(b.start, NY).day === day(3))).toEqual([{ start: at(3, 16, 30), end: at(3, 17, 15) }]);
+    expect(await page()).toContain("ask Rachel for a time from 4:30 PM to 5:15 PM");
+    // With an hour free before 5 PM, what is left after it is too short to choose, so it still shows the whole time.
+    google.meetings[0].end = at(3, 16);
+    expect(await page()).toContain("ask Rachel for a time from 4:30 PM to 5:15 PM");
   });
 
   it("sends the page only the weeks and days that it shows", async () => {
@@ -3192,7 +3296,6 @@ describe("when plans change", () => {
 
   describe("the scheduling email", () => {
     it("stresses the facts, says Google Meet, and sets the signature apart", async () => {
-      const { offerEmail } = await import("@/features/scheduling/emails");
       const { html, text } = offerEmail(await offered());
       for (const words of ["45-minute", "Rachel Stone", "next two weeks"]) expect(html).toContain(`<strong>${words}</strong>`);
       expect(html).toMatch(/border-top[^>]*>The Niural Recruiting Team<\/p>/);

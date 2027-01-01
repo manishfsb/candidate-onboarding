@@ -182,11 +182,13 @@ export function outsideParts(starts: string[], timezone: string): { start: numbe
 }
 
 /** When someone cannot do it on these days, or is asleep. For a calendar that must not show those times. */
-export function cannot(limits: Limits, days: string[]): TimeRange[] {
-  const { timezone } = limits;
+export const cannot = (limits: Limits, days: string[]) => periodsOf([...limits.avoid, ...awake(limits).avoid], limits.timezone, days);
+
+/** These hours on someone's clock, around these days. */
+export function periodsOf(windows: Window[], timezone: string, days: string[]): TimeRange[] {
   // Their day can start before and end after the interviewer's: a Friday evening in New York is a Saturday in Nepal.
   const theirs = [...new Set(days.flatMap((day) => [addDays(day, -1), day, addDays(day, 1)]))];
-  return [...limits.avoid, ...awake(limits).avoid].flatMap((w) => theirs.filter((day) => onDay(day, w)).flatMap((day) => {
+  return windows.flatMap((w) => theirs.filter((day) => onDay(day, w)).flatMap((day) => {
     const start = atClock(day, w.start ? toMinutes(w.start) : 0, timezone);
     const end = w.end ? atClock(day, toMinutes(w.end) + (w.end === w.start ? 1 : 0), timezone) : atClock(addDays(day, 1), 0, timezone);
     return start && end ? [{ start, end }] : [];
@@ -202,6 +204,31 @@ export function awake({ timezone, ok }: Limits): Limits {
   const early = ok.some((w) => w.start !== null && w.start < "07:00");
   const late = ok.some((w) => (w.end !== null && w.end > "22:00") || (w.start !== null && w.start > "21:15"));
   return { timezone, ok: [], avoid: [...(early ? [] : [night(null, "07:00")]), ...(late ? [] : [night("22:00", null)])] };
+}
+
+/**
+ * The night of someone who clicked these times: 10 PM to 7 AM on their clock. A time they chose in it makes it
+ * shorter from the closer end, so 5 AM is no yes to 4 AM, and 11 PM is no yes to midnight.
+ */
+export function nightAround(starts: string[], timezone: string): Window[] {
+  const day = 24 * 60;
+  const [evening, length] = [22 * 60, 9 * 60];
+  let [from, to] = [0, length];
+  for (const at of starts) {
+    // In minutes after 10 PM.
+    const start = (clock(new Date(at), timezone).minutes - evening + day) % day;
+    const end = (start + config.scheduling.slotMinutes) % day;
+    if (start < length && start >= length / 2) to = Math.min(to, start);
+    else if (end > 0 && end < length) from = Math.max(from, end);
+  }
+  if (from >= to) return [];
+  const text = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  const midnight = day - evening;
+  const window = (start: string | null, end: string | null): Window => ({ from: null, to: null, weekdays: [], start, end });
+  return [
+    ...(from < midnight ? [window(text(evening + from), null)] : []),
+    window(from > midnight ? text(from - midnight) : null, text(to - midnight)),
+  ];
 }
 
 const toMinutes = (text: string) => Number(text.slice(0, 2)) * 60 + Number(text.slice(3, 5));

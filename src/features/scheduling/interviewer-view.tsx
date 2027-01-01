@@ -13,7 +13,7 @@ import { giveUpProblem } from "./move";
 import { When } from "./local-times";
 import type { OpenTimes } from "./open-times";
 import { MAX_MESSAGE } from "./reading";
-import { adjustmentsOf, askedWith, interviewType, offerOf, questionOf, RETRYING, type Interview, type Slot } from "./store";
+import { adjustmentsOf, askedWith, interviewType, offerOf, partsAsked, questionOf, RETRYING, type Interview, type Slot } from "./store";
 import s from "./scheduling.module.css";
 
 /** Only when the calendar has nothing to click on. */
@@ -146,9 +146,9 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
 
   const others = `${taken === 1 ? "One time is" : `${taken} times are`} no longer free on your calendar and ${taken === 1 ? "is" : "are"} left out.`;
   // The calendar below then only has the part of the day that the candidate asked for. See `openTimes`.
-  const outside = outsideParts(question.proposed, zone);
+  const outside = partsAsked(i);
   /** Other evenings are no help to someone who never works in the evening. */
-  const never = outside.length > 0 && <ActionButton action={cannotDoHours.bind(null, i.interviewer_token, question.id)} label="I cannot do these hours" />;
+  const never = outsideParts(question.proposed, zone).length > 0 && <ActionButton action={cannotDoHours.bind(null, i.interviewer_token, question.id)} label="I can only do 9 AM to 5 PM" />;
   if (!choosing) {
     const wholeDay = rangeOf([firstDay], zone, HOURS.wide);
     return (

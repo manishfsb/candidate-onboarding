@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "@/lib/db";
 import type { Status } from "@/lib/status";
+import { nightAround, outsideParts, type Limits } from "./availability";
 import type { Reading } from "./reading";
 
 /** Reading and locking interviews. */
@@ -43,8 +44,12 @@ export interface TimeRequest {
   booked?: string;
   /** The time the interviewer confirmed out of `proposed`, and when. A recruiter's booking by phone does not set it. */
   approved?: { start: string; at: string };
-  /** The interviewer cannot do this part of the day at all, so they are not asked about it again. */
+  /** The interviewer only works from 9 AM to 5 PM, so they are not asked about other hours again. */
   no_outside?: boolean;
+  /** Nothing in working hours was free either, so a recruiter calls the candidate. */
+  no_times?: boolean;
+  /** They also chose a time in working hours. It was taken, so it is not in `proposed`. */
+  in_hours?: boolean;
   /** The interviewer can make the `proposed` times, so the candidate's choice is booked at once. */
   offered?: boolean;
   /** When the interviewer was reminded to answer. */
@@ -223,7 +228,23 @@ export function questionOf(i: Pick<Interview, "requests">): { question?: TimeReq
   return { question: i.requests[n], answered: n >= 0 && i.requests.slice(n + 1).some((r) => r.from === "interviewer") };
 }
 
-/** False once the interviewer said that they cannot do evenings or early mornings. */
+/**
+ * The parts of the day to show an interviewer who gives other times. Empty = working hours, because the candidate
+ * chose a time there too.
+ */
+export function partsAsked(i: Pick<Interview, "requests" | "interviewer_timezone">) {
+  const { question } = questionOf(i);
+  return question && !question.in_hours ? outsideParts(question.proposed, i.interviewer_timezone) : [];
+}
+
+/** When the candidate sleeps, from their clock and the hours they clicked. Null when they wrote a message: that has its own limits. */
+export function nightOf(i: Pick<Interview, "requests" | "candidate_timezone">): Limits | null {
+  const { question } = questionOf(i);
+  if (!question?.picked || !i.candidate_timezone) return null;
+  return { timezone: i.candidate_timezone, ok: [], avoid: nightAround(question.proposed, i.candidate_timezone) };
+}
+
+/** False once the interviewer said that they only work from 9 AM to 5 PM. */
 export const mayAskOutside = (i: Pick<Interview, "requests">) => !i.requests.some((r) => r.no_outside);
 
 /** What the candidate wrote, when the times come from their message. Notes for the recruiter are not shown to the interviewer. */

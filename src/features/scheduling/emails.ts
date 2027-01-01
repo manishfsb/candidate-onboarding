@@ -1,7 +1,7 @@
 import { joinLink } from "@/features/interview/join";
 import { config, isLive } from "@/lib/config";
 import { clocksDiffer, formatTime, formatToday, outsideHours } from "./availability";
-import { adjustmentsOf, interviewType, offerOf, type Interview, type TimeRequest } from "./store";
+import { adjustmentsOf, interviewType, mayAskOutside, offerOf, type Interview, type TimeRequest } from "./store";
 import { zonePlace } from "./zones";
 
 const escape = (text: string) =>
@@ -66,7 +66,7 @@ export function offerEmail(i: Interview) {
     name: i.candidate_name,
     before: [
       `We would like to invite you to a ${strong(`${minutes}-minute`)} video ${roundName(i)} with ${strong(i.interviewer_name)} for the ${strong(i.job_title)} role.`,
-      `Please choose ${minChoices} to ${maxChoices} times that suit you. The page shows when ${i.interviewer_name} is free over the ${strong("next two weeks")}. You can also ask for an earlier or later hour there. ${i.interviewer_name} has to confirm that first.`,
+      `Please choose ${minChoices} to ${maxChoices} times that suit you. The page shows when ${i.interviewer_name} is free over the ${strong("next two weeks")}.${mayAskOutside(i) ? ` You can also ask for an earlier or later hour there. ${i.interviewer_name} has to confirm that first.` : ""}`,
     ],
     button: { label: "Choose times", url: candidateLink(i) },
     after: [
@@ -76,14 +76,15 @@ export function offerEmail(i: Interview) {
   });
 }
 
-/** `times` = what the candidate asked for. `booked` = the time that stays, when they had asked to move a booked interview. */
-export function refusedEmail(i: Interview, times: string[], booked?: string) {
+/** `times` = what the candidate asked for. `booked` = the time that stays, when they had asked to move a booked interview. `none` = there is nothing to choose from. */
+export function refusedEmail(i: Interview, times: string[], booked?: string, none = false) {
   return compose({
-    subject: booked ? `Your ${i.job_title} interview stays at its current time` : `Please choose another time for your ${i.job_title} interview`,
+    subject: booked ? `Your ${i.job_title} interview stays at its current time` : none ? `Your ${i.job_title} interview` : `Please choose another time for your ${i.job_title} interview`,
     name: i.candidate_name,
     before: [`${i.interviewer_name} cannot make ${times.length > 1 ? "the times you chose" : times[0]}. We are sorry about that.`,
-      booked ? `Your interview stays booked for ${booked}. If you still need to change it, the page shows the times that are free now.` : "The page shows the times that are free now."],
-    button: { label: booked ? "See your interview" : "Choose another time", url: candidateLink(i) },
+      booked ? `Your interview stays booked for ${booked}. If you still need to change it, the page shows the times that are free now.`
+        : none ? "No other time is free in the next four weeks. A recruiter will contact you to agree a time." : "The page shows the times that are free now."],
+    button: { label: booked || none ? "See your interview" : "Choose another time", url: candidateLink(i) },
   });
 }
 

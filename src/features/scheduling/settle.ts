@@ -226,7 +226,7 @@ async function tellAboutRefusal(db: Db, i: Interview) {
   const booked = (await slotsOf(db, i.id)).find((s) => s.status === "confirmed");
   const times = request.proposed.map((at) => formatTime(new Date(at), i.candidate_timezone ?? i.interviewer_timezone));
   const result = await deliver(db, {
-    ...refusedEmail(i, times, booked && formatTime(booked.starts_at, i.candidate_timezone ?? i.interviewer_timezone)), to: i.candidate_email, dedupeKey: `refused:${request.id}`, applicationId: i.application_id,
+    ...refusedEmail(i, times, booked && formatTime(booked.starts_at, i.candidate_timezone ?? i.interviewer_timezone), request.no_times), to: i.candidate_email, dedupeKey: `refused:${request.id}`, applicationId: i.application_id,
   });
   if (result === "sending") return;
   await db.tx(async (t) => {
