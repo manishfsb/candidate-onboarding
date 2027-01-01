@@ -67,6 +67,7 @@ select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .day b { font-weight: inherit; white-space: nowrap; }
 .day small { font-size: inherit; }
 .block { inset-inline: 2px; border: 1px solid #9fd3ba; color: #17654a; display: flex; align-items: flex-start; padding: 5px 7px; text-align: left; background: white; }
+.ask { border: 1px dashed #b3afc9; background: #faf9fd; color: #55536b; }
 .block:hover { box-shadow: 0 0 0 2px #a79ff0; }
 .block[aria-pressed="true"] { border-color: #4b3bd1; background: #f4f2ff; color: #2f2399; box-shadow: 0 0 0 1px #4b3bd1; }
 .day .suggested { inset-inline: 2px; display: flex; align-items: flex-start; padding: 5px 7px; text-align: left; background: #dcd7fb; color: #2f2399; font-weight: 600; }
@@ -74,6 +75,14 @@ select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .day button:focus-visible { z-index: 1; outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .current { position: absolute; inset-inline: 2px; border: 2px solid #4b3bd1; border-radius: 6px; padding: 4px 6px; background: #ffffffd9; color: #2f2399; font-size: 12px; font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; pointer-events: none; }
 .chosen { position: absolute; inset-inline: 2px; border-radius: 6px; padding: 5px 7px; background: #4b3bd1; color: white; font-size: 12px; font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; pointer-events: none; }
+/* A time that the interviewer still has to confirm, on the page of both. */
+.chosen.striped, .day .suggested.striped, .picks .striped, .key .keyRequest::before { background: repeating-linear-gradient(135deg, #e4dffc 0 6px, #f8f6ff 6px 12px); color: #2f2399; }
+/* Room for the bar at the bottom of the screen. */
+.day .suggested.striped { scroll-margin-bottom: 150px; }
+.chosen.striped, .day .suggested.striped { border: 2px solid #4b3bd1; padding: 3px 5px; }
+.day .suggested.striped:hover { box-shadow: 0 0 0 2px #a79ff0; }
+.busy { position: absolute; inset-inline: 2px; overflow: hidden; border-radius: 6px; padding: 5px 7px; background: #dfdde7; color: #48455f; font-size: 12px; line-height: 1.35; }
+.day.own { background-color: white; cursor: default; }
 @container (max-width: 80px) {
   .block, .chosen, .day .suggested { padding-inline: 5px; }
   .day small { display: none; }
@@ -83,6 +92,9 @@ select.field:focus-visible { outline: 2px solid #4b3bd1; outline-offset: 2px; }
 .key li::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 7px; border: 1px solid #cfccdd; border-radius: 3px; vertical-align: -1px; background: white; }
 .key .keySuggested::before { background: #dcd7fb; }
 .key .keyFree::before { border-color: #1c7a58; }
+.key .keyAsk::before { border: 1px dashed #8f8aa9; background: #faf9fd; }
+.key .keyRequest::before { border-color: #4b3bd1; background: repeating-linear-gradient(135deg, #cdc5f8 0 2px, #f8f6ff 2px 4px); }
+.key .keyBusy::before { background: #dfdde7; }
 .key .keyCurrent::before { border: 2px solid #4b3bd1; background: white; }
 .calendar > .later { border-top: 1px solid #e9e7f1; padding: 16px 18px; }
 .calendar > .later label { display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; }

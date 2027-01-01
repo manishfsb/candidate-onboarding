@@ -2,7 +2,7 @@ import { AutoRefresh } from "@/features/screening/auto-refresh";
 import { Avatar } from "@/features/dashboard/icons";
 import { RecordingNotice } from "@/features/interview/recording-notice";
 import { config, isLive } from "@/lib/config";
-import { hoursFromNow, timeAt } from "./availability";
+import { HOURS, hoursFromNow, rangeOf, timeAt } from "./availability";
 import { addDays, clock, roomFor, startsIn, weekAfter } from "./clock";
 import { chooseOffered, chooseTimes, keepTime, requestTime, withdraw } from "./actions";
 import { ChooseForm } from "./choose-form";
@@ -18,7 +18,7 @@ import s from "./scheduling.module.css";
 
 const BOX = {
   title: "Something else?",
-  hint: "If no time works for you, write three that do, also early or in the evening. We then ask your interviewer. Also tell us if you need an adjustment, such as captions or a break.",
+  hint: "Tell us if you need an adjustment, such as captions or a break. If nothing on the calendar works, write three times that do, and we ask your interviewer.",
   placeholder: "For example: Tuesday 6 PM, Wednesday 7 PM or Thursday 6:30 PM. Or: I need live captions.",
 };
 
@@ -96,23 +96,27 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
 
   const sent = i.offered_at ?? new Date();
   const week = (at: Date) => weekAfter(sent, at, i.interviewer_timezone);
-  const blocks = (times: OpenTimes["soon"] = []) =>
-    times.map((time) => ({ start: time.start.toISOString(), end: time.end.toISOString(), week: week(time.start) }));
-  const [soon, later] = [blocks(free?.soon), blocks(free?.later)];
+  const blocks = (times: OpenTimes["soon"] = [], ask = false) =>
+    times.map((time) => ({ start: time.start.toISOString(), end: time.end.toISOString(), week: week(time.start), ask }));
+  /** The whole day: free times, and the hours around them that they can ask for. */
+  const [soon, later] = (["soon", "later"] as const).map((part) =>
+    [...blocks(free?.[part]), ...blocks(free?.ask[part], true)].sort((a, b) => a.start.localeCompare(b.start)));
+  const firstDay = addDays(clock(sent, i.interviewer_timezone).day, 1);
+  const wholeDay = rangeOf([firstDay], i.interviewer_timezone, HOURS.wide);
   // The pictures are drawn here, so the ids behind them stay on the server. The dashboard shows the same ones.
   const form = {
     action: chooseTimes.bind(null, i.candidate_token),
     me: { name: i.candidate_name, picture: <Avatar id={i.application_id} /> },
     other: { name: i.interviewer_name, picture: <Avatar id={i.interviewer_id} />, role: "Interviewer" },
     title: `${interviewType(i.round)} - ${i.job_title}`, minutes: config.scheduling.slotMinutes, fallbackZone: zone, soon, later,
-    firstDay: addDays(clock(sent, i.interviewer_timezone).day, 1),
+    firstDay, frame: { start: wholeDay.start.toISOString(), end: wholeDay.end.toISOString() },
   };
   const box = { ...BOX, action: requestTime.bind(null, i.candidate_token), maxLength: MAX_MESSAGE, after: last?.id ?? "", draft: "" };
 
   if (i.status === "confirmed" && booked) {
     const time = <When start={booked.starts_at.toISOString()} end={booked.ends_at.toISOString()} fallback={zone} />;
     const problem = moveProblem(i, booked);
-    const others = [...(free?.soon ?? []), ...(free?.later ?? [])].flatMap((block) => startsIn(block, config.scheduling.slotMinutes))
+    const others = [...soon, ...later].flatMap((block) => startsIn({ start: new Date(block.start), end: new Date(block.end) }, config.scheduling.slotMinutes))
       .some((start) => start.getTime() !== booked.starts_at.getTime());
     // While the interviewer is asked about a new time, there is nothing to choose.
     const asked = slots.find((slot) => slot.status === "awaiting_interviewer");
@@ -262,7 +266,7 @@ export function CandidateView({ interview: i, slots, open: free, changing = fals
       {working && <AutoRefresh />}
       <ChooseForm {...form} mode="choose" most={maxChoices} atOnce={config.scheduling.bookAtOnce}
         // Fewer are fine when the calendar has no room for more.
-        least={Math.max(1, Math.min(minChoices, free ? roomFor([...free.soon, ...free.later], slotMinutes) : held.length))}
+        least={Math.max(1, Math.min(minChoices, free ? roomFor([...soon, ...later], slotMinutes) : held.length))}
         suggested={held.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString(), week: week(slot.starts_at) }))}
         status={
           <>

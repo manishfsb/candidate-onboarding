@@ -1,13 +1,14 @@
 import { Avatar } from "@/features/dashboard/icons";
 import { AutoRefresh } from "@/features/screening/auto-refresh";
+import type { TimeRange } from "@/lib/adapters/calendar";
 import { config } from "@/lib/config";
 import { approve, decline, moveBooked, offerOthers } from "./actions";
-import { closestFirst, HOURS, outsideHours, outsideParts } from "./availability";
+import { HOURS, outsideHours, outsideParts, rangeOf } from "./availability";
 import { ChooseForm } from "./choose-form";
 import { addDays, clock, roomFor, weekAfter } from "./clock";
 import { outsideNote } from "./emails";
 import { isInvited, isPlaced } from "./events";
-import { MessageForm, PickForm } from "./forms";
+import { MessageForm } from "./forms";
 import { giveUpProblem } from "./move";
 import { When } from "./local-times";
 import type { OpenTimes } from "./open-times";
@@ -15,14 +16,15 @@ import { MAX_MESSAGE } from "./reading";
 import { adjustmentsOf, askedWith, interviewType, offerOf, questionOf, RETRYING, type Interview, type Slot } from "./store";
 import s from "./scheduling.module.css";
 
+/** Only when the calendar has nothing to click on. */
 const WORDS = {
-  title: "Or write when you can",
+  title: "Write when you can",
   hint: "We look for free times that match and send them to the candidate.",
   placeholder: "For example: any morning next week, or Thursday after 2 PM.",
 };
 
-/** The interviewer confirms one of the candidate's times, or gives times of their own. */
-export function InterviewerView({ interview: i, slots, options, taken, choosing, moving, toRecruiter, offerSent, open: free }: {
+/** The interviewer clicks one of the candidate's times on their own calendar, or gives times of their own. */
+export function InterviewerView({ interview: i, slots, options, taken, choosing, moving, toRecruiter, offerSent, busy, open: free }: {
   interview: Interview; slots: Slot[];
   /** The times they can still confirm. */
   options: Slot[];
@@ -36,6 +38,8 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
   toRecruiter: boolean;
   /** The email with their own times really went out to the candidate. */
   offerSent: boolean;
+  /** Their own meetings around the candidate's times. Null when there is nothing to confirm, or when Google did not answer. */
+  busy: TimeRange[] | null;
   /** Null when they are not choosing, or when Google did not answer. */
   open: OpenTimes | null;
 }) {
@@ -54,12 +58,13 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
     </div>
   );
   const now = new Date();
+  const firstDay = addDays(clock(now, zone).day, 1);
   const blocks = (times: OpenTimes["soon"] = []) =>
     times.map((time) => ({ start: time.start.toISOString(), end: time.end.toISOString(), week: weekAfter(now, time.start, zone) }));
   const [soon, later] = [blocks(free?.soon), blocks(free?.later)];
   const { minChoices, maxChoices, slotMinutes } = config.scheduling;
   const form = {
-    mode: "offer", suggested: [], soon, later, firstDay: addDays(clock(now, zone).day, 1),
+    mode: "offer", suggested: [], soon, later, firstDay,
     me: { name: i.interviewer_name, picture: <Avatar id={i.interviewer_id} /> },
     other: { name: i.candidate_name, picture: <Avatar id={i.application_id} />, role: "Candidate" },
     least: Math.max(1, Math.min(minChoices, roomFor([...soon, ...later], slotMinutes))), most: maxChoices,
@@ -139,26 +144,29 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
       </div>
     );
 
-  const seen = slots.filter((slot) => slot.status === "awaiting_interviewer").map((slot) => slot.id);
   const others = `${taken === 1 ? "One time is" : `${taken} times are`} no longer free on your calendar and ${taken === 1 ? "is" : "are"} left out.`;
-  if (!choosing)
+  if (!choosing) {
+    const wholeDay = rangeOf([firstDay], zone, HOURS.wide);
     return (
-      <div className={s.page}>
-        <h1>{options.length === 1 ? "Can you make this time?" : "Which time suits you?"}</h1>
-        <p className={s.intro}>
-          {interviewType(i.round)} with {i.candidate_name} for the {i.job_title} role. {options.length === 1 ? "This time is" : "These times are"} held on your calendar.
-          {options.some((slot) => outsideHours(slot.starts_at, zone)) && ` ${outsideNote(i, options.map((slot) => slot.starts_at))}`}
-          {taken > 0 && ` ${others}`}
-        </p>
-        {message && <blockquote className={s.quote}>{message}</blockquote>}
-        {prepare}
-        <div className={s.section}>
-          <PickForm action={approve.bind(null, i.interviewer_token)} label="Confirm and send the invite" fallbackZone={zone}
-            options={closestFirst(options, (slot) => slot.starts_at, zone).map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString(), end: slot.ends_at.toISOString() }))} />
-        </div>
-        <p className={s.divided}>None of these work? <a href="?other=1">Choose times that suit you</a></p>
-      </div>
+      <ChooseForm {...form} mode="confirm" least={1} most={1} action={approve.bind(null, i.interviewer_token)} box={null}
+        suggested={options.map((slot) => ({ id: slot.id, start: slot.starts_at.toISOString(), week: weekAfter(now, slot.starts_at, zone) }))}
+        frame={{ start: wholeDay.start.toISOString(), end: wholeDay.end.toISOString() }}
+        busy={(busy ?? []).map((meeting) => ({ start: meeting.start.toISOString(), end: meeting.end.toISOString() }))}
+        status={
+          <>
+            <p className={s.intro}>
+              {i.candidate_name} can do {options.length === 1 ? "this time" : `any of these ${options.length} times`}. {options.length === 1 ? "It is" : "They are"} held on your calendar.
+              {options.some((slot) => outsideHours(slot.starts_at, zone)) && ` ${outsideNote(i, options.map((slot) => slot.starts_at))}`}
+              {taken > 0 && ` ${others}`}
+            </p>
+            {!busy && <p role="status" className={s.notice}>We could not read your calendar just now, so your meetings are missing here. Reload the page to try again.</p>}
+            {message && <blockquote className={s.quote}>{message}</blockquote>}
+            {prepare}
+          </>
+        }
+        below={<>None of these work? <a href="?other=1">Choose times that suit you</a></>} />
     );
+  }
 
   // The calendar then shows the part of the day that the candidate asked for. See `openTimes`.
   const outside = outsideParts(question.proposed, zone);
@@ -174,7 +182,6 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
         : `${taken ? `Something else is on your calendar at the times ${i.candidate_name} chose.` : `It is too late for the times ${i.candidate_name} chose.`} Please choose others.`}
     </p>
   );
-  const box = { ...words, action: decline.bind(null, i.interviewer_token), maxLength: MAX_MESSAGE, draft: unclear ? answer.text : "", after: answer?.id ?? "", seen: seen.join(",") };
   if (!soon.length && !later.length)
     return (
       <div className={s.page}>
@@ -182,12 +189,12 @@ export function InterviewerView({ interview: i, slots, options, taken, choosing,
         <p className={s.intro}>{interviewType(i.round)} with {i.candidate_name} for the {i.job_title} role.</p>
         <p role="status" className={s.notice}>{noTimes}{free ? "" : ", or write to us below."}</p>
         <div className={s.divided}>
-          <MessageForm {...words} action={box.action} label="Send" required seen={seen} fallbackZone={zone} maxLength={MAX_MESSAGE} />
+          <MessageForm {...words} action={decline.bind(null, i.interviewer_token)} label="Send" required seen={slots.filter((slot) => slot.status === "awaiting_interviewer").map((slot) => slot.id)} fallbackZone={zone} maxLength={MAX_MESSAGE} />
         </div>
       </div>
     );
   return (
     <ChooseForm {...form} suggested={[]} action={offerOthers.bind(null, i.interviewer_token, question.id)}
-      back={options.length ? `Back to the times ${i.candidate_name} chose` : null} status={status} box={box} />
+      back={options.length ? `Back to the times ${i.candidate_name} chose` : null} status={status} box={null} />
   );
 }

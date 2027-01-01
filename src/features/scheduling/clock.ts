@@ -58,6 +58,20 @@ export function weekAfter(sent: Date, at: Date, timezone: string): number {
   return Math.max(1, Math.ceil(days / 7));
 }
 
+/**
+ * The start for a click at this moment in a calendar: the half hour it is in, or the closest start to
+ * that. A start next to the times they already chose comes before one that would replace them.
+ */
+export function startNear(starts: string[], clicked: number, chosen: string[], minutes: number, timezone: string): string | undefined {
+  const length = minutes * 60_000;
+  const minute = Math.floor(clicked / 60_000) * 60_000;
+  const half = minute - (clock(new Date(minute), timezone).minutes % 30) * 60_000;
+  const beside = starts.filter((at) => Date.parse(at) <= clicked && clicked < Date.parse(at) + length &&
+    !chosen.some((other) => Math.abs(Date.parse(other) - Date.parse(at)) < length));
+  const away = (at: string) => Math.abs(Date.parse(at) - half);
+  return (beside.length ? beside : starts).toSorted((a, b) => away(a) - away(b))[0];
+}
+
 /** How many interviews fit into these free blocks without overlapping. */
 export const roomFor = (blocks: { start: Date | string; end: Date | string }[], minutes: number) =>
   blocks.reduce((sum, { start, end }) => sum + Math.floor((new Date(end).getTime() - new Date(start).getTime()) / (minutes * 60_000)), 0);

@@ -1,6 +1,6 @@
 import { joinLink } from "@/features/interview/join";
 import { config, isLive } from "@/lib/config";
-import { closestFirst, clocksDiffer, formatTime, formatToday, outsideHours } from "./availability";
+import { clocksDiffer, formatTime, formatToday, outsideHours } from "./availability";
 import { adjustmentsOf, interviewType, offerOf, type Interview, type TimeRequest } from "./store";
 import { zonePlace } from "./zones";
 
@@ -66,7 +66,7 @@ export function offerEmail(i: Interview) {
     name: i.candidate_name,
     before: [
       `We would like to invite you to a ${strong(`${minutes}-minute`)} video ${roundName(i)} with ${strong(i.interviewer_name)} for the ${strong(i.job_title)} role.`,
-      `Please choose ${minChoices} to ${maxChoices} times that suit you. The page shows when ${i.interviewer_name} is free over the ${strong("next two weeks")}.`,
+      `Please choose ${minChoices} to ${maxChoices} times that suit you. The page shows when ${i.interviewer_name} is free over the ${strong("next two weeks")}. You can also ask for an earlier or later hour there.`,
     ],
     button: { label: "Choose times", url: candidateLink(i) },
     after: [
@@ -150,10 +150,13 @@ export function outsideNote(i: Interview, times: Date[]): string {
   const theirs = i.candidate_timezone ?? i.interviewer_timezone;
   const which = times.length === 1 ? "This is" : times.every((t) => outsideHours(t, i.interviewer_timezone)) ? "These are" : "Some of these are";
   const why = clocksDiffer(theirs, i.interviewer_timezone) ? `of the time difference with ${zonePlace(theirs)}` : `no free time in those hours suits ${i.candidate_name}`;
-  return `${which} outside 9 AM to 5 PM, because ${why}.${times.length > 1 ? " The first one is closest to those hours." : ""}`;
+  return `${which} outside 9 AM to 5 PM, because ${why}.`;
 }
 
-/** `quote` = what the candidate wrote, when the times come from their message. `toRecruiter` = see `adjustmentLines`. `reminder` = they did not answer the first email. */
+/**
+ * The times are not in the email: the page shows them on the interviewer's calendar, next to their meetings.
+ * `quote` = what the candidate wrote, when the times come from their message. `toRecruiter` = see `adjustmentLines`. `reminder` = they did not answer the first email.
+ */
 export function approvalEmail(i: Interview, times: Date[], quote: string | null, toRecruiter: boolean, reminder = false) {
   const one = times.length === 1;
   return compose({
@@ -162,16 +165,15 @@ export function approvalEmail(i: Interview, times: Date[], quote: string | null,
     before: [
       ...(reminder ? [`${i.candidate_name} is still waiting for your answer.`] : []),
       quote ? `${i.candidate_name} (${i.job_title}) asked for a different interview time. They wrote:`
-        : `${i.candidate_name} can do ${one ? "this time" : "any of these times"} for the ${i.job_title} ${roundName(i)}, ${minutes} minutes on video.`,
+        : `${i.candidate_name} sent ${one ? "a time" : `${times.length} times`} for the ${i.job_title} ${roundName(i)}, ${minutes} minutes on video.`,
     ],
     quote: quote ?? undefined,
-    times: closestFirst(times, (t) => t, i.interviewer_timezone).map((t) => formatTime(t, i.interviewer_timezone)),
-    button: { label: one ? "Confirm or suggest others" : "Confirm one or suggest others", url: interviewerLink(i) },
+    button: { label: `See ${one ? "it" : "them"} on your calendar`, url: interviewerLink(i) },
     after: [
       ...adjustmentLines(i, toRecruiter),
       ...(times.some((t) => outsideHours(t, i.interviewer_timezone))
-        ? [`${outsideNote(i, times)} Suggest others if that does not suit you.`] : []),
-      `${one ? "It is" : "They are"} held on your calendar until you answer. Confirming one sends the invite to both of you${one ? "" : " and frees the rest"}. If none work, choose times that do on the same page.`,
+        ? [`${outsideNote(i, times)}`] : []),
+      `${one ? "The time is" : `The ${times.length} times are`} marked next to your meetings, and held until you answer. Click one and confirm it, and you both get the invite${one ? "" : ". The rest are freed"}. If none work, click times that do. There is nothing to type.`,
     ],
   });
 }

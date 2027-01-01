@@ -4,13 +4,15 @@ import { Icon } from "@/features/dashboard/icons";
 import { useActionState, useEffect, useRef, useState } from "react";
 import { FreshTimes } from "./fresh-times";
 import type { FormState } from "./actions";
-import { addDays, clock, gridHours, isWeekend, piecesOf, startsIn } from "./clock";
+import { addDays, clock, gridHours, isWeekend, piecesOf, startNear, startsIn } from "./clock";
 import { formatDay, formatHour, setZone, useDeviceZone, useZone } from "./local-times";
 import s from "./scheduling.module.css";
 import { OTHER_US_ZONES, ROLE_ZONES, zoneLabel } from "./zones";
 
 /** Height of one minute in the calendar, in pixels. The shortest block, 45 minutes, stays easy to tap. */
 const PX = 1;
+/** How far from a click the other start times are listed, in milliseconds. */
+const AROUND = 45 * 60_000;
 /** Room for a block's label, in pixels. It can take two lines. */
 const LABEL = 42;
 
@@ -21,6 +23,8 @@ interface Range {
 interface Free extends Range {
   /** 1 to 4, counted from the email. */
   week: number;
+  /** Outside working hours. The interviewer has to confirm a time in here. */
+  ask?: boolean;
 }
 interface Person {
   name: string;
@@ -36,8 +40,6 @@ interface Box {
   draft: string;
   /** The last message that was sent. A new one empties the box. */
   after: string;
-  /** The times an interviewer answers about. */
-  seen?: string;
 }
 
 const dayLabel = (day: string, options: Intl.DateTimeFormatOptions) =>
@@ -75,14 +77,17 @@ const HEADINGS = {
   move: "Change your interview time",
   /** An interviewer who cannot make the candidate's times gives their own. */
   offer: "Choose times that suit you",
+  /** An interviewer sees the candidate's times on their own calendar and confirms one. */
+  confirm: "Which time suits you?",
 };
 
 /**
- * Interview details on the left, a week of free time on the right. Someone picks a free block and
- * then starts inside it. A candidate sees when the interviewer is free and nothing about their
- * meetings. Later weeks open only when someone asks for them.
+ * Interview details on the left, a week of free time on the right. Someone clicks the moment they want in a
+ * free block and can then adjust the start. A time that the interviewer still has to confirm has diagonal
+ * stripes, for both of them. A candidate sees when the interviewer is free and nothing about their meetings.
+ * Later weeks open only when someone asks for them.
  */
-export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me, other, least, most, title, minutes, fallbackZone, status, box, booked = null, back = null, atOnce = false, children }: {
+export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me, other, least, most, title, minutes, fallbackZone, status, box, booked = null, back = null, atOnce = false, frame = null, busy = [], below, children }: {
   mode: keyof typeof HEADINGS;
   suggested: { id: string; start: string; week: number }[];
   soon: Free[];
@@ -105,15 +110,25 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
   booked?: { start: string; week: number } | null;
   /** Names the link back to the page they came from. Without it, a candidate can close the page. */
   back?: string | null;
-  /** The earliest time they send is booked. Otherwise the interviewer confirms one. */
+  /** The earliest time they send in working hours is booked. Otherwise the interviewer confirms one. */
   atOnce?: boolean;
+  /** One day from its first to its last hour. The calendar draws all of it, also when nothing is free then. */
+  frame?: Range | null;
+  /** The interviewer's own meetings. Never passed to a candidate's page. */
+  busy?: Range[];
+  /** Shown under the calendar. */
+  below?: React.ReactNode;
   children?: React.ReactNode;
 }) {
   const [state, submit, pending] = useActionState(action, {});
   /** The answer they acted on by changing their choice, so its error is old news. */
   const [handled, setHandled] = useState<FormState | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const [picked, setPicked] = useState<string[]>([]);
+  /** The start that a click chose. Only the ones around it are then listed, to adjust it. */
+  const [near, setNear] = useState<string | null>(null);
+  const confirming = mode === "confirm";
+  // With one time to confirm, there is nothing to choose between.
+  const [picked, setPicked] = useState<string[]>(confirming && suggested.length === 1 ? [suggested[0].start] : []);
   /** They tried to choose more than `most`. */
   const [full, setFull] = useState(false);
   const [showLater, setShowLater] = useState(false);
@@ -134,17 +149,17 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
     .filter((at) => at !== booked?.start);
   const holder = (at: string, blocks: Free[]) => blocks.find((block) => startsOf(block).includes(at));
 
-  const near = soon.filter((block) => startsOf(block).length > 0);
+  const fitting = soon.filter((block) => startsOf(block).length > 0);
   // A suggested time is held, so it stays available when the rest of the calendar could not be read.
-  const alone = suggested.filter((time) => !holder(time.start, near)).map((time): Free => ({ ...interview(time.start), week: time.week }));
-  const first = [...near, ...alone].sort((a, b) => a.start.localeCompare(b.start));
+  const alone = suggested.filter((time) => !holder(time.start, fitting)).map((time): Free => ({ ...interview(time.start), week: time.week }));
+  const first = [...fitting, ...alone].sort((a, b) => a.start.localeCompare(b.start));
   const extra = later.filter((block) => startsOf(block).length > 0);
   const all = [...first, ...extra];
   const visible = showLater || !first.length ? all : first;
 
   // Someone can take part of the block while they look at it. What is left of it stays open.
   const openBlock = visible.find((block) => block.start === open) ?? visible.find((block) => open !== null && block.start < open && open < block.end);
-  const possible = openBlock ? startsOf(openBlock) : [];
+  const possible = (openBlock ? startsOf(openBlock) : []).filter((at) => !near || Math.abs(Date.parse(at) - Date.parse(near)) <= AROUND);
   // The page is read again after an error and while they choose, and a time that is gone then leaves the choice.
   const chosen = picked.filter((at) => holder(at, all)).sort();
   const lost = picked.filter((at) => !holder(at, all)).sort();
@@ -154,6 +169,10 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
   const touches = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) < minutes * 60_000;
   const firstName = other.name.split(" ")[0];
   const isSuggested = (at: string) => suggested.some((time) => time.start === at);
+  /** Nothing is booked before the interviewer says yes to this time. */
+  const isRequest = (at: string) => mode === "move" || (mode === "choose" && (!atOnce || Boolean(holder(at, all)?.ask)));
+  const requests = chosen.filter(isRequest);
+  const onlyRequests = chosen.length > 0 && requests.length === chosen.length;
   const text = (range: Range, named = false) => `${formatHour(range.start, zone)} to ${formatHour(range.end, zone, named)}`;
 
   /** Adds a time or takes it out. A time that overlaps an earlier choice replaces it. */
@@ -164,15 +183,36 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
     setFull(next.length > most);
     if (next.length <= most) setPicked(next);
   };
-  const choose = (block: Free) => {
+  /** `n` = which part of the block was clicked, when it runs past midnight. */
+  const choose = (block: Free, n: number, event: React.MouseEvent<HTMLButtonElement>) => {
     const only = startsOf(block);
     setOpen(only.length > 1 ? block.start : null);
-    if (only.length === 1) toggle(only[0]);
+    setNear(null);
+    if (only.length === 1) return toggle(only[0]);
+    // The keyboard has no position, so the start times below the calendar are the way to choose.
+    if (!event.detail) return;
+    const pieces = piecesOf(new Date(block.start), new Date(block.end), zone);
+    const box = event.currentTarget.getBoundingClientRect();
+    const into = (n ? 24 * 60 - pieces[0].from : 0) + ((event.clientY - box.top) / box.height) * (pieces[n].to - pieces[n].from);
+    const clicked = Date.parse(block.start) + into * 60_000;
+    const same = chosen.find((at) => Date.parse(at) <= clicked && clicked < Date.parse(at) + minutes * 60_000);
+    const at = same ?? startNear(only, clicked, single ? [] : chosen, minutes, zone);
+    if (!at) return;
+    setNear(at);
+    toggle(at);
   };
   // The start times appear below the calendar, so take keyboard and screen reader users there.
   useEffect(() => {
     if (open) starts.current?.focus({ preventScroll: true });
   }, [open]);
+
+  const calendar = useRef<HTMLDivElement>(null);
+  // An evening can be below the edge of a small screen. The interviewer should see the times without searching.
+  useEffect(() => {
+    if (!confirming) return;
+    const boxes = [...(calendar.current?.querySelectorAll(`.${s.striped}`) ?? [])];
+    boxes.toSorted((a, b) => a.getBoundingClientRect().bottom - b.getBoundingClientRect().bottom).at(-1)?.scrollIntoView({ block: "nearest" });
+  }, [confirming]);
 
   // Everything they chose or typed stays in this component, so it is there when they come back.
   if (closed)
@@ -185,7 +225,7 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
   /** Names like EST and EDT depend on the date, so they follow the first time shown. */
   const now = new Date(all[0].start);
   const place = ({ start, end }: Range) => piecesOf(new Date(start), new Date(end), zone);
-  const allPieces = all.flatMap(place);
+  const allPieces = [...all, ...busy, ...(frame ? [frame] : [])].flatMap(place);
   const weeks = [...new Set(visible.map((block) => block.week))].sort((a, b) => a - b);
   const index = Math.max(0, weeks.indexOf(week ?? 0));
   // Someone far away can have a Friday afternoon on their Saturday, or a week that ends a day later.
@@ -261,16 +301,13 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
             {box ? (
               <form action={send} className={s.message}>
                 <input type="hidden" name="timezone" value={zone} />
-                {box.seen !== undefined && <input type="hidden" name="seen" value={box.seen} />}
                 <label htmlFor="message">{box.title}</label>
                 <p id="message-hint">{box.hint}</p>
                 <textarea ref={textarea} id="message" name="message" aria-describedby="message-hint" rows={4} maxLength={box.maxLength} required
                   placeholder={box.placeholder} value={message} onChange={(event) => setTyped({ after: box.after, text: event.target.value })} />
                 {sent.error && !sending && <p role="alert" className={s.error}>{sent.error}</p>}
                 {chosen.length > 0
-                  ? message.trim() && <p role="status">{mode === "offer"
-                      ? "Only your chosen times are sent. Clear them to send this message instead."
-                      : "This is sent to the recruiting team together with your choice."}</p>
+                  ? message.trim() && <p role="status">This is sent to the recruiting team together with your choice.</p>
                   : <button type="submit" disabled={sending} className={s.secondary}>{sending ? "Sending..." : "Send"}</button>}
               </form>
             ) : children}
@@ -287,7 +324,7 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
           <button type="button" onClick={() => setWeek(weeks[index - 1])} disabled={index === 0} aria-label="Previous week">←</button>
           <button type="button" onClick={() => setWeek(weeks[index + 1])} disabled={index === weeks.length - 1} aria-label="Next week">→</button>
         </div>
-        <div className={s.week} role="group" aria-label={`Free times, ${zoneLabel(zone, now)}`} suppressHydrationWarning
+        <div ref={calendar} className={s.week} role="group" aria-label={`${confirming ? "Your calendar" : "Free times"}, ${zoneLabel(zone, now)}`} suppressHydrationWarning
           style={{ gridTemplateColumns: `var(--gutter) repeat(${days.length}, minmax(0, 1fr))` }}>
           <div />
           {days.map((day) => (
@@ -301,21 +338,26 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
             ))}
           </div>
           {days.map((day) => (
-            <div key={day} className={s.day} style={{ height, backgroundSize: `100% ${60 * PX}px` }}>
+            <div key={day} className={confirming ? `${s.day} ${s.own}` : s.day} style={{ height, backgroundSize: `100% ${60 * PX}px` }}>
               {jumps.map((hour) => <i key={hour} className={s.jump} style={{ top: y(hour * 60) }} />)}
-              {visible.flatMap((block) => on(day, block).map(({ n, style }) => (
-                <button key={`${block.start}-${n}`} type="button" className={s.block} style={style}
-                  aria-pressed={open === block.start || startsOf(block).some((at) => chosen.includes(at) && !isSuggested(at))} onClick={() => choose(block)} suppressHydrationWarning
+              {busy.flatMap((meeting) => on(day, meeting).map(({ n, style }) => (
+                <div key={`${meeting.start}-${n}`} className={s.busy} style={style}>
+                  {n === 0 && <span className={style.height < 24 ? "sr-only" : undefined}>Busy<span className="sr-only" suppressHydrationWarning>, {formatDay(meeting.start, zone)}, {text(meeting, true)}</span></span>}
+                </div>
+              )))}
+              {!confirming && visible.flatMap((block) => on(day, block).map(({ n, style }) => (
+                <button key={`${block.start}-${n}`} type="button" className={block.ask ? `${s.block} ${s.ask}` : s.block} style={style}
+                  aria-pressed={open === block.start || startsOf(block).some((at) => chosen.includes(at) && !isSuggested(at))} onClick={(event) => choose(block, n, event)} suppressHydrationWarning
                   // The part after midnight belongs to the same block, so it is announced once.
-                  {...(n > 0 ? { "aria-hidden": true, tabIndex: -1 } : { "aria-label": `${formatDay(block.start, zone)}, free ${text(block, true)}` })}>
+                  {...(n > 0 ? { "aria-hidden": true, tabIndex: -1 } : { "aria-label": `${formatDay(block.start, zone)}, ${block.ask ? `ask ${firstName} for a time from` : "free"} ${text(block, true)}` })}>
                   {style.height >= 30 && !covered(day, style.top) && <span aria-hidden="true" suppressHydrationWarning>{shortLabel(block)}</span>}
                 </button>
               )))}
               {suggested.flatMap((time) => on(day, interview(time.start)).map(({ n, style }) => (
-                <button key={`${time.id}-${n}`} type="button" className={s.suggested} style={style} suppressHydrationWarning
+                <button key={`${time.id}-${n}`} type="button" className={confirming ? `${s.suggested} ${s.striped}` : s.suggested} style={style} suppressHydrationWarning
                   aria-pressed={chosen.includes(time.start)}
                   onClick={() => { setOpen(null); toggle(time.start); }}
-                  {...(n > 0 ? { "aria-hidden": true, tabIndex: -1 } : { "aria-label": `Suggested time, ${formatDay(time.start, zone)}, ${text(interview(time.start), true)}` })}>
+                  {...(n > 0 ? { "aria-hidden": true, tabIndex: -1 } : { "aria-label": `${confirming ? `${firstName} can do` : "Suggested time,"} ${formatDay(time.start, zone)}, ${text(interview(time.start), true)}` })}>
                   {style.height >= 30 && <span aria-hidden="true" suppressHydrationWarning>{shortLabel(interview(time.start))}</span>}
                 </button>
               )))}
@@ -325,7 +367,7 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
                 </div>
               ))}
               {chosen.flatMap((at) => on(day, interview(at)).map(({ n, style }) => (
-                <div key={`${at}-${n}`} className={s.chosen} style={style} aria-hidden="true" suppressHydrationWarning>
+                <div key={`${at}-${n}`} className={isRequest(at) ? `${s.chosen} ${s.striped}` : s.chosen} style={style} aria-hidden="true" suppressHydrationWarning>
                   {n === 0 && <span>{shortLabel(interview(at))}</span>}
                 </div>
               )))}
@@ -334,9 +376,13 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
         </div>
         <ul className={s.key}>
           {booked && shown(interview(booked.start)) && <li className={s.keyCurrent}>Your current time</li>}
-          {suggested.some((time) => shown(interview(time.start))) && <li className={s.keySuggested}>Suggested times</li>}
-          {visible.some(shown) && <li className={s.keyFree}>{suggested.length ? "Other available times" : mode === "offer" ? "Free on your calendar" : "Available times"}</li>}
+          {suggested.some((time) => shown(interview(time.start))) && <li className={confirming ? s.keyRequest : s.keySuggested}>{confirming ? `${firstName} can do` : "Suggested times"}</li>}
+          {busy.some(shown) && <li className={s.keyBusy}>Your meetings</li>}
+          {!confirming && visible.some((block) => !block.ask && shown(block)) && <li className={s.keyFree}>{suggested.length ? "Other available times" : mode === "offer" ? "Free on your calendar" : "Available times"}</li>}
+          {visible.some((block) => block.ask && shown(block)) && <li className={s.keyAsk}>{`Outside working hours: ask ${firstName}`}</li>}
+          {requests.some((at) => shown(interview(at))) && <li className={s.keyRequest}>Your request</li>}
         </ul>
+        {below && <div className={s.later}>{below}</div>}
         {(hasMore || noneFits) && (
           <div className={s.later}>
             {hasMore && <label>
@@ -348,7 +394,7 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
               {single ? "Couldn’t find a time that works for you?" : "Couldn’t find enough times that work for you?"}
             </label>}
             {showLater && <p>The calendar now also shows the 2 weeks after that.</p>}
-            {noneFits && mode !== "offer" && (
+            {noneFits && (
               <div className={s.caution}>
                 <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M12 3 2 20h20ZM12 10v4m0 3v.01" />
@@ -363,12 +409,12 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
         )}
       </div>
 
-      {mode !== "offer" && <FreshTimes paused={pending || sending} />}
+      {(mode === "choose" || mode === "move") && <FreshTimes paused={pending || sending} />}
       <form action={submit} className={s.foot}>
         <input type="hidden" name="timezone" value={zone} />
         <input type="hidden" name="message" value={message} />
         {mode === "move" && <input type="hidden" name="move" value="1" />}
-        {chosen.map((at) => <input key={at} type="hidden" name="slot" value={at} />)}
+        {chosen.map((at) => <input key={at} type="hidden" name="slot" value={confirming ? suggested.find((time) => time.start === at)?.id : at} />)}
         {possible.length > 1 && openBlock && (
           <fieldset ref={starts} tabIndex={-1} className={s.starts} suppressHydrationWarning>
             <legend>
@@ -386,10 +432,10 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
           </fieldset>
         )}
         {chosen.length > 0 && (
-          <ul className={s.picks} aria-label={single ? "Your new time" : "Times you chose"}>
+          <ul className={s.picks} aria-label={confirming ? "The time you chose" : single ? "Your new time" : "Times you chose"}>
             {chosen.map((at) => (
-              <li key={at} suppressHydrationWarning>
-                <span>{formatDay(at, zone)} <strong>{text(interview(at), true)}</strong></span>
+              <li key={at} className={isRequest(at) ? s.striped : undefined} suppressHydrationWarning>
+                <span>{isRequest(at) && <span className="sr-only">Request: </span>}{formatDay(at, zone)} <strong>{text(interview(at), true)}</strong></span>
                 <button type="button" onClick={() => toggle(at)} aria-label={`Remove ${formatDay(at, zone)}, ${text(interview(at))}`}><Icon name="x" size={13} /></button>
               </li>
             ))}
@@ -400,13 +446,15 @@ export function ChooseForm({ mode, suggested, soon, later, firstDay, action, me,
             : lost.length ? <><span className={s.footError} suppressHydrationWarning>{lost.map((at) => `${formatDay(at, zone)}, ${formatHour(at, zone, true)}`).join("; ")} was just taken.</span> {count}</>
             : full ? <span className={s.footError}>You can choose at most {most} times. Remove one first.</span>
             : !chosen.length && openBlock ? "Now choose when it starts."
+            : confirming ? (chosen.length ? `You and ${other.name} both get the invite.` : `Click one of the striped times.`)
             : single ? (chosen.length ? `${other.name} has to confirm it. Your current time stays booked until then.` : "Choose a free block in the calendar, then a start time.")
             : count ? count
-            : mode === "offer" ? `${firstName} chooses one of these, and it is booked at once.` : atOnce ? "We book the earliest one that is still free, and you get the invite." : `${other.name} confirms one of these, and you get the invite.`}
+            : mode === "offer" ? `${firstName} chooses one of these, and it is booked at once.`
+            : atOnce && !onlyRequests ? requests.length ? `We book the earliest one in ${firstName}’s working hours. ${firstName} is only asked about the others if that is taken.` : "We book the earliest one that is still free, and you get the invite." : `${other.name} confirms one of these, and you get the invite.`}
         </p>
         <button type="button" className={s.secondary} disabled={(!chosen.length && !openBlock) || pending} onClick={() => { setOpen(null); setPicked([]); setFull(false); setHandled(state); }}>Clear</button>
         <button type="submit" className={s.primary} disabled={chosen.length < least || pending}>
-          {pending ? "Sending..." : single ? `Ask ${firstName} to confirm` : `Send ${chosen.length < least ? "times" : chosen.length > 1 ? `${chosen.length} times` : "this time"}${atOnce ? "" : ` to ${firstName}`}`}
+          {pending ? "Sending..." : confirming ? "Confirm and send the invite" : single ? `Ask ${firstName} to confirm` : `Send ${chosen.length < least ? "times" : chosen.length > 1 ? `${chosen.length} times` : "this time"}${atOnce && !onlyRequests ? "" : ` to ${firstName}`}`}
         </button>
       </form>
     </div>

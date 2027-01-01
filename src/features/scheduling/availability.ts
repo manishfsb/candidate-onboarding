@@ -17,8 +17,8 @@ export const HOURS = {
   step: 30,
   requestStep: START_STEP,
   /**
-   * Searched only when someone names hours and nothing in working hours suits them. An empty calendar
-   * says little about an evening, so the interviewer always has to approve these.
+   * The whole day that the calendar shows. A candidate can ask for a time outside working hours. An empty
+   * calendar says little about an evening, so the interviewer always has to approve these.
    */
   wide: { start: 7 * 60, end: 22 * 60 },
   /** A candidate may ask for a later date than the first options cover. */
@@ -85,6 +85,9 @@ export function rangeOf(days: string[], timezone: string, hours: { start: number
   const end = atClock(days[days.length - 1], hours.end, timezone)!;
   return { start, end };
 }
+
+/** The parts of the whole day before and after working hours. */
+export const OUTSIDE = [{ start: HOURS.wide.start, end: HOURS.start }, { start: HOURS.end, end: HOURS.wide.end }];
 
 export const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000);
 
@@ -164,9 +167,10 @@ export function outsideHours(start: Date, timezone: string): boolean {
 /** The parts of the day outside working hours that these times are in. Empty when all of them are inside. */
 export function outsideParts(starts: string[], timezone: string): { start: number; end: number }[] {
   const minutes = starts.map((at) => clock(new Date(at), timezone).minutes);
+  const [early, late] = OUTSIDE;
   return [
-    ...(minutes.some((at) => at < HOURS.start) ? [{ start: HOURS.wide.start, end: HOURS.start }] : []),
-    ...(minutes.some((at) => at + config.scheduling.slotMinutes > HOURS.end) ? [{ start: HOURS.end, end: HOURS.wide.end }] : []),
+    ...(minutes.some((at) => at < HOURS.start) ? [early] : []),
+    ...(minutes.some((at) => at + config.scheduling.slotMinutes > HOURS.end) ? [late] : []),
   ];
 }
 
@@ -180,15 +184,6 @@ export function cannot(limits: Limits, days: string[]): TimeRange[] {
     const end = w.end ? atClock(day, toMinutes(w.end) + (w.end === w.start ? 1 : 0), timezone) : atClock(addDays(day, 1), 0, timezone);
     return start && end ? [{ start, end }] : [];
   }));
-}
-
-/** Those closest to the interviewer's working hours first, then the earliest. Inside working hours that is simply the earliest first. */
-export function closestFirst<T>(items: T[], at: (item: T) => Date, timezone: string): T[] {
-  const away = (item: T) => {
-    const { minutes } = clock(at(item), timezone);
-    return Math.max(0, HOURS.start - minutes, minutes + config.scheduling.slotMinutes - HOURS.end);
-  };
-  return items.toSorted((a, b) => away(a) - away(b) || at(a).getTime() - at(b).getTime());
 }
 
 /**
